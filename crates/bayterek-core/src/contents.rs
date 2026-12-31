@@ -8,11 +8,12 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::model::{Contents, Usage};
+use crate::model::{Contents, Identity, Usage};
 
 const BLOCK_SIZE: u64 = 512;
 
 pub(crate) struct Tree {
+    pub identity: Identity,
     pub contents: Contents,
     /// Names of the real directories directly inside the root.
     pub top_dirs: HashSet<OsString>,
@@ -63,6 +64,7 @@ pub(crate) fn read_tree(
 
     contents.incomplete = walk.incomplete;
     Ok(Tree {
+        identity: Identity::new(&root_metadata),
         contents,
         top_dirs,
         file_names: walk.file_names,

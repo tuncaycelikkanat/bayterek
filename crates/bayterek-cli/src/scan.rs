@@ -10,26 +10,31 @@ use crate::report::{self, Source};
 
 pub struct Scan {
     /// Results of the sources that could be read.
-    pub text: String,
+    pub results: Vec<(Source, ScanResult)>,
     /// Why some sources or directories have no results.
     pub problems: Vec<String>,
 }
 
-pub fn run() -> Result<Scan, String> {
-    let home = std::env::var_os("HOME")
+/// The home directory without symbolic links.
+pub fn home() -> Result<PathBuf, String> {
+    std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .ok_or("HOME is not set to an absolute path")?;
+        .ok_or("HOME is not set to an absolute path")?
+        .canonicalize()
+        .map_err(|error| format!("could not open the home directory: {error}"))
+}
 
+pub fn run(home: &Path) -> Scan {
     // Without a reliable list of installed packages a source has no results.
     let flatpak_apps = Flatpak.installed();
     let flatpak = match &flatpak_apps {
-        Ok(installed) => scan_flatpak(&home, installed)
+        Ok(installed) => scan_flatpak(home, installed)
             .map(|result| (result, Vec::new()))
             .map_err(|error| report::scan_error(&error)),
         Err(error) => Err(report::provider_error(error)),
     };
-    let pacman = pacman(&home, flatpak_apps);
+    let pacman = pacman(home, flatpak_apps);
 
     let mut results = Vec::new();
     let mut problems = Vec::new();
@@ -46,10 +51,7 @@ pub fn run() -> Result<Scan, String> {
             Err(message) => problems.push(report::problem(source, &message)),
         }
     }
-    Ok(Scan {
-        text: report::scan_results(&results),
-        problems,
-    })
+    Scan { results, problems }
 }
 
 fn pacman(

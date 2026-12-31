@@ -1,0 +1,15 @@
+[package]
+name = "bayterek-app"
+description = "Scan and trash workflow shared by the Bayterek interfaces"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bayterek-core = { path = "../bayterek-core" }
+bayterek-providers = { path = "../bayterek-providers" }
+bayterek-safety = { path = "../bayterek-safety" }
+
+[lints]
+workspace = true

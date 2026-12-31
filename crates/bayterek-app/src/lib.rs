@@ -1,0 +1,122 @@
+//! Scan and trash workflow shared by the Bayterek interfaces.
+//!
+//! Returns data and typed errors. Each interface has its own text.
+
+mod privilege;
+mod scan;
+
+use std::path::{Path, PathBuf};
+
+use bayterek_core::Leftover;
+use bayterek_safety::{Action, Failure, Store, check_path};
+
+pub use privilege::{PrivilegeError, refuse_root};
+pub use scan::{Problem, Scan, Source};
+
+#[derive(Debug)]
+pub enum AppError {
+    /// The home directory is not known or cannot be opened.
+    Home(String),
+    /// File managers would look for the trash in another place.
+    TrashLocation,
+    /// The scan does not list the path. The problems may explain why.
+    NotListed(Vec<(Source, Problem)>),
+    /// A part of the contents could not be checked.
+    Incomplete,
+    Failure(Failure),
+}
+
+impl From<Failure> for AppError {
+    fn from(failure: Failure) -> Self {
+        Self::Failure(failure)
+    }
+}
+
+pub struct App {
+    /// Canonical path.
+    home: PathBuf,
+}
+
+impl App {
+    pub fn from_env() -> Result<Self, AppError> {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| AppError::Home("HOME is not an absolute path".to_owned()))?
+            .canonicalize()
+            .map_err(|error| AppError::Home(error.to_string()))?;
+        Ok(Self { home })
+    }
+
+    pub fn scan(&self) -> Scan {
+        scan::run(&self.home)
+    }
+
+    /// Finds the leftover at `path` and checks that it may be moved. Interfaces
+    /// show the result to the user before they call [`Self::trash`].
+    pub fn prepare(&self, path: &Path) -> Result<Leftover, AppError> {
+        let leftover = self.find(path)?;
+        self.check(&leftover)?;
+        Ok(leftover)
+    }
+
+    /// Checks everything that is known before the user is asked.
+    pub fn check(&self, leftover: &Leftover) -> Result<(), AppError> {
+        check_trash_location(&self.home)?;
+        check_path(&self.home, &leftover.path).map_err(Failure::from)?;
+        if leftover.contents.incomplete {
+            return Err(AppError::Incomplete);
+        }
+        Ok(())
+    }
+
+    /// Moves a leftover that the user confirmed. Scans again first, because it
+    /// must still be exactly what the user saw. Returns the ID of the action.
+    pub fn trash(&self, confirmed: &Leftover) -> Result<i64, AppError> {
+        self.check(confirmed)?;
+        // From here on every result is recorded.
+        let store = Store::open(&self.home)?;
+        let path = &confirmed.path;
+        if !self.find(path).is_ok_and(|current| current == *confirmed) {
+            return Err(store
+                .refuse(path, &confirmed.identity, Failure::Changed)
+                .into());
+        }
+        Ok(store.trash(path, &confirmed.identity)?)
+    }
+
+    /// Moves a trashed directory back. Returns its path.
+    pub fn restore(&self, id: i64) -> Result<PathBuf, AppError> {
+        check_trash_location(&self.home)?;
+        Ok(Store::open(&self.home)?.restore(id)?)
+    }
+
+    /// All actions, oldest first.
+    pub fn history(&self) -> Result<Vec<Action>, AppError> {
+        Ok(bayterek_safety::history(&self.home)?)
+    }
+
+    fn find(&self, path: &Path) -> Result<Leftover, AppError> {
+        let scan = self.scan();
+        scan.results
+            .into_iter()
+            .flat_map(|(_, result)| result.leftovers)
+            .find(|leftover| leftover.path == path)
+            .ok_or(AppError::NotListed(scan.problems))
+    }
+}
+
+/// File managers look for the trash in `XDG_DATA_HOME`. We support only the
+/// default, so that a trashed directory is always visible to them.
+fn check_trash_location(home: &Path) -> Result<(), AppError> {
+    let default = home.join(".local/share");
+    match std::env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
+        Some(path) if path.is_absolute() && path != default => {
+            match (path.canonicalize(), default.canonicalize()) {
+                (Ok(path), Ok(default)) if path == default => Ok(()),
+                _ => Err(AppError::TrashLocation),
+            }
+        }
+        _ => Ok(()),
+    }
+}

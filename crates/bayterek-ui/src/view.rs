@@ -1,6 +1,8 @@
 //! Data for the page. It has codes instead of text, the page translates them.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::fmt::Write as _;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -81,12 +83,15 @@ pub struct ProblemView {
 
 /// One folder of the file browser.
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ListingView {
     pub listing: u32,
     /// The names that lead to it from the home directory.
-    folder: Vec<String>,
-    /// The position is the number that `open_folder` expects.
+    pub folder: Vec<String>,
+    /// The position is the number that the commands expect.
     pub entries: Vec<EntryView>,
+    pub can_back: bool,
+    pub can_forward: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,6 +100,12 @@ pub struct EntryView {
     kind: &'static str,
     /// Bytes of a file or entries of a folder, if they are known.
     size: Option<u64>,
+    /// Seconds since the epoch.
+    modified: Option<i64>,
+    /// The permission bits.
+    mode: Option<u32>,
+    /// Where a symbolic link leads to.
+    target: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -338,31 +349,51 @@ impl From<AppError> for ErrorView {
     }
 }
 
+/// Shows bytes that are not text as `\xFF`, so that two names never look the
+/// same because of them.
+fn text(name: &OsStr) -> String {
+    let mut text = String::new();
+    for chunk in name.as_bytes().utf8_chunks() {
+        text.push_str(chunk.valid());
+        for byte in chunk.invalid() {
+            let _ = write!(text, "\\x{byte:02X}");
+        }
+    }
+    text
+}
+
 impl ListingView {
     pub fn new(listing: u32, folder: &[OsString], entries: &[Entry]) -> Self {
         Self {
             listing,
-            folder: folder
-                .iter()
-                .map(|name| name.to_string_lossy().into_owned())
-                .collect(),
+            folder: folder.iter().map(|name| text(name)).collect(),
             entries: entries.iter().map(EntryView::new).collect(),
+            can_back: false,
+            can_forward: false,
         }
     }
 }
 
 impl EntryView {
     fn new(entry: &Entry) -> Self {
-        let (kind, size) = match entry.kind {
-            EntryKind::Folder(count) => ("folder", count),
-            EntryKind::File(bytes) => ("file", Some(bytes)),
-            EntryKind::Link => ("link", None),
+        let mut target = None;
+        let (kind, size) = match &entry.kind {
+            EntryKind::Folder(count) => ("folder", *count),
+            EntryKind::File(bytes) => ("file", Some(*bytes)),
+            EntryKind::Link(path) => {
+                target = Some(text(path));
+                ("link", None)
+            }
+            EntryKind::Mount => ("mount", None),
             EntryKind::Other => ("other", None),
         };
         Self {
-            name: entry.name.to_string_lossy().into_owned(),
+            name: text(&entry.name),
             kind,
             size,
+            modified: entry.identity.map(|identity| identity.modified.0),
+            mode: entry.mode,
+            target,
         }
     }
 }
@@ -468,6 +499,10 @@ mod tests {
             "error.stale-listing",
             "error.not-a-folder",
             "error.folder",
+            "error.mount",
+            "error.no-visit",
+            "error.superseded",
+            "error.stopped",
             "origin.app",
             "origin.installed",
             "origin.installed.similar",

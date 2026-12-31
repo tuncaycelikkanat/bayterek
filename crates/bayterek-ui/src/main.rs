@@ -8,10 +8,11 @@ mod session;
 mod view;
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
-use browser::Browser;
+use browser::{Browser, Step};
 use session::Session;
 use view::{ActionView, ErrorView, ListingView, ScanView};
 
@@ -38,18 +39,62 @@ fn restore(session: State<'_, Session>, id: i64) -> Result<(), ErrorView> {
     session.restore(id)
 }
 
-#[tauri::command(async)]
-fn open_folder(
-    browser: State<'_, Browser>,
+/// Reads a folder on a thread of its own, because a disk may answer late.
+async fn browse(
+    browser: &Arc<Browser>,
+    work: impl FnOnce(&Browser) -> Result<ListingView, ErrorView> + Send + 'static,
+) -> Result<ListingView, ErrorView> {
+    let browser = Arc::clone(browser);
+    tauri::async_runtime::spawn_blocking(move || work(&browser))
+        .await
+        .unwrap_or_else(|_| Err(ErrorView::new("stopped")))
+}
+
+#[tauri::command]
+async fn open_folder(
+    browser: State<'_, Arc<Browser>>,
     listing: u32,
     item: usize,
 ) -> Result<ListingView, ErrorView> {
-    browser.open(listing, item)
+    browse(&browser, move |browser| {
+        browser.go(Step::Into { listing, item })
+    })
+    .await
 }
 
-#[tauri::command(async)]
-fn open_parent(browser: State<'_, Browser>, depth: usize) -> Result<ListingView, ErrorView> {
-    browser.open_parent(depth)
+#[tauri::command]
+async fn open_parent(
+    browser: State<'_, Arc<Browser>>,
+    depth: usize,
+) -> Result<ListingView, ErrorView> {
+    browse(&browser, move |browser| browser.go(Step::Up { depth })).await
+}
+
+#[tauri::command]
+async fn go_back(browser: State<'_, Arc<Browser>>) -> Result<ListingView, ErrorView> {
+    browse(&browser, |browser| browser.go(Step::Back)).await
+}
+
+#[tauri::command]
+async fn go_forward(browser: State<'_, Arc<Browser>>) -> Result<ListingView, ErrorView> {
+    browse(&browser, |browser| browser.go(Step::Forward)).await
+}
+
+#[tauri::command]
+async fn refresh(browser: State<'_, Arc<Browser>>) -> Result<ListingView, ErrorView> {
+    browse(&browser, |browser| browser.go(Step::Refresh)).await
+}
+
+/// Opens a folder of the last scan in the file browser.
+#[tauri::command]
+async fn open_scanned(
+    session: State<'_, Session>,
+    browser: State<'_, Arc<Browser>>,
+    scan: u32,
+    folder: usize,
+) -> Result<ListingView, ErrorView> {
+    let path = session.folder(scan, folder)?;
+    browse(&browser, move |browser| browser.open_path(&path)).await
 }
 
 fn main() -> ExitCode {
@@ -61,14 +106,18 @@ fn main() -> ExitCode {
 
     let result = tauri::Builder::default()
         .manage(Session::default())
-        .manage(Browser::default())
+        .manage(Arc::new(Browser::default()))
         .invoke_handler(tauri::generate_handler![
             scan,
             trash,
             history,
             restore,
             open_folder,
-            open_parent
+            open_parent,
+            go_back,
+            go_forward,
+            refresh,
+            open_scanned
         ])
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

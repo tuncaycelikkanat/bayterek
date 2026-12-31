@@ -1,6 +1,5 @@
 //! Lists directories without following symbolic links.
 
-use std::ffi::OsStr;
 use std::fs::{self, DirEntry};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -9,13 +8,10 @@ use crate::model::ScanError;
 
 /// Lists the directory that `components` lead to, sorted by name. Fails if any
 /// component is a symbolic link. A missing directory has no entries.
-pub(crate) fn entries(
-    home: &Path,
-    components: &[impl AsRef<OsStr>],
-) -> Result<Vec<DirEntry>, ScanError> {
+pub(crate) fn entries(home: &Path, components: &[&str]) -> Result<Vec<DirEntry>, ScanError> {
     let mut path = home.to_owned();
     for component in components {
-        path.push(component.as_ref());
+        path.push(component);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_dir() => {}
             Ok(_) => return Err(ScanError::NotADirectory(path)),

@@ -24,7 +24,14 @@
     </header>
     <p id="message" role="status" tabindex="-1" hidden></p>
     <main id="leftovers">
-      <section id="list"></section>
+      <div id="side">
+        <form id="filters" role="search">
+          <label class="wide"><span id="search-label"></span> <input id="search" type="search" autocomplete="off" spellcheck="false" /></label>
+          <label><span id="status-label"></span> <select id="status"></select></label>
+          <label><span id="place-label"></span> <select id="place"></select></label>
+        </form>
+        <section id="list"></section>
+      </div>
       <section id="detail" aria-live="polite"></section>
     </main>
     <main id="history" hidden></main>

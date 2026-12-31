@@ -7,7 +7,9 @@ use std::path::Path;
 
 use crate::contents::{ContentKind, Tree, read_tree};
 use crate::directory;
-use crate::model::{Evidence, KnownWriter, Leftover, ScanError, ScanResult, SkipReason, Skipped};
+use crate::model::{
+    Evidence, Folder, KnownWriter, Leftover, Origin, ScanError, ScanResult, SkipReason, Skipped,
+};
 
 /// Flatpak creates all of these when an app is launched.
 const LAUNCH_DIRS: [&str; 3] = ["cache", "config", "data"];
@@ -25,7 +27,25 @@ pub fn scan_flatpak(home: &Path, installed: &BTreeSet<String>) -> Result<ScanRes
     for entry in directory::entries(home, &[".var", "app"])? {
         let name = entry.file_name();
         let path = entry.path();
-        match inspect(&path, &name, installed) {
+        let inspected = inspect(&path, &name, installed);
+        let id = name.to_string_lossy().into_owned();
+        let skipped = inspected.as_ref().err().copied();
+        result.folders.push(Folder {
+            path,
+            // The prefix keeps the group apart from package names.
+            group: format!("flatpak:{id}"),
+            origin: match skipped {
+                None => Origin::NotInstalled { app: id },
+                Some(SkipReason::Installed) => Origin::Installed {
+                    package: id,
+                    same_name: true,
+                },
+                Some(SkipReason::CreatedBy(writer)) => Origin::CreatedBy(writer),
+                Some(_) => Origin::Unknown,
+            },
+            skipped,
+        });
+        match inspected {
             Ok(leftover) => result.leftovers.push(leftover),
             Err(reason) => result.skipped.push(Skipped { name, reason }),
         }

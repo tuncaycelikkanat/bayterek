@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use bayterek_core::{
-    Evidence, PackageState, Programs, ScanError, ScanResult, SkipReason, scan_pacman,
+    Evidence, Origin, PackageState, Programs, ScanError, ScanResult, SkipReason, scan_pacman,
 };
 
 /// A fake home directory that is removed when dropped.
@@ -123,7 +123,12 @@ fn unrelated_entries_are_ignored() {
     home.write("outside/a");
     fs::create_dir_all(home.0.join(".cache")).unwrap();
     symlink(home.0.join("outside"), home.0.join(".cache/zip")).unwrap();
-    assert_eq!(home.scan(&home.state(&["zip"])), ScanResult::default());
+    let result = home.scan(&home.state(&["zip"]));
+    assert!(result.leftovers.is_empty(), "{result:?}");
+    assert!(result.skipped.is_empty(), "{result:?}");
+    for folder in result.folders {
+        assert_eq!(folder.origin, Origin::Unknown);
+    }
 }
 
 #[test]
@@ -203,4 +208,55 @@ fn unlistable_program_directory_is_an_error() {
     let programs = Programs::find(&home.0, OsStr::new(""), &BTreeSet::new());
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(matches!(programs, Err(ScanError::Io(path, _)) if path == directory));
+}
+
+#[test]
+fn every_directory_has_an_origin_but_only_leftovers_are_listed() {
+    let home = Home::new("origins");
+    for file in [
+        ".cache/pacman/x",
+        ".config/Pacman-git/x",
+        ".config/Zip/x",
+        ".config/mystery/x",
+        ".config/tool/x",
+        ".config/file",
+        "commands/tool",
+    ] {
+        home.write(file);
+    }
+    symlink(home.0.join(".config/zip"), home.0.join(".config/link")).unwrap();
+    let mut state = home.state(&["zip"]);
+    let path = home.0.join("commands");
+    state.programs = Programs::find(&home.0, path.as_os_str(), &BTreeSet::new()).unwrap();
+
+    let result = home.scan(&state);
+    let folders: Vec<_> = result
+        .folders
+        .iter()
+        .map(|folder| {
+            let name = folder.path.file_name().unwrap().to_str().unwrap();
+            (name, folder.group.as_str(), folder.origin.clone())
+        })
+        .collect();
+    let installed = |same_name| Origin::Installed {
+        package: "pacman".to_owned(),
+        same_name,
+    };
+    let removed = Origin::Removed {
+        package: "zip".to_owned(),
+        same_name: false,
+        time: at(REMOVED),
+    };
+    assert_eq!(
+        folders,
+        [
+            ("pacman", "pacman", installed(true)),
+            ("Pacman-git", "pacman", installed(false)),
+            ("Zip", "zip", removed),
+            ("mystery", "mystery", Origin::Unknown),
+            ("tool", "tool", Origin::Program),
+        ]
+    );
+    assert_eq!(result.leftovers.len(), 1);
+    assert!(result.skipped.is_empty());
 }

@@ -125,6 +125,9 @@ mod tests {
         let session = Session::default();
         let scan = session.scan().unwrap();
         assert_eq!(scan.leftovers.len(), 1);
+        assert_eq!(scan.folders.len(), 1);
+        assert_eq!(scan.folders[0].leftover, Some(0));
+        assert_eq!(scan.folders[0].origin, "not-installed");
         assert!(scan.leftovers[0].blocked.is_none());
         assert!(session.history().unwrap().is_empty());
 

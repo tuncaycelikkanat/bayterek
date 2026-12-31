@@ -11,8 +11,8 @@ mod programs;
 
 pub use flatpak::scan_flatpak;
 pub use model::{
-    Confidence, Contents, Evidence, Identity, KnownWriter, Leftover, ScanError, ScanResult,
-    SkipReason, Skipped, Usage,
+    Confidence, Contents, Evidence, Folder, Identity, KnownWriter, Leftover, Origin, ScanError,
+    ScanResult, SkipReason, Skipped, Usage,
 };
 pub use pacman::{PackageState, scan_pacman};
 pub use programs::Programs;

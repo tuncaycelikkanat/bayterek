@@ -3,11 +3,13 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt::Write;
+use std::path::Path;
 
 use bayterek_core::{
     Confidence, Contents, Evidence, KnownWriter, Leftover, ScanError, ScanResult, SkipReason,
 };
 use bayterek_providers::ProviderError;
+use bayterek_safety::{Action, ActionKind, ActionState, Failure, PathError};
 
 pub const FLATPAK_NEEDED: &str =
     "the Flatpak list is needed to rule out apps that are still installed";
@@ -171,6 +173,77 @@ pub fn scan_error(error: &ScanError) -> String {
         ScanError::Io(path, error) => {
             format!("could not read {}: {error}", printable(path.as_os_str()))
         }
+    }
+}
+
+pub fn trash_summary(leftover: &Leftover) -> String {
+    let mut text = "This will be moved to the trash:\n".to_owned();
+    push_leftover(&mut text, leftover);
+    text.push_str("\nIt can be moved back until the trash is emptied.\n");
+    text
+}
+
+pub fn trashed(id: i64) -> String {
+    format!("Moved to the trash. To undo: bayterek restore {id}\n")
+}
+
+pub fn restored(path: &Path) -> String {
+    format!("Restored {}\n", printable(path.as_os_str()))
+}
+
+pub fn history(actions: &[Action]) -> String {
+    if actions.is_empty() {
+        return "Nothing was moved yet.\n".to_owned();
+    }
+    let mut text = String::new();
+    for action in actions {
+        let kind = match action.kind {
+            ActionKind::Trash => "trash".to_owned(),
+            ActionKind::Restore(source) => format!("restore {source}"),
+        };
+        let state = match &action.state {
+            ActionState::Pending => "not finished".to_owned(),
+            ActionState::Done if action.restored => "done, restored later".to_owned(),
+            ActionState::Done => "done".to_owned(),
+            ActionState::Failed(reason) => format!("failed: {}", failure(reason)),
+        };
+        let _ = writeln!(
+            text,
+            "{}  {}  {kind}  {}\n    {state}",
+            action.id,
+            action.time,
+            printable(action.path.as_os_str())
+        );
+    }
+    text
+}
+
+pub fn failure(failure: &Failure) -> String {
+    let text = match failure {
+        Failure::Path(PathError::NotAllowed) => "this location is never moved",
+        Failure::Path(PathError::Protected) => "this directory is protected",
+        Failure::Busy => "another bayterek process is working",
+        Failure::Journal(_) => "nothing was moved, because the history cannot be used",
+        Failure::NotRecorded(_) => {
+            "the files were moved, but the result could not be recorded; \
+             see 'bayterek history'"
+        }
+        Failure::TrashUnusable(_) => "the trash cannot be used",
+        Failure::OtherFilesystem => "the trash is on another filesystem",
+        Failure::Changed => "the directory changed since it was checked",
+        Failure::MovedWrongDirectory => {
+            "the directory was replaced during the move; the replacement is in the trash"
+        }
+        Failure::NothingToRestore => "no trashed leftover has this number",
+        Failure::AlreadyRestored => "it was already restored",
+        Failure::NotInTrash => "it is no longer in the trash",
+        Failure::PathTaken => "something else exists at the original path",
+        Failure::Interrupted => "it was interrupted before the move",
+        Failure::Io(_) => "the files could not be moved",
+    };
+    match failure.detail() {
+        "" => text.to_owned(),
+        detail => format!("{text}: {}", escape(detail)),
     }
 }
 

@@ -1,8 +1,11 @@
 //! Types that describe scan results.
 
 use std::ffi::OsString;
+use std::fs::Metadata;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 /// How sure we are that an item belongs to a removed program. It says nothing
 /// about whether the item is worthless.
@@ -58,11 +61,33 @@ impl Contents {
     }
 }
 
+/// Tells whether a path still leads to the same, unchanged directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identity {
+    pub device: u64,
+    pub inode: u64,
+    /// Seconds and nanoseconds since the epoch.
+    pub modified: (i64, i64),
+}
+
+impl Identity {
+    pub(crate) fn new(metadata: &Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Leftover {
     pub path: PathBuf,
     pub evidence: Evidence,
     pub contents: Contents,
+    pub identity: Identity,
+    /// Latest modification time of the files inside.
+    pub newest_file: Option<SystemTime>,
 }
 
 /// A program known to create data directories for apps it does not own.

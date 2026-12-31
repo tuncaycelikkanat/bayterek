@@ -5,7 +5,8 @@ It aims to answer one question, with evidence: *where did this file come from, a
 
 > **Status:** early development. `bayterek scan` lists leftovers of removed Flatpak apps
 > and pacman packages.
-> It is read-only; nothing can be cleaned yet.
+> `bayterek trash` moves one of them to the trash after you confirm, and
+> `bayterek restore` moves it back.
 
 The first version will cover the home directory on systems using pacman and Flatpak.
 It will never delete anything automatically: you choose what goes to the trash.

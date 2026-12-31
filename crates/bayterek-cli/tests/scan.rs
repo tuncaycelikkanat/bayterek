@@ -1,9 +1,10 @@
-//! Runs `bayterek scan` with a fake home directory and a fake `flatpak`.
+//! Runs the commands with a fake home directory and fake package managers.
 
 use std::fs;
+use std::io::{Read, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const FAKE_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -33,14 +34,68 @@ impl Home {
     }
 
     fn scan(&self, path: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_bayterek"))
+        self.command(env!("CARGO_BIN_EXE_bayterek"), path)
             .arg("scan")
+            .output()
+            .unwrap()
+    }
+
+    fn command(&self, program: &str, path: &str) -> Command {
+        let mut command = Command::new(program);
+        command
             .env("HOME", &self.0)
             .env("PATH", path)
             .env_remove("XDG_DATA_HOME")
-            .env_remove("FLATPAK_USER_DIR")
+            .env_remove("FLATPAK_USER_DIR");
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(env!("CARGO_BIN_EXE_bayterek"), FAKE_PATH)
+            .args(args)
+            .stdin(Stdio::null())
             .output()
             .unwrap()
+    }
+
+    /// Runs `bayterek trash` in a pseudo terminal and types `answer`.
+    fn trash(&self, path: &Path, answer: &str) -> Output {
+        self.trash_after(path, answer, || ())
+    }
+
+    /// Calls `before_answer` while the question is open.
+    fn trash_after(&self, path: &Path, answer: &str, before_answer: impl FnOnce()) -> Output {
+        let mut child = self
+            .command("script", FAKE_PATH)
+            .args(["--quiet", "--return", "--command"])
+            .arg(format!(
+                "'{}' trash '{}'",
+                env!("CARGO_BIN_EXE_bayterek"),
+                path.display()
+            ))
+            .arg("/dev/null")
+            .env("SHELL", "/bin/sh")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        // Read up to the question, or to the end if there is none.
+        let mut stdout = child.stdout.take().unwrap();
+        let mut text = Vec::new();
+        let mut byte = [0];
+        while !text.ends_with(b"to the trash: ") && stdout.read(&mut byte).unwrap() == 1 {
+            text.push(byte[0]);
+        }
+        before_answer();
+        // Without a question the command may have ended already.
+        let _ = writeln!(stdin, "{answer}");
+        stdout.read_to_end(&mut text).unwrap();
+        let mut output = child.wait_with_output().unwrap();
+        drop(stdin);
+        output.stdout = text;
+        output
     }
 }
 
@@ -186,4 +241,113 @@ fn pacman_problem_keeps_flatpak_results() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("pacman scan is incomplete"), "{error}");
     assert!(!error.contains("Flatpak scan is incomplete"), "{error}");
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+#[test]
+fn trash_needs_the_exact_answer_and_can_be_undone() {
+    let home = Home::new("trash");
+    home.launch("org.example.Gone");
+    home.installed("");
+    let path = home.0.join(".var/app/org.example.Gone");
+    fs::write(path.join("data/save"), "x").unwrap();
+
+    for answer in ["", "y", "no", "YES"] {
+        let output = home.trash(&path, answer);
+        assert!(text(&output).contains("Nothing was moved."), "{output:?}");
+        assert!(path.join("data/save").exists());
+    }
+    assert!(text(&home.run(&["history"])).contains("Nothing was moved yet."));
+
+    let output = home.trash(&path, "yes");
+    assert!(output.status.success(), "{output:?}");
+    assert!(text(&output).contains("may contain saves"), "{output:?}");
+    assert!(text(&output).contains("bayterek restore 1"), "{output:?}");
+    assert!(!path.exists());
+
+    let output = home.run(&["restore", "1"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(path.join("data/save")).unwrap(), b"x");
+    let history = text(&home.run(&["history"]));
+    assert!(history.contains("done, restored later"), "{history}");
+    assert!(history.contains("restore 1"), "{history}");
+
+    for id in ["1", "2", "9", "x", "-1"] {
+        assert_eq!(home.run(&["restore", id]).status.code(), Some(1), "{id}");
+    }
+}
+
+#[test]
+fn trash_moves_only_listed_leftovers() {
+    let home = Home::new("trash-listed");
+    home.launch("org.example.Kept");
+    home.installed("org.example.Kept\n");
+    let documents = home.0.join("Documents");
+    fs::create_dir(&documents).unwrap();
+    let log = "[2100-01-01T00:00:00+0000] [ALPM] removed keyrings (1-1)\n";
+    fs::write(home.0.join("pacman.log"), log).unwrap();
+    let protected = home.0.join(".local/share/keyrings");
+    fs::create_dir_all(protected.join("login")).unwrap();
+
+    for (path, message) in [
+        (home.0.join(".var/app/org.example.Kept"), "does not list"),
+        (documents, "does not list"),
+        (home.0.clone(), "does not list"),
+        (home.0.join("missing"), "does not list"),
+        (protected, "is protected"),
+    ] {
+        let output = home.trash(&path, "yes");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(text(&output).contains(message), "{output:?}");
+    }
+    assert!(home.0.join(".local/share/keyrings/login").exists());
+    assert!(!home.0.join(".local/share/Trash").exists());
+}
+
+#[test]
+fn trash_refuses_to_run_without_a_terminal() {
+    let home = Home::new("trash-pipe");
+    home.launch("org.example.Gone");
+    home.installed("");
+    let path = home.0.join(".var/app/org.example.Gone");
+    let output = home.run(&["trash", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output).contains("needs a terminal"), "{output:?}");
+    assert!(path.exists());
+}
+
+#[test]
+fn change_during_the_question_is_refused_and_recorded() {
+    let home = Home::new("trash-changed");
+    home.installed("");
+    // A change deep inside, and an app that was installed again.
+    for (id, change) in [("org.example.Used", "data/new"), ("org.example.Back", "")] {
+        home.launch(id);
+        let path = home.0.join(".var/app").join(id);
+        let output = home.trash_after(&path, "yes", || {
+            if change.is_empty() {
+                home.installed(&format!("{id}\n"));
+            } else {
+                fs::write(path.join(change), "x").unwrap();
+            }
+        });
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            text(&output).contains("changed since it was checked"),
+            "{output:?}"
+        );
+        assert!(path.join("data").exists());
+        let history = text(&home.run(&["history"]));
+        assert!(
+            history.contains(&format!("{id}\n    failed: the directory changed")),
+            "{history}"
+        );
+    }
 }

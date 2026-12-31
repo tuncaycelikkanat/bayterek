@@ -162,6 +162,8 @@ impl<'a> Rules<'a> {
                 Evidence::PacmanRemovedSimilarName { package }
             },
             contents: tree.contents,
+            identity: tree.identity,
+            newest_file: tree.newest_file,
         })
     }
 }

@@ -52,6 +52,8 @@ fn inspect(
             path: path.to_owned(),
             evidence: Evidence::FlatpakLaunchedButNotInstalled,
             contents: tree.contents,
+            identity: tree.identity,
+            newest_file: tree.newest_file,
         });
     }
     if written_by_plasma(&tree) {

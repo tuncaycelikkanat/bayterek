@@ -6,7 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bayterek_app::{App, AppError, Problem, Scan, Source};
+use bayterek_app::{App, AppError, OpenError, Problem, Scan, Source};
 use bayterek_core::{
     Confidence, Entry, EntryKind, Evidence, FileEvidence, Folder, KnownWriter, Leftover, Origin,
     ScanError, SkipReason, Usage,
@@ -318,6 +318,20 @@ impl ErrorView {
     }
 }
 
+impl From<OpenError> for ErrorView {
+    fn from(error: OpenError) -> Self {
+        let (code, detail) = match error {
+            OpenError::NotAFile => ("not-a-file", String::new()),
+            OpenError::Changed => ("file-changed", String::new()),
+            OpenError::Program => ("program", String::new()),
+            OpenError::NoHandler(kind) => ("no-handler", kind),
+            OpenError::Launcher(detail) => ("launcher", detail),
+            OpenError::Io(detail) => ("not-readable", detail),
+        };
+        Self { code, detail }
+    }
+}
+
 /// For a folder of the file browser.
 impl From<ScanError> for ErrorView {
     fn from(error: ScanError) -> Self {
@@ -503,6 +517,14 @@ mod tests {
             "error.no-visit",
             "error.superseded",
             "error.stopped",
+            "error.not-a-file",
+            "error.file-changed",
+            "error.not-readable",
+            "error.program",
+            "error.no-handler",
+            "error.launcher",
+            "error.not-text",
+            "error.no-picture",
             "origin.app",
             "origin.installed",
             "origin.installed.similar",

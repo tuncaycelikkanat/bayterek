@@ -121,3 +121,8 @@ export const goBack = () => invoke<Listing>("go_back");
 export const goForward = () => invoke<Listing>("go_forward");
 export const refresh = () => invoke<Listing>("refresh");
 export const openScanned = (scan: number, folder: number) => invoke<Listing>("open_scanned", { scan, folder });
+export const openFile = (listing: number, item: number) => invoke<null>("open_file", { listing, item });
+/** Without an item, these mean the folder itself. */
+export const showOutside = (listing: number, item: number | null) => invoke<null>("show_outside", { listing, item });
+export const pathOf = (listing: number, item: number | null) => invoke<string>("path_of", { listing, item });
+export const picture = (listing: number, item: number) => invoke<ArrayBuffer>("picture", { listing, item });

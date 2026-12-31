@@ -1,6 +1,8 @@
 // Draws drops of water with WebGL2. First the background, the shadows and the
 // strands go into a picture. Then each drop bends the picture behind it.
 
+import { SMALL } from "./pictures.js";
+
 export type Color = readonly [number, number, number];
 
 /** Positions and sizes are in CSS pixels, from the top left corner. */
@@ -17,6 +19,8 @@ export interface Drop {
   ripple: number;
   /** From 0, sharp, to 1. */
   blur: number;
+  /** The place of its picture, or 0 for clear water. */
+  picture: number;
 }
 
 /** The strand of water between two drops. */
@@ -31,6 +35,10 @@ export interface Backdrop {
   edge: Color;
   dark: boolean;
 }
+
+/** The pictures of the drops share one square with so many on each side. */
+const CELLS = 16;
+export const MAX_PICTURES = CELLS * CELLS - 1;
 
 const HEADER = `#version 300 es
 precision highp float;
@@ -130,7 +138,9 @@ out vec2 v_point;
 flat out float v_radius;
 flat out vec4 v_color;
 flat out vec4 v_motion;
+flat out float v_picture;
 void main() {
+  v_picture = a_color.w;
   v_point = a_corner * 1.3;
   v_radius = a_place.z;
   v_color = vec4(a_color.rgb, a_place.w);
@@ -160,12 +170,15 @@ void main() {
 
 const DROP_FRAGMENT = `${HEADER}
 uniform sampler2D u_picture;
+uniform sampler2D u_gallery;
 in vec2 v_point;
 flat in float v_radius;
 flat in vec4 v_color;
 flat in vec4 v_motion;
+flat in float v_picture;
 out vec4 color;
 const vec2 LIGHT = vec2(-0.55, 0.835);
+const float CELLS = ${CELLS}.0;
 vec3 behind(vec2 shift) { return texture(u_picture, (gl_FragCoord.xy + shift * u_ratio) / (u_size * u_ratio)).rgb; }
 void main() {
   float angle = atan(v_point.y, v_point.x);
@@ -191,11 +204,18 @@ void main() {
   vec3 tone = v_color.rgb;
   vec3 body = back * mix(vec3(1.0), tone, 0.3 + 0.5 * steep);
   body += tone * u_dark * (0.2 + 0.4 * steep);
+  if (v_picture > 0.5) {
+    // The picture lies in the drop, which makes its middle larger.
+    vec2 spot = 0.5 + vec2(p.x, -p.y) * (0.36 + 0.12 * r * r) + vec2(n.x, -n.y) * ring * 0.05;
+    vec2 cell = vec2(mod(v_picture, CELLS), floor(v_picture / CELLS));
+    vec3 inner = texture(u_gallery, (cell + clamp(spot, 0.01, 0.99)) / CELLS).rgb;
+    body = mix(inner, inner * tone, 0.6 * steep);
+  }
   // Light enters at the top left and gathers on the other side.
   float side = dot(n.xy, -LIGHT);
   body *= 1.0 - 0.3 * smoothstep(0.0, 1.0, -side) * (1.0 - 0.5 * u_dark);
   float gather = smoothstep(0.1, 0.85, side) * (1.0 - smoothstep(0.8, 1.0, r));
-  body = mix(body, mix(tone, vec3(1.0), 0.72), gather * mix(0.75, 0.5, u_dark));
+  body = mix(body, mix(tone, vec3(1.0), 0.72), gather * mix(0.75, 0.5, u_dark) * (v_picture > 0.5 ? 0.45 : 1.0));
   body = mix(body, tone * mix(0.6, 1.1, u_dark), pow(steep, 3.0) * 0.7);
 
   float shine = dot(n, normalize(vec3(LIGHT * 0.95, 1.0)));
@@ -225,6 +245,7 @@ export class Water {
   private readonly drop: Batch;
   private readonly corners: WebGLBuffer;
   private readonly picture: WebGLTexture;
+  private readonly gallery: WebGLTexture;
   private readonly frame: WebGLFramebuffer;
   private width = 0;
   private height = 0;
@@ -260,9 +281,27 @@ export class Water {
     ] as const) {
       gl.texParameteri(gl.TEXTURE_2D, name, value);
     }
+    this.gallery = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.gallery);
+    // Three smaller versions, so that pictures in small drops do not flicker.
+    gl.texStorage2D(gl.TEXTURE_2D, 4, gl.RGBA8, CELLS * SMALL, CELLS * SMALL);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.activeTexture(gl.TEXTURE0);
     this.frame = gl.createFramebuffer();
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** Puts a picture on a place from 1 to `MAX_PICTURES`. */
+  setPicture(place: number, picture: HTMLCanvasElement): void {
+    const { gl } = this;
+    if (gl.isContextLost()) return;
+    gl.activeTexture(gl.TEXTURE1);
+    const [x, y] = [(place % CELLS) * SMALL, Math.floor(place / CELLS) * SMALL];
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   /** `drops` must be sorted, the farthest first. `time` is in seconds. */
@@ -291,6 +330,7 @@ export class Water {
       gl.uniform1f(uniforms.get("u_time") ?? null, time);
       gl.uniform1f(uniforms.get("u_dark") ?? null, backdrop.dark ? 1 : 0);
       gl.uniform1i(uniforms.get("u_picture") ?? null, 0);
+      gl.uniform1i(uniforms.get("u_gallery") ?? null, 1);
       return uniforms;
     };
     const instances = (batch: Batch, numbers: number[]) => {
@@ -306,7 +346,7 @@ export class Water {
 
     const shapes = drops.flatMap((drop) => [
       ...[drop.x, drop.y, drop.radius, drop.alpha],
-      ...[...drop.color, 0],
+      ...[...drop.color, drop.picture],
       ...[drop.wobble, drop.phase, drop.ripple, drop.blur],
     ]);
     // Lower, wider and flatter than the drop.

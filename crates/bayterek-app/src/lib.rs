@@ -2,15 +2,17 @@
 //!
 //! Returns data and typed errors. Each interface has its own text.
 
+mod open;
 mod privilege;
 mod scan;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use bayterek_core::{Entry, Leftover, ScanError};
+use bayterek_core::{Entry, Leftover, ReadError, ScanError};
 use bayterek_safety::{Action, Failure, Store, check_path};
 
+pub use open::OpenError;
 pub use privilege::{PrivilegeError, refuse_root};
 pub use scan::{Problem, Scan, Source};
 
@@ -61,6 +63,38 @@ impl App {
     /// it from the home directory.
     pub fn list_folder(&self, folder: &[OsString]) -> Result<Vec<Entry>, ScanError> {
         bayterek_core::list_folder(&self.home, folder)
+    }
+
+    /// Opens a listed file with the default program. Refuses programs.
+    pub fn open_file(&self, folder: &[OsString], entry: &Entry) -> Result<(), OpenError> {
+        open::open(&self.home, folder, entry)
+    }
+
+    /// Shows a listed entry, or the folder itself, in the usual file manager.
+    pub fn show_in_file_manager(
+        &self,
+        folder: &[OsString],
+        entry: Option<&Entry>,
+    ) -> Result<(), OpenError> {
+        let path = self.path_of(folder);
+        open::show_in_file_manager(&path, entry.map(|entry| entry.name.as_os_str()))
+    }
+
+    /// Reads a listed file that has at most `limit` bytes.
+    pub fn read_file(
+        &self,
+        folder: &[OsString],
+        entry: &Entry,
+        limit: usize,
+    ) -> Result<Vec<u8>, ReadError> {
+        let (_, bytes) = bayterek_core::read_start(&self.home, folder, entry, limit)?;
+        Ok(bytes)
+    }
+
+    pub fn path_of(&self, folder: &[OsString]) -> PathBuf {
+        let mut path = self.home.clone();
+        path.extend(folder);
+        path
     }
 
     /// Finds the leftover at `path` and checks that it may be moved. Interfaces

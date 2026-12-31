@@ -5,7 +5,8 @@
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf};
@@ -19,6 +20,7 @@ use crate::model::{Identity, ScanError};
 pub const MAX_COUNT: u64 = 1000;
 /// Counting stops after so many entries of all folders together.
 const MAX_COUNTED: u64 = 200_000;
+const MOUNT_TABLE: &str = "/proc/self/mountinfo";
 const FOLDER: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
@@ -52,9 +54,8 @@ pub struct Entry {
 /// Lists the folder that `components` lead to, sorted by name. Fails if one of
 /// them is a symbolic link, a mount point or not the plain name of a folder.
 pub fn list_folder(home: &Path, components: &[OsString]) -> Result<Vec<Entry>, ScanError> {
-    let table = Path::new("/proc/self/mountinfo");
-    let text = fs::read(table).map_err(|error| ScanError::Io(table.to_owned(), error))?;
-    list_with_mounts(home, components, &mount_points(&text))
+    let mounts = read_mount_points().map_err(|error| ScanError::Io(MOUNT_TABLE.into(), error))?;
+    list_with_mounts(home, components, &mounts)
 }
 
 fn list_with_mounts(
@@ -174,6 +175,68 @@ fn count(parent: &OwnedFd, name: &OsStr, budget: &mut u64) -> Option<u64> {
         }
     }
     Some(count)
+}
+
+#[derive(Debug)]
+pub enum ReadError {
+    NotAFile,
+    /// It is not the file that was listed.
+    Changed,
+    Io(io::Error),
+}
+
+impl From<Errno> for ReadError {
+    fn from(error: Errno) -> Self {
+        match error {
+            Errno::NOENT | Errno::LOOP | Errno::NOTDIR => Self::Changed,
+            error => Self::Io(error.into()),
+        }
+    }
+}
+
+/// Reads up to `limit` bytes of a listed file, if it is still the same one.
+/// Also returns its path. Never follows a symbolic link.
+pub fn read_start(
+    home: &Path,
+    components: &[OsString],
+    entry: &Entry,
+    limit: usize,
+) -> Result<(PathBuf, Vec<u8>), ReadError> {
+    if !matches!(entry.kind, EntryKind::File(_)) {
+        return Err(ReadError::NotAFile);
+    }
+    let mounts = read_mount_points().map_err(ReadError::Io)?;
+    let (path, folder) = open_folder(home, components, &mounts).map_err(|error| match error {
+        ScanError::NotADirectory(_) => ReadError::Changed,
+        ScanError::Io(_, error) => ReadError::Io(error),
+    })?;
+    // Opening a pipe or a device can have effects, so look at it first.
+    let is_same = |stat: &Stat| {
+        FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
+            && Some(identity(stat)) == entry.identity
+    };
+    if !is_same(&rustix::fs::statat(
+        &folder,
+        &entry.name,
+        AtFlags::SYMLINK_NOFOLLOW,
+    )?) {
+        return Err(ReadError::Changed);
+    }
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = rustix::fs::openat(&folder, &entry.name, flags, Mode::empty())?;
+    if !is_same(&rustix::fs::fstat(&file)?) {
+        return Err(ReadError::Changed);
+    }
+    let mut bytes = Vec::new();
+    File::from(file)
+        .take(limit as u64)
+        .read_to_end(&mut bytes)
+        .map_err(ReadError::Io)?;
+    Ok((path.join(&entry.name), bytes))
+}
+
+fn read_mount_points() -> io::Result<BTreeSet<PathBuf>> {
+    fs::read(MOUNT_TABLE).map(|text| mount_points(&text))
 }
 
 /// Reads the fifth field of each line of `/proc/self/mountinfo`.

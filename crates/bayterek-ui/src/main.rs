@@ -10,6 +10,7 @@ mod view;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use tauri::ipc::Response;
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
 use browser::{Browser, Step};
@@ -39,11 +40,11 @@ fn restore(session: State<'_, Session>, id: i64) -> Result<(), ErrorView> {
     session.restore(id)
 }
 
-/// Reads a folder on a thread of its own, because a disk may answer late.
-async fn browse(
+/// Works on a thread of its own, because a disk may answer late.
+async fn browse<T: Send + 'static>(
     browser: &Arc<Browser>,
-    work: impl FnOnce(&Browser) -> Result<ListingView, ErrorView> + Send + 'static,
-) -> Result<ListingView, ErrorView> {
+    work: impl FnOnce(&Browser) -> Result<T, ErrorView> + Send + 'static,
+) -> Result<T, ErrorView> {
     let browser = Arc::clone(browser);
     tauri::async_runtime::spawn_blocking(move || work(&browser))
         .await
@@ -85,6 +86,43 @@ async fn refresh(browser: State<'_, Arc<Browser>>) -> Result<ListingView, ErrorV
     browse(&browser, |browser| browser.go(Step::Refresh)).await
 }
 
+#[tauri::command]
+async fn open_file(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: usize,
+) -> Result<(), ErrorView> {
+    browse(&browser, move |browser| browser.open_file(listing, item)).await
+}
+
+#[tauri::command]
+async fn show_outside(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: Option<usize>,
+) -> Result<(), ErrorView> {
+    browse(&browser, move |browser| browser.show_outside(listing, item)).await
+}
+
+#[tauri::command]
+async fn path_of(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: Option<usize>,
+) -> Result<String, ErrorView> {
+    browse(&browser, move |browser| browser.path(listing, item)).await
+}
+
+#[tauri::command]
+async fn picture(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: usize,
+) -> Result<Response, ErrorView> {
+    let bytes = browse(&browser, move |browser| browser.picture(listing, item)).await?;
+    Ok(Response::new(bytes))
+}
+
 /// Opens a folder of the last scan in the file browser.
 #[tauri::command]
 async fn open_scanned(
@@ -117,7 +155,11 @@ fn main() -> ExitCode {
             go_back,
             go_forward,
             refresh,
-            open_scanned
+            open_scanned,
+            open_file,
+            show_outside,
+            path_of,
+            picture
         ])
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

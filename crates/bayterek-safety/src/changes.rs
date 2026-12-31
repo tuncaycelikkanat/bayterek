@@ -185,6 +185,10 @@ impl Changes<'_> {
 
     /// All changes, oldest first.
     pub(crate) fn all(&self) -> Result<Vec<Change>, Failure> {
+        // A journal of 0.1.0 that cannot be written now has no such table.
+        if !self.0.table_exists(None, "changes")? {
+            return Ok(Vec::new());
+        }
         self.list("")
     }
 

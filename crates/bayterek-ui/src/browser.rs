@@ -421,6 +421,11 @@ impl Browser {
             // The user went somewhere else in the meantime.
             return Err(ErrorView::new("superseded"));
         }
+        if keep && !state.visits.is_empty() && state.visits.get(position) != Some(&folder) {
+            // The user went somewhere else before this request got its number,
+            // so its position belongs to another folder now.
+            return Err(ErrorView::new("superseded"));
+        }
         let (entries, locked) = match result {
             Ok(result) => result,
             Err(error) => {
@@ -584,6 +589,11 @@ mod tests {
         let opened = browser.open_path(&home.join("a")).unwrap();
         assert_eq!(opened.folder, ["a"]);
         assert_eq!(code(browser.open_path(Path::new("/etc"))), "not-a-folder");
+        // The position of a late request can belong to another folder now.
+        let late = browser.show(vec!["b".into()], 0, true);
+        assert_eq!(code(late), "superseded");
+        let opened = browser.go(Step::Refresh).unwrap();
+        assert_eq!(opened.folder, ["a"]);
         // An older listing cannot be used after a newer one.
         assert_eq!(code(into(again.listing, 0)), "stale-listing");
     }

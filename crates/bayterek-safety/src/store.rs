@@ -267,14 +267,16 @@ impl Store {
             if action.state != ActionState::Pending {
                 continue;
             }
-            let result = match action.kind {
-                ActionKind::Trash => self.recover_trash(&action)?,
-                ActionKind::Restore(_) => self.is_at_path(&action)?,
+            let is_done = match action.kind {
+                ActionKind::Trash => self.recover_trash(&action),
+                ActionKind::Restore(_) => self.is_at_path(&action),
             };
-            let result = if result {
-                Ok(())
-            } else {
-                Err(&Failure::Interrupted)
+            let result = match is_done {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(&Failure::Interrupted),
+                // Something cannot be read now, so ask again next time. The
+                // other actions do not depend on it.
+                Err(_) => continue,
             };
             self.journal.finish(action.id, result)?;
         }
@@ -458,9 +460,11 @@ fn record(action: &Action) -> Record<'_> {
 fn shorten(name: &OsStr) -> OsString {
     let bytes = name.as_bytes();
     let mut end = bytes.len().min(MAX_TRASH_NAME);
-    // Do not cut a UTF-8 letter in two.
-    while end > 0 && end < bytes.len() && bytes[end] & 0xC0 == 0x80 {
-        end -= 1;
+    // Do not cut a UTF-8 letter in two. It has at most four bytes, but a name
+    // that is no text can have any number of such bytes.
+    if end < bytes.len() {
+        let is_start = |&at: &usize| bytes[at] & 0xC0 != 0x80;
+        end = (end - 3..=end).rev().find(is_start).unwrap_or(end);
     }
     OsStr::from_bytes(&bytes[..end]).to_owned()
 }

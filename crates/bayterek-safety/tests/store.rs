@@ -310,3 +310,20 @@ fn stopped_before_the_move_is_settled_as_failed() {
     assert_intact(&path);
     assert_eq!(home.trashed(), [vec![], Vec::<String>::new()]);
 }
+
+#[test]
+fn an_action_that_cannot_be_settled_does_not_stop_the_others() {
+    let home = Home::new("unsettled");
+    let path = home.app(".config/zip");
+    let id = home.store().trash(&path, &identity(&path)).unwrap();
+    home.sql("UPDATE actions SET state = 'pending'");
+    let trash = home.at(".local/share/Trash");
+    fs::rename(&trash, home.at("elsewhere")).unwrap();
+    symlink(home.at("elsewhere"), &trash).unwrap();
+    assert_eq!(home.last().state, ActionState::Pending);
+    assert_eq!(home.store().restore(id), Err(Failure::NothingToRestore));
+
+    fs::remove_file(&trash).unwrap();
+    fs::rename(home.at("elsewhere"), &trash).unwrap();
+    assert_eq!(home.store().restore(id), Ok(path));
+}

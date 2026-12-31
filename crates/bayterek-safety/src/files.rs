@@ -597,20 +597,23 @@ impl Store {
                 }
                 Outcome::NotDone
             }
-            ChangeKind::Restore if is_at_start => Outcome::Done,
             ChangeKind::Restore => {
                 let trashed = match change.undoes {
                     Some(id) => self.log().get(id)?,
                     None => None,
                 };
-                let is_there = match (trash()?, &trashed) {
-                    (Some(trash), Some(trashed)) => match trashed.trash_name.as_deref() {
-                        Some(name) => is_in_trash(&trash, name, trashed)?,
-                        None => false,
-                    },
-                    _ => false,
-                };
-                or_unclear(is_there, Outcome::NotDone)
+                if let (Some(trash), Some(trashed)) = (trash()?, &trashed)
+                    && let Some(name) = trashed.trash_name.as_deref()
+                {
+                    // A file can have two names, so the trash comes first.
+                    if is_in_trash(&trash, name, trashed)? {
+                        return Ok(Outcome::NotDone);
+                    }
+                    if is_at_start {
+                        trash.forget(name, &record(trashed));
+                    }
+                }
+                or_unclear(is_at_start, Outcome::Done)
             }
             ChangeKind::Trash => {
                 if let (Some(trash), Some(name)) = (trash()?, change.trash_name.as_deref()) {

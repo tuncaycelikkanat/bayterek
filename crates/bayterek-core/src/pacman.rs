@@ -1,13 +1,15 @@
 //! Finds directories of packages that pacman removed.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::DirEntry;
 use std::path::Path;
 use std::time::SystemTime;
 
 use crate::contents::{ContentKind, read_tree};
 use crate::directory;
-use crate::model::{Evidence, Leftover, ScanError, ScanResult, SkipReason, Skipped};
+use crate::model::{
+    Evidence, Folder, Leftover, Origin, ScanError, ScanResult, SkipReason, Skipped,
+};
 use crate::programs::Programs;
 
 const ROOTS: [(&[&str], ContentKind); 4] = [
@@ -32,8 +34,9 @@ pub struct PackageState {
 }
 
 /// Scans the application directories under `home`. Only directories whose name
-/// matches a removed package appear in the result. A directory that cannot be
-/// scanned does not stop the others, its error is returned beside the result.
+/// matches a removed package can be leftovers, the others appear just in
+/// [`ScanResult::folders`]. A directory that cannot be scanned does not stop
+/// the others, its error is returned beside the result.
 pub fn scan_pacman(home: &Path, state: &PackageState) -> (ScanResult, Vec<ScanError>) {
     let rules = Rules::new(state);
     let mut result = ScanResult::default();
@@ -47,7 +50,13 @@ pub fn scan_pacman(home: &Path, state: &PackageState) -> (ScanResult, Vec<ScanEr
             }
         };
         for entry in entries {
-            match rules.inspect(&entry, kind) {
+            let inspected = rules.inspect(&entry, kind);
+            // Symbolic links are not directories here.
+            if inspected.is_some() || entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                let skipped = inspected.as_ref().and_then(|result| result.as_ref().err());
+                result.folders.push(rules.folder(&entry, skipped.copied()));
+            }
+            match inspected {
                 Some(Ok(leftover)) => result.leftovers.push(leftover),
                 Some(Err(reason)) => {
                     let path = components.iter().collect::<std::path::PathBuf>();
@@ -77,12 +86,24 @@ pub(crate) fn base_name(name: &str) -> String {
     base.to_owned()
 }
 
+/// The removed package that most likely owns the directory `name`. Without an
+/// exact match, this is the variant that was removed last.
+fn owner<'a>(packages: &[(&'a str, SystemTime)], name: &str) -> Option<(&'a str, SystemTime)> {
+    packages
+        .iter()
+        .find(|(package, _)| *package == name)
+        .or_else(|| packages.iter().max_by_key(|(_, time)| *time))
+        .copied()
+}
+
 struct Rules<'a> {
     state: &'a PackageState,
     /// Removed packages by base name.
     removed: BTreeMap<String, Vec<(&'a str, SystemTime)>>,
     /// Base names of packages that are installed or replaced.
     present: HashSet<String>,
+    /// Installed packages by base name.
+    installed: HashMap<String, Vec<&'a str>>,
 }
 
 impl<'a> Rules<'a> {
@@ -94,6 +115,13 @@ impl<'a> Rules<'a> {
                 .or_default()
                 .push((name.as_str(), *time));
         }
+        let mut installed: HashMap<String, Vec<_>> = HashMap::new();
+        for name in &state.installed {
+            installed
+                .entry(base_name(name))
+                .or_default()
+                .push(name.as_str());
+        }
         let present = state
             .installed
             .iter()
@@ -104,6 +132,43 @@ impl<'a> Rules<'a> {
             state,
             removed,
             present,
+            installed,
+        }
+    }
+
+    fn folder(&self, entry: &DirEntry, skipped: Option<SkipReason>) -> Folder {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let group = base_name(&name);
+        Folder {
+            path: entry.path(),
+            origin: self.origin(&name, &group),
+            group,
+            skipped,
+        }
+    }
+
+    fn origin(&self, name: &str, base: &str) -> Origin {
+        if let Some(packages) = self.installed.get(base) {
+            let same_name = packages.contains(&name);
+            return Origin::Installed {
+                package: if same_name { name } else { packages[0] }.to_owned(),
+                same_name,
+            };
+        }
+        if self.state.programs.has_command(base) {
+            return Origin::Program;
+        }
+        match self
+            .removed
+            .get(base)
+            .and_then(|packages| owner(packages, name))
+        {
+            Some((package, time)) => Origin::Removed {
+                package: package.to_owned(),
+                same_name: package == name,
+                time,
+            },
+            None => Origin::Unknown,
         }
     }
 
@@ -137,12 +202,7 @@ impl<'a> Rules<'a> {
             return Err(SkipReason::ProgramExists);
         }
 
-        let same_name = packages.iter().find(|(package, _)| *package == name);
-        // Without an exact match, the variant that was removed last is the
-        // most likely owner.
-        let &(package, removed_at) = same_name
-            .or_else(|| packages.iter().max_by_key(|(_, time)| *time))
-            .ok_or(SkipReason::NoEvidence)?;
+        let (package, removed_at) = owner(packages, name).ok_or(SkipReason::NoEvidence)?;
 
         let tree = read_tree(path, kind, |_| kind).map_err(|_| SkipReason::Unreadable)?;
         if tree.newest_file.is_some_and(|time| time > removed_at) {
@@ -153,13 +213,16 @@ impl<'a> Rules<'a> {
             return Err(SkipReason::Unreadable);
         }
 
-        let package = package.to_owned();
         Ok(Leftover {
             path: path.to_owned(),
-            evidence: if same_name.is_some() {
-                Evidence::PacmanRemovedSameName { package }
+            evidence: if package == name {
+                Evidence::PacmanRemovedSameName {
+                    package: package.to_owned(),
+                }
             } else {
-                Evidence::PacmanRemovedSimilarName { package }
+                Evidence::PacmanRemovedSimilarName {
+                    package: package.to_owned(),
+                }
             },
             contents: tree.contents,
             identity: tree.identity,

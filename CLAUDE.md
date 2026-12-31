@@ -102,6 +102,12 @@ Paketler `crates/` altında `bayterek-` ön ekiyle durur ve ihtiyaç duyulan aş
 - Pacman araması ilk aşamada `~/.config`, `~/.cache`, `~/.local/share` ve `~/.local/state` altındaki uygulama klasörleriyle sınırlıdır.
 - Kullanıcının belgeleri, fotoğrafları ve projeleri listeye girmez.
 
+Kalıntı olmayan klasörlerin kaynağı yalnızca bilgi olarak gösterilir:
+
+- Ad eşleşmesi ipucudur, sahiplik kanıtı değildir; ekranda da böyle yazar.
+- Bu klasörlerde çöpe gönderme düğmesi çıkmaz. "Kaynağı bilinmiyor" silinebilir demek değildir.
+- Kalıntıyı engellemek için kullanılan gevşek eşleşmeler (İndirilenler'deki bir dosya adı gibi) "program var" diye gösterilmez.
+
 Her öğede yol, kapladığı alan, kanıt, güven düzeyi ve içerik türü gösterilir:
 
 | İçerik türü | Anlamı |
@@ -157,4 +163,9 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Türkçe ve İngilizce metinler, klavyeyle kullanım
 - [x] Arayüzden çöpe gönderme ve geri alma denemesi
 
-Aşama 4'ün görevleri, sırası gelince yazılır.
+**Aşama 4**
+
+- [x] Klasör kaynakları: her klasör için gerekçeli, salt okunur bilgi
+- [ ] Arama ve filtre
+- [ ] Seçili öğenin bağlantı listesi ve 2D şeması
+- [ ] Gerçek sistemde örneklerin elle doğrulanması

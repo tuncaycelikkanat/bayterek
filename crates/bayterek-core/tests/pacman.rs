@@ -147,14 +147,15 @@ fn program_outside_pacman_blocks() {
     let mut state = home.state(&["zip"]);
 
     let app_image = home.write("Applications/Zip-3.AppImage");
-    state.programs = Programs::find(&home.0, OsStr::new(""), &BTreeSet::new());
+    state.programs = Programs::find(&home.0, OsStr::new(""), &BTreeSet::new()).unwrap();
     assert_eq!(home.skip_reason(&state), SkipReason::ProgramExists);
 
     fs::remove_file(app_image).unwrap();
     home.write("tools/zip");
-    state.programs = Programs::find(&home.0, OsStr::new(""), &BTreeSet::new());
+    state.programs = Programs::find(&home.0, OsStr::new(""), &BTreeSet::new()).unwrap();
     assert_eq!(home.scan(&state).leftovers.len(), 1);
-    state.programs = Programs::find(&home.0, home.0.join("tools").as_os_str(), &BTreeSet::new());
+    state.programs =
+        Programs::find(&home.0, home.0.join("tools").as_os_str(), &BTreeSet::new()).unwrap();
     assert_eq!(home.skip_reason(&state), SkipReason::ProgramExists);
 }
 
@@ -190,4 +191,16 @@ fn symlinked_root_does_not_stop_the_others() {
     let (result, errors) = scan_pacman(&home.0, &home.state(&["zip"]));
     assert_eq!(result.leftovers.len(), 1);
     assert!(matches!(&errors[..], [ScanError::NotADirectory(path)] if path.ends_with(".config")));
+}
+
+#[test]
+fn unlistable_program_directory_is_an_error() {
+    let home = Home::new("program-dir");
+    home.write(".local/bin/zip");
+    let directory = home.0.join(".local/bin");
+    // Programs can still be run by name without the read permission.
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o111)).unwrap();
+    let programs = Programs::find(&home.0, OsStr::new(""), &BTreeSet::new());
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(matches!(programs, Err(ScanError::Io(path, _)) if path == directory));
 }

@@ -19,7 +19,7 @@ pub struct Pacman;
 pub struct RemovedPackages {
     /// Package name and the time of its latest removal.
     pub removed_at: BTreeMap<String, SystemTime>,
-    /// Those of them that another installed package provides.
+    /// Those of them that another installed package provides or replaces.
     pub provided: BTreeSet<String>,
 }
 
@@ -47,7 +47,15 @@ impl Pacman {
 
         let mut removed_at = parse_log(&String::from_utf8_lossy(&log));
         removed_at.retain(|name, _| !installed.contains(name));
-        let provided = provided(&removed_at)?;
+        let mut provided = provided(&removed_at)?;
+        if !removed_at.is_empty() {
+            let replaced = replaced(installed.len())?;
+            provided.extend(
+                replaced
+                    .into_iter()
+                    .filter(|name| removed_at.contains_key(name)),
+            );
+        }
         Ok(RemovedPackages {
             removed_at,
             provided,
@@ -69,6 +77,50 @@ fn provided(packages: &BTreeMap<String, SystemTime>) -> Result<BTreeSet<String>,
         .filter(|name| !missing.contains(*name))
         .cloned()
         .collect())
+}
+
+/// Names in the `Replaces` field of all installed packages. `pacman -T` does
+/// not look at this field.
+fn replaced(installed: usize) -> Result<BTreeSet<String>, ProviderError> {
+    let output = command::run(COMMAND, &["-Qi"])?;
+    let (names, fields) = parse_replaces(&command::output_text(COMMAND, &output)?);
+    // Every package has the field, so fewer fields mean unknown output.
+    if fields < installed {
+        return Err(command::failed(
+            COMMAND,
+            format!("found 'Replaces' for {fields} of {installed} packages"),
+        ));
+    }
+    Ok(names)
+}
+
+/// Returns the replaced names and the number of `Replaces` fields.
+fn parse_replaces(text: &str) -> (BTreeSet<String>, usize) {
+    let mut names = BTreeSet::new();
+    let mut fields = 0;
+    let mut in_field = false;
+    for line in text.lines() {
+        // Long values can continue on lines that start with a space.
+        let values = if line.starts_with(' ') {
+            line
+        } else {
+            let (field, values) = line.split_once(':').unwrap_or((line, ""));
+            in_field = field.trim_end() == "Replaces";
+            fields += usize::from(in_field);
+            values
+        };
+        if in_field {
+            // Entries can have a version: atk<=2.38.0-2
+            names.extend(
+                values
+                    .split_whitespace()
+                    .filter_map(|entry| entry.split(['<', '>', '=']).next())
+                    .filter(|name| is_package_name(name) && *name != "None")
+                    .map(str::to_owned),
+            );
+        }
+    }
+    (names, fields)
 }
 
 fn parse_list(text: &str) -> Result<BTreeSet<String>, ProviderError> {
@@ -203,6 +255,26 @@ mod tests {
 [1970-01-01T00:00:01+0000] [ALPM] removed --bad (1-1)
 [1970-01-01T00:00:01+0000] [ALPM] removed cut";
         assert_eq!(parse_log(log), BTreeMap::from([("zip".to_owned(), at(10))]));
+    }
+
+    #[test]
+    fn reads_replaced_names() {
+        let text = "\
+Name            : a
+Provides        : x
+Replaces        : old  atk<=2.38.0-2
+                  wrapped>1
+Installed Size  : 1 KiB
+
+Name            : b
+Replaces        : None
+";
+        let (names, fields) = parse_replaces(text);
+        assert_eq!(
+            names.into_iter().collect::<Vec<_>>(),
+            ["atk", "old", "wrapped"]
+        );
+        assert_eq!(fields, 2);
     }
 
     #[test]

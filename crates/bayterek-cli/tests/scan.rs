@@ -133,10 +133,19 @@ fn lists_pacman_leftovers() {
     // Removed in the future, so that the new files are older.
     let log = "[2100-01-01T00:00:00+0000] [ALPM] removed gone-app (1-1)\n\
                [2100-01-01T00:00:00+0000] [ALPM] removed replaced (1-1)\n\
+               [2100-01-01T00:00:00+0000] [ALPM] removed renamed (1-1)\n\
                [2001-01-01T00:00:00+0000] [ALPM] removed used (1-1)\n";
     fs::write(home.0.join("pacman.log"), log).unwrap();
     fs::write(home.0.join("pacman-provided"), "replaced").unwrap();
-    for name in ["gone-app", "Gone-App", "replaced", "used", "unrelated"] {
+    fs::write(home.0.join("pacman-replaced"), "renamed<=2-1  x").unwrap();
+    for name in [
+        "renamed",
+        "gone-app",
+        "Gone-App",
+        "replaced",
+        "used",
+        "unrelated",
+    ] {
         let directory = home.0.join(".config").join(name);
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join("settings"), "x").unwrap();
@@ -151,7 +160,8 @@ fn lists_pacman_leftovers() {
     assert!(listed.contains(".config/Gone-App\n"), "{text}");
     assert!(listed.contains("Confidence: guess"), "{text}");
     assert!(
-        skipped.contains("replacement is installed (1):\n    .config/replaced"),
+        skipped
+            .contains("replacement is installed (2):\n    .config/renamed\n    .config/replaced"),
         "{text}"
     );
     assert!(

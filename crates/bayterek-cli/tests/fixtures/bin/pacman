@@ -1,8 +1,17 @@
 #!/bin/sh
 # Fake pacman for tests: $HOME/pacman-list holds the installed packages and
-# $HOME/pacman-provided one name that another package provides.
+# $HOME/pacman-provided one name that another package provides. The first
+# installed package replaces the names in $HOME/pacman-replaced.
 case "$1" in
 -Qq) exec cat "$HOME/pacman-list" ;;
+-Qi)
+    replaced=None
+    [ ! -f "$HOME/pacman-replaced" ] || replaced=$(cat "$HOME/pacman-replaced")
+    while read -r name; do
+        printf 'Name            : %s\nReplaces        : %s\n\n' "$name" "$replaced"
+        replaced=None
+    done <"$HOME/pacman-list"
+    ;;
 -T)
     shift
     provided=

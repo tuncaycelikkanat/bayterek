@@ -69,7 +69,8 @@ fn pacman(
     let removed = Pacman.removed(&installed).map_err(describe)?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let state = PackageState {
-        programs: Programs::find(home, &path, &flatpak_apps),
+        programs: Programs::find(home, &path, &flatpak_apps)
+            .map_err(|error| report::scan_error(&error))?,
         installed,
         removed_at: removed.removed_at,
         provided: removed.provided,

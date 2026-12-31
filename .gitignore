@@ -1,1 +1,4 @@
 /target
+/crates/bayterek-ui/gen
+/crates/bayterek-ui/web/js
+node_modules

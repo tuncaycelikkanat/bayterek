@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Bayterek</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="js/main.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Bayterek</h1>
+      <nav>
+        <button id="tab-leftovers" type="button"></button>
+        <button id="tab-history" type="button"></button>
+      </nav>
+      <button id="scan" type="button"></button>
+      <label><span id="language-label"></span>
+        <select id="language">
+          <option value="tr">Türkçe</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+    </header>
+    <p id="message" role="status" hidden></p>
+    <main id="leftovers">
+      <section id="list"></section>
+      <section id="detail" aria-live="polite"></section>
+    </main>
+    <main id="history" hidden></main>
+    <dialog id="confirm" aria-labelledby="confirm-title">
+      <h2 id="confirm-title"></h2>
+      <div id="confirm-body"></div>
+      <div class="actions">
+        <button id="confirm-no" type="button" autofocus></button>
+        <button id="confirm-yes" type="button" class="danger"></button>
+      </div>
+    </dialog>
+  </body>
+</html>

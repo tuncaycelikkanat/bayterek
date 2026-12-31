@@ -35,10 +35,7 @@ pub(crate) fn run(home: &Path) -> Scan {
     // Without a reliable list of installed packages a source has no results.
     let flatpak_apps = Flatpak.installed();
     let pacman = pacman(home, &flatpak_apps);
-    let flatpak = flatpak_apps
-        .map_err(Problem::Provider)
-        .and_then(|installed| scan_flatpak(home, &installed).map_err(Problem::Scan))
-        .map(|result| (result, Vec::new()));
+    let flatpak = flatpak(home, flatpak_apps).map(|result| (result, Vec::new()));
 
     let mut scan = Scan {
         results: Vec::new(),
@@ -58,6 +55,24 @@ pub(crate) fn run(home: &Path) -> Scan {
         }
     }
     scan
+}
+
+fn flatpak(
+    home: &Path,
+    apps: Result<BTreeSet<String>, ProviderError>,
+) -> Result<ScanResult, Problem> {
+    let (installed, missing) = match apps {
+        Ok(installed) => (installed, None),
+        Err(error @ ProviderError::CommandNotFound { .. }) => (BTreeSet::new(), Some(error)),
+        Err(error) => return Err(Problem::Provider(error)),
+    };
+    let result = scan_flatpak(home, &installed).map_err(Problem::Scan)?;
+    match missing {
+        // Without Flatpak nothing can be said about its directories. If there
+        // are none, nothing is missing from the result either.
+        Some(error) if !result.folders.is_empty() => Err(Problem::Provider(error)),
+        _ => Ok(result),
+    }
 }
 
 fn pacman(

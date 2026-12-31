@@ -267,16 +267,29 @@ fn printable(name: &OsStr) -> String {
     escape(&name.to_string_lossy())
 }
 
-/// Escapes control characters, so that a file name cannot control the terminal.
+/// Escapes control characters and invisible ones that change the direction or
+/// the look of text, so that a file name cannot mislead.
 fn escape(text: &str) -> String {
     text.chars().fold(String::new(), |mut escaped, c| {
-        if c.is_control() {
+        if c.is_control() || is_invisible(c) {
             escaped.extend(c.escape_default());
         } else {
             escaped.push(c);
         }
         escaped
     })
+}
+
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+    )
 }
 
 fn size(bytes: u64) -> String {
@@ -312,7 +325,8 @@ mod tests {
     }
 
     #[test]
-    fn escapes_control_characters_only() {
+    fn escapes_only_misleading_characters() {
         assert_eq!(escape("çöp\u{1b}[2J\n"), "çöp\\u{1b}[2J\\n");
+        assert_eq!(escape("a\u{202e}b 日本 é"), "a\\u{202e}b 日本 é");
     }
 }

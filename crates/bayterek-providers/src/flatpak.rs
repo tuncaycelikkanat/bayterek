@@ -5,9 +5,9 @@ use std::env;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 
-use crate::{PackageProvider, ProviderError};
+use crate::{PackageProvider, ProviderError, command};
 
 const COMMAND: &str = "flatpak";
 /// Covers system and user installations. `--all` includes runtimes and
@@ -70,39 +70,15 @@ fn check_installation(path: &Path) -> Result<(), ProviderError> {
 }
 
 fn run(args: &[&str]) -> Result<Output, ProviderError> {
-    Command::new(COMMAND)
-        .args(args)
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| match error.kind() {
-            ErrorKind::NotFound => ProviderError::CommandNotFound {
-                command: COMMAND.to_owned(),
-            },
-            _ => failed(error.to_string()),
-        })
-}
-
-fn failed(detail: String) -> ProviderError {
-    ProviderError::CommandFailed {
-        command: COMMAND.to_owned(),
-        detail,
-    }
+    command::run(COMMAND, args)
 }
 
 fn output_text(output: &Output) -> Result<String, ProviderError> {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stderr = stderr.trim();
-    // A warning may mean that the list is incomplete, so it is an error too.
-    if !output.status.success() || !stderr.is_empty() {
-        return Err(failed(if stderr.is_empty() {
-            output.status.to_string()
-        } else {
-            stderr.to_owned()
-        }));
-    }
+    command::output_text(COMMAND, output)
+}
 
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+fn failed(detail: String) -> ProviderError {
+    command::failed(COMMAND, detail)
 }
 
 fn parse_list(text: &str) -> Result<BTreeSet<String>, ProviderError> {
@@ -129,18 +105,7 @@ fn is_app_id(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::process::ExitStatusExt;
-    use std::process::ExitStatus;
-
     use super::*;
-
-    fn output(exit_code: i32, stdout: &str, stderr: &str) -> Output {
-        Output {
-            status: ExitStatus::from_raw(exit_code << 8),
-            stdout: stdout.into(),
-            stderr: stderr.into(),
-        }
-    }
 
     #[test]
     fn reads_ids_and_merges_duplicates() {
@@ -154,20 +119,6 @@ mod tests {
     #[test]
     fn empty_list_is_valid() {
         assert!(parse_list("").unwrap().is_empty());
-    }
-
-    #[test]
-    fn failure_is_not_an_empty_list() {
-        for bad in [
-            output(1, "", ""),
-            output(1, "org.a.B\n", "error: x"),
-            output(0, "org.a.B\n", "warning: x"),
-        ] {
-            assert!(
-                matches!(output_text(&bad), Err(ProviderError::CommandFailed { .. })),
-                "{bad:?}"
-            );
-        }
     }
 
     #[test]

@@ -231,8 +231,7 @@ impl Store {
                 self.log().set_mark(change.id, mark)?;
                 // Some filesystems cannot rename without replacing. Then the
                 // copy could never get its name, so find out while it is empty.
-                let mut probe = part.name.clone();
-                probe.push(".test");
+                let probe = probe_of(&part).name;
                 let move_part =
                     |from, to| move_checked(target, from, target, to, mark.inode, identify_entry);
                 move_part(&part.name, &probe)?;
@@ -521,13 +520,16 @@ impl Store {
 
     /// After a copy that did not end, moves its part to the trash.
     fn discard_left_part(&self, rules: &Rules, change: &Change, to: &Place) -> Result<(), Failure> {
-        let part = part_of(change.id, to);
+        let mut part = part_of(change.id, to);
         if rules.is_mounted(&part.folder) {
             return Err(Failure::Mounted);
         }
         let Ok(folder) = open_below(&self.home, &part.folder, false) else {
             return Ok(());
         };
+        if mark(&folder, &part.name).is_err() {
+            part = probe_of(&part);
+        }
         let Ok(found) = mark(&folder, &part.name) else {
             return Ok(());
         };
@@ -625,6 +627,13 @@ fn part_of(change: i64, to: &Place) -> Place {
         folder: to.folder.clone(),
         name: format!(".bayterek-copy-{change}").into(),
     }
+}
+
+/// The other name that a copy has for a moment, to find out whether it can be renamed.
+fn probe_of(part: &Place) -> Place {
+    let mut probe = part.clone();
+    probe.name.push(".test");
+    probe
 }
 
 fn check_device(trash: &Trash, folder: &OwnedFd) -> Result<(), Failure> {

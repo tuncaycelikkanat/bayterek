@@ -1,7 +1,7 @@
 // Shows a folder as a drop of water with its contents around it. WebGL draws the
 // water. A plain canvas on top has the names and the icons, and takes the input.
 
-import { type EntryKind, ICONS, KINDS } from "./kinds.js";
+import { type EntryKind, KINDS, OUTLINES } from "./kinds.js";
 import { type SelectMode, modeOf } from "./list.js";
 import { type Vector, clamp, difference, mix, noise, turn } from "./space.js";
 import { type Backdrop, type Color, type Drop, type Strand, MAX_PICTURES, Water } from "./water.js";
@@ -32,11 +32,13 @@ export interface Actions {
   menu(index: number | null, x: number, y: number): void;
   /** Somebody clicked the drop that stands for the rest. */
   showRest(): void;
+  /** Whether a dragged entry can go into this folder. */
+  canTake(index: number, into: number): boolean;
   /** An entry was dragged into a folder. `takeBack` undoes the movement. */
   put(index: number, into: number): void;
   /** A dragged entry is at this place of the window. `isOutside` if that is not in the picture. */
   carry(index: number, x: number, y: number, isOutside: boolean): void;
-  /** The drag ended there. Returns whether the entry goes somewhere. Null if it was given up. */
+  /** The drag ended there. Null if that is in the picture, or if it was given up. */
   drop(index: number, at: { x: number; y: number } | null): void;
   /** The picture has another size now. */
   resized(): void;
@@ -93,6 +95,8 @@ interface View {
   pitch: number;
   distance: number;
 }
+
+const ICONS = Object.fromEntries(KINDS.map((kind) => [kind, new Path2D(OUTLINES[kind])])) as Record<EntryKind, Path2D>;
 
 const CENTER_RADIUS = 66;
 const FIRST_RING = 150;
@@ -197,6 +201,8 @@ export class Droplets {
   private water: Water | null;
   private colors = readColors();
   private scene: Scene | null = null;
+  /** What the scene shows, without the numbers of the entries. */
+  private state = "";
   private nodes: Node[] = [];
   private shown: Shown[] = [];
   private hovered: Node | null = null;
@@ -270,10 +276,12 @@ export class Droplets {
         if (index !== null) this.actions.drop(index, this.isOutside(event) ? { x: event.clientX, y: event.clientY } : null);
       }
     };
-    canvas.onpointercancel = () => {
+    const cancel = () => {
       this.drag = null;
       this.giveUp();
     };
+    canvas.onpointercancel = canvas.onlostpointercapture = cancel;
+    window.addEventListener("blur", cancel);
     canvas.onpointerenter = () => (this.pointerInside = true);
     canvas.onpointerleave = () => {
       this.pointerInside = false;
@@ -413,8 +421,9 @@ export class Droplets {
   /** The folder below a dragged drop. */
   private folderAt(event: MouseEvent): Node | null {
     if (!this.carried) return null;
+    const { index } = this.carried.node;
     const node = this.nodeAt(event, this.carried.node);
-    return node && node.kind === "folder" && !node.center && node.index !== null ? node : null;
+    return node && !node.center && node.index !== null && index !== null && this.actions.canTake(index, node.index) ? node : null;
   }
 
   /** Moves the dragged drop with the pointer. Its strand follows like rubber. */
@@ -442,6 +451,18 @@ export class Droplets {
   }
 
   show(scene: Scene, way: Way): void {
+    const { state } = this;
+    this.state = JSON.stringify([scene.key, scene.label, scene.items.map(({ index: _, ...item }) => item)]);
+    if (way === "refresh" && state === this.state && !this.sunk) {
+      // Something else in the folder changed, so the water can stay calm.
+      const items = new Map(scene.items.map((item) => [`${scene.key}/${item.key}`, item]));
+      const nodes = this.nodes.filter((node) => node.growGoal > 0 && !node.center);
+      const selected = nodes.find((node) => node.index === this.selected && node.index !== null);
+      for (const node of nodes) node.index = items.get(node.key)?.index ?? null;
+      this.selected = selected?.index ?? null;
+      this.scene = scene;
+      return;
+    }
     const old = new Map(this.nodes.filter((node) => node.growGoal > 0).map((node) => [node.key, node]));
     const oldCenter = this.nodes.find((node) => node.center && node.growGoal > 0);
     this.scene = scene;
@@ -455,11 +476,11 @@ export class Droplets {
 
     const { sunk } = this;
     if (this.carried) {
-      this.carried.node.goal = this.carried.home;
       this.drag = null;
+      this.giveUp();
     }
     if (sunk) sunk.node.goal = sunk.home;
-    this.carried = this.sunk = null;
+    this.sunk = null;
 
     const { clientWidth, clientHeight } = this.canvas;
     if (clientWidth > 0) this.stretch = clamp(Math.sqrt(clientWidth / clientHeight), 0.8, 1.3);
@@ -643,6 +664,11 @@ export class Droplets {
     if (!this.drag) {
       this.hover(this.nodeAt(event));
       return;
+    }
+    // The button can be let go where nobody tells the page.
+    if (!(event.buttons & 1)) {
+      this.drag = null;
+      return this.giveUp();
     }
     const x = event.clientX - this.drag.x;
     const y = event.clientY - this.drag.y;

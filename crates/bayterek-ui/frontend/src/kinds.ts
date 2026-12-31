@@ -24,7 +24,7 @@ export function kindOf(entry: Entry): EntryKind {
 }
 
 /** Outlines on a field of 24 by 24. */
-const OUTLINES: Record<EntryKind, string> = {
+export const OUTLINES: Record<EntryKind, string> = {
   folder: "M3.5 7.5a2 2 0 0 1 2-2h4l2.2 2.5h6.8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
   document: "M7 3.5h7l4 4v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM8.5 11.5h6M8.5 15.5h6",
   image: "M5.5 5h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM4 16.5l4.5-4.5 3.5 3.5 2.5-2.5 5.5 5M16.5 9a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
@@ -36,10 +36,6 @@ const OUTLINES: Record<EntryKind, string> = {
   other: "M7 3.5h7l4 4v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z",
   mount: "M4 6.5h16v11H4zM4 13.5h16M16.5 15.500h.010",
 };
-
-export const ICONS = Object.fromEntries(
-  KINDS.map((kind) => [kind, new Path2D(OUTLINES[kind])]),
-) as Record<EntryKind, Path2D>;
 
 /** Icons for buttons. */
 const SIGNS = {

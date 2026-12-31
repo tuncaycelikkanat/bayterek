@@ -905,6 +905,29 @@ fn a_link_without_a_record_is_found() {
 }
 
 #[test]
+fn a_part_with_its_other_name_is_found() {
+    let home = Home::new("copy-probe-left");
+    let (id, _) = home.copy("note", "b").unwrap();
+    let part = home.at(&format!("b/.bayterek-copy-{id}.test"));
+    fs::rename(home.at("b/note"), part).unwrap();
+    home.sql("UPDATE changes SET state = 'pending'");
+    drop(home.store());
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn a_dead_link_instead_of_the_list_of_folders_is_no_list() {
+    let home = Home::new("user-dirs-link");
+    fs::create_dir_all(home.at(".config")).unwrap();
+    symlink("nowhere/x", home.at(".config/user-dirs.dirs")).unwrap();
+    assert_eq!(
+        bayterek_safety::user_folders(&home.0).unwrap(),
+        [""; 0].map(PathBuf::from)
+    );
+    home.rename("note", "x").unwrap();
+}
+
+#[test]
 fn a_pipe_instead_of_the_list_of_folders_does_not_block() {
     let home = Home::new("user-dirs-pipe");
     fs::create_dir_all(home.at(".config")).unwrap();

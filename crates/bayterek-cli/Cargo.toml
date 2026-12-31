@@ -11,6 +11,7 @@ name = "bayterek"
 path = "src/main.rs"
 
 [dependencies]
+bayterek-app = { path = "../bayterek-app" }
 bayterek-core = { path = "../bayterek-core" }
 bayterek-providers = { path = "../bayterek-providers" }
 bayterek-safety = { path = "../bayterek-safety" }

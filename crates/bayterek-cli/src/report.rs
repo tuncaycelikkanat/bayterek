@@ -5,32 +5,48 @@ use std::ffi::OsStr;
 use std::fmt::Write;
 use std::path::Path;
 
+use bayterek_app::{AppError, Problem, Source};
 use bayterek_core::{
     Confidence, Contents, Evidence, KnownWriter, Leftover, ScanError, ScanResult, SkipReason,
 };
 use bayterek_providers::ProviderError;
 use bayterek_safety::{Action, ActionKind, ActionState, Failure, PathError};
 
-pub const FLATPAK_NEEDED: &str =
-    "the Flatpak list is needed to rule out apps that are still installed";
-
-#[derive(Clone, Copy)]
-pub enum Source {
-    Flatpak,
-    Pacman,
-}
-
-impl Source {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Flatpak => "Flatpak",
-            Self::Pacman => "pacman",
-        }
+fn source_name(source: Source) -> &'static str {
+    match source {
+        Source::Flatpak => "Flatpak",
+        Source::Pacman => "pacman",
     }
 }
 
-pub fn problem(source: Source, message: &str) -> String {
-    format!("{} scan is incomplete: {message}", source.name())
+pub fn problem((source, problem): &(Source, Problem)) -> String {
+    let reason = match problem {
+        Problem::Provider(error) => provider_error(error),
+        Problem::Scan(error) => scan_error(error),
+        Problem::FlatpakNeeded => {
+            "the Flatpak list is needed to rule out apps that are still installed".to_owned()
+        }
+    };
+    format!("{} scan is incomplete: {reason}", source_name(*source))
+}
+
+pub fn app_error(error: &AppError) -> String {
+    match error {
+        AppError::Home(detail) => format!("could not open the home directory: {}", escape(detail)),
+        AppError::TrashLocation => "a trash outside ~/.local/share is not supported".to_owned(),
+        AppError::NotListed(problems) => {
+            let mut text = "'bayterek scan' does not list this path as a leftover".to_owned();
+            for item in problems {
+                text.push('\n');
+                text.push_str(&problem(item));
+            }
+            text
+        }
+        AppError::Incomplete => {
+            "some of its contents could not be checked, so it was not moved".to_owned()
+        }
+        AppError::Failure(reason) => failure(reason),
+    }
 }
 
 pub fn scan_results(results: &[(Source, ScanResult)]) -> String {
@@ -50,7 +66,7 @@ pub fn scan_results(results: &[(Source, ScanResult)]) -> String {
 
 fn section(source: Source, result: &ScanResult) -> String {
     let mut text = String::new();
-    let source = source.name();
+    let source = source_name(source);
     if result.leftovers.is_empty() {
         let _ = writeln!(text, "No {source} leftovers found.");
     } else {
@@ -148,7 +164,7 @@ fn skip_reason(reason: SkipReason) -> &'static str {
     }
 }
 
-pub fn provider_error(error: &ProviderError) -> String {
+fn provider_error(error: &ProviderError) -> String {
     let reason = match error {
         ProviderError::CommandNotFound { command } => format!("'{command}' was not found"),
         ProviderError::CommandFailed { command, detail } => {
@@ -164,7 +180,7 @@ pub fn provider_error(error: &ProviderError) -> String {
     format!("cannot tell which programs are installed or removed: {reason}")
 }
 
-pub fn scan_error(error: &ScanError) -> String {
+fn scan_error(error: &ScanError) -> String {
     match error {
         ScanError::NotADirectory(path) => format!(
             "{} is not a real directory; symbolic links are not followed",
@@ -218,7 +234,7 @@ pub fn history(actions: &[Action]) -> String {
     text
 }
 
-pub fn failure(failure: &Failure) -> String {
+fn failure(failure: &Failure) -> String {
     let text = match failure {
         Failure::Path(PathError::NotAllowed) => "this location is never moved",
         Failure::Path(PathError::Protected) => "this directory is protected",

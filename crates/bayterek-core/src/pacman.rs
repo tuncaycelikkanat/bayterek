@@ -174,8 +174,9 @@ impl<'a> Rules<'a> {
                 same_name: package == name,
                 time,
             },
-            None => known::origin(place, name)
+            None => known::shared(place, name)
                 .or_else(|| self.state.files.origin(name))
+                .or_else(|| known::program(place, name))
                 .unwrap_or(Origin::Unknown),
         }
     }

@@ -222,6 +222,7 @@ fn every_directory_has_an_origin_but_only_leftovers_are_listed() {
         ".config/mystery/x",
         ".config/tool/x",
         ".config/file",
+        ".local/share/Anki2/x",
         ".local/share/icons/x",
         ".local/state/bayterek/x",
         "commands/tool",
@@ -259,6 +260,7 @@ fn every_directory_has_an_origin_but_only_leftovers_are_listed() {
             ("Zip", "zip", removed),
             ("mystery", "mystery", Origin::Unknown),
             ("tool", "tool", Origin::Program),
+            ("Anki2", "anki2", Origin::KnownProgram { program: "Anki" }),
             ("icons", "icons", Origin::Shared),
             ("bayterek", "bayterek", Origin::Bayterek),
         ]

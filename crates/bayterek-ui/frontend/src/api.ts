@@ -38,6 +38,7 @@ export type Origin =
   | "removed"
   | "not-installed"
   | "plasma"
+  | "known"
   | "shared"
   | "bayterek"
   | "unknown";

@@ -206,7 +206,11 @@ function renderList(scan: api.Scan): Child[] {
   return items;
 }
 
-const statusOf = (folder: api.Folder) => (folder.leftover === null ? folder.origin : "leftover");
+/** All kinds of evidence for an installed package have the same status. */
+function statusOf(folder: api.Folder): string {
+  if (folder.leftover !== null) return "leftover";
+  return folder.origin.startsWith("installed-") ? "installed" : folder.origin;
+}
 
 function matches(folder: api.Folder): boolean {
   if (ui.status.value && ui.status.value !== statusOf(folder)) return false;
@@ -280,7 +284,7 @@ function programOf(folder: api.Folder): { title: string; notes: string[] } {
   if (folder.origin === "shared" || folder.origin === "bayterek") {
     return { title: tCode("status", folder.origin), notes: [] };
   }
-  const notes = [tCode("status", folder.origin)];
+  const notes = [tCode("status", folder.origin.startsWith("installed-") ? "installed" : folder.origin)];
   if (folder.removedAt !== null) {
     const date = new Date(folder.removedAt * 1000).toLocaleDateString(language());
     notes.push(t("relations.removed", { date }));
@@ -330,7 +334,7 @@ function folderDetail(folder: api.Folder): Child[] {
   if (folder.skipped && !["app", "plasma"].includes(folder.origin)) {
     rows.push(["detail.notLeftover", tCode("skip", folder.skipped)]);
   }
-  const byName = ["installed", "program", "removed"].includes(folder.origin);
+  const byName = folder.origin.startsWith("installed") || ["shortcut", "program", "removed"].includes(folder.origin);
   return [
     definitions(rows),
     ...(byName ? [el("p", "muted note", t("info.name"))] : []),

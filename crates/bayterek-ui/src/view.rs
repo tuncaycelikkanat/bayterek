@@ -5,7 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bayterek_app::{App, AppError, Problem, Scan, Source};
 use bayterek_core::{
-    Confidence, Evidence, Folder, KnownWriter, Leftover, Origin, ScanError, SkipReason, Usage,
+    Confidence, Evidence, FileEvidence, Folder, KnownWriter, Leftover, Origin, ScanError,
+    SkipReason, Usage,
 };
 use bayterek_providers::ProviderError;
 use bayterek_safety::{Action, ActionKind, ActionState, Failure};
@@ -172,6 +173,15 @@ impl FolderView {
                 };
                 (code, Some(package), *same_name, None)
             }
+            Origin::InstalledFile { package, evidence } => {
+                let code = match evidence {
+                    FileEvidence::Menu => "installed-menu",
+                    FileEvidence::Program => "installed-program",
+                    FileEvidence::Data => "installed-data",
+                };
+                (code, Some(package), false, None)
+            }
+            Origin::Shortcut => ("shortcut", None, false, None),
             Origin::Program => ("program", None, false, None),
             Origin::Removed {
                 package,
@@ -391,6 +401,10 @@ mod tests {
             "origin.app",
             "origin.installed",
             "origin.installed.similar",
+            "origin.installed-menu",
+            "origin.installed-program",
+            "origin.installed-data",
+            "origin.shortcut",
             "origin.removed.similar",
             "origin.program",
             "origin.removed",

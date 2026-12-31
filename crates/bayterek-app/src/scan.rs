@@ -3,7 +3,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use bayterek_core::{PackageState, Programs, ScanError, ScanResult, scan_flatpak, scan_pacman};
+use bayterek_core::{
+    KnownFiles, PackageFile, PackageState, Programs, ScanError, ScanResult, scan_flatpak,
+    scan_pacman,
+};
 use bayterek_providers::{Flatpak, PackageProvider, Pacman, ProviderError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,12 +73,23 @@ fn pacman(
         Err(_) => return Err(Problem::FlatpakNeeded),
     };
     let removed = Pacman.removed(&installed).map_err(Problem::Provider)?;
+    let files = Pacman
+        .owned(&KnownFiles::DIRECTORIES)
+        .map_err(Problem::Provider)?
+        .into_iter()
+        .map(|file| PackageFile {
+            package: file.package,
+            path: file.path,
+            directory: file.directory,
+        })
+        .collect();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let state = PackageState {
         programs: Programs::find(home, &path, flatpak_apps).map_err(Problem::Scan)?,
         installed,
         removed_at: removed.removed_at,
         provided: removed.provided,
+        files: KnownFiles::find(home, files),
     };
     Ok(scan_pacman(home, &state))
 }

@@ -182,6 +182,8 @@ impl FolderView {
             Origin::CreatedBy(KnownWriter::PlasmaBrowserIntegration) => {
                 ("plasma", None, false, None)
             }
+            Origin::Shared => ("shared", None, true, None),
+            Origin::Bayterek => ("bayterek", None, true, None),
             Origin::Unknown => ("unknown", None, false, None),
         };
         let parent = folder.path.parent().unwrap_or(&folder.path);
@@ -394,6 +396,8 @@ mod tests {
             "origin.removed",
             "origin.not-installed",
             "origin.plasma",
+            "origin.shared",
+            "origin.bayterek",
             "origin.unknown",
             "evidence.flatpak-launched",
             "evidence.pacman-same-name",

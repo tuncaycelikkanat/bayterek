@@ -277,6 +277,9 @@ function renderDetail(scan: api.Scan): Child[] {
 function programOf(folder: api.Folder): { title: string; notes: string[] } {
   if (folder.origin === "unknown") return { title: t("relations.unknown"), notes: [] };
   if (folder.origin === "plasma") return { title: t("relations.kde"), notes: [] };
+  if (folder.origin === "shared" || folder.origin === "bayterek") {
+    return { title: tCode("status", folder.origin), notes: [] };
+  }
   const notes = [tCode("status", folder.origin)];
   if (folder.removedAt !== null) {
     const date = new Date(folder.removedAt * 1000).toLocaleDateString(language());

@@ -181,6 +181,8 @@ h2:focus { outline: none; }
 .menu kbd { font: inherit; font-size: 0.8rem; color: var(--muted); }
 .menu .line { height: 1px; margin: 0.3rem 0.4rem; background: var(--line); }
 #files-notes { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: 0.3rem 1.5rem; font-size: 0.85rem; color: var(--muted); min-height: 1.4rem; }
+#files-note button { padding: 0.1rem 0.6rem; margin-left: 0.4rem; }
+#files-list .cut { opacity: 0.45; font-style: italic; }
 #files-note.error { color: var(--warn); }
 #files-legend { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 1rem; }
 #files-legend li::before { content: ""; display: inline-block; width: 0.7em; height: 0.7em; margin-right: 0.45em; border-radius: 50%; background: var(--dot); }
@@ -198,6 +200,9 @@ h2:focus { outline: none; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.6rem 0.5rem 0; border-bottom: 1px solid var(--line); }
 dialog { width: min(34rem, 92vw); color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 1.2rem; }
+dialog form p { white-space: pre-line; overflow-wrap: anywhere; }
+dialog input[type="text"] { width: 100%; }
+dialog .problem { min-height: 1.3em; margin: 0.4rem 0 0; color: var(--warn); font-size: 0.9rem; }
 dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1rem; }
 /* The graph and the details share the right half. */

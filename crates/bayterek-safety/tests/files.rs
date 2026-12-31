@@ -1,0 +1,479 @@
+//! Changes files in temporary home directories, like the file browser does.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+
+use bayterek_core::Identity;
+use bayterek_safety::{ActionState, Change, ChangeKind, Failure, PathError, Seen, Store};
+use rusqlite::Connection;
+
+struct Home(PathBuf);
+
+impl Home {
+    /// Its directories are `a/sub` and `b`, its files `a/sub/file` and `note`.
+    fn new(test: &str) -> Self {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .canonicalize()
+            .unwrap()
+            .join(format!("files-{test}-{}", std::process::id()));
+        fs::create_dir_all(path.join("a/sub")).unwrap();
+        fs::create_dir(path.join("b")).unwrap();
+        fs::write(path.join("a/sub/file"), "content").unwrap();
+        fs::write(path.join("note"), "text").unwrap();
+        Self(path)
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        self.0.join(path)
+    }
+
+    fn store(&self) -> Store {
+        Store::open(&self.0).unwrap()
+    }
+
+    fn identity(&self, path: &str) -> Identity {
+        let metadata = fs::symlink_metadata(self.at(path)).unwrap();
+        Identity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        }
+    }
+
+    fn sql(&self, sql: &str) {
+        Connection::open(self.at(".local/state/bayterek/journal.sqlite"))
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+    }
+
+    fn last(&self) -> Change {
+        self.store().changes().unwrap().pop().unwrap()
+    }
+
+    fn rename(&self, path: &str, name: &str) -> Result<i64, Failure> {
+        seen(path, &self.identity(path), |seen| {
+            self.store().rename(seen, name)
+        })
+    }
+
+    fn move_into(&self, path: &str, folder: &str) -> Result<i64, Failure> {
+        let to = names(folder);
+        seen(path, &self.identity(path), |seen| {
+            self.store().move_into(seen, &to)
+        })
+    }
+
+    fn discard(&self, path: &str) -> Result<i64, Failure> {
+        seen(path, &self.identity(path), |seen| {
+            self.store().discard(seen)
+        })
+    }
+
+    fn create(&self, folder: &str, name: &str) -> Result<i64, Failure> {
+        self.store().create_folder(&names(folder), name)
+    }
+
+    /// Every entry below the home directory, without Bayterek's own files.
+    fn tree(&self) -> Vec<String> {
+        fn walk(folder: &Path, home: &Path, tree: &mut Vec<String>) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path
+                    .strip_prefix(home)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                if name == ".local" {
+                    continue;
+                }
+                tree.push(name);
+                if path.symlink_metadata().unwrap().is_dir() {
+                    walk(&path, home, tree);
+                }
+            }
+        }
+        let mut tree = Vec::new();
+        walk(&self.0, &self.0, &mut tree);
+        tree.sort();
+        tree
+    }
+
+    fn trashed(&self) -> [usize; 2] {
+        ["files", "info"].map(|name| {
+            fs::read_dir(self.at(".local/share/Trash").join(name)).map_or(0, Iterator::count)
+        })
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const TREE: [&str; 5] = ["a", "a/sub", "a/sub/file", "b", "note"];
+
+fn names(path: &str) -> Vec<OsString> {
+    Path::new(path).iter().map(OsStr::to_owned).collect()
+}
+
+fn seen<T>(path: &str, identity: &Identity, work: impl FnOnce(Seen<'_>) -> T) -> T {
+    let names = names(path);
+    let (name, folder) = names.split_last().unwrap();
+    work(Seen {
+        folder,
+        name,
+        identity,
+    })
+}
+
+#[test]
+fn a_new_folder_goes_away_again() {
+    let home = Home::new("create");
+    let id = home.create("a", "yeni klasör").unwrap();
+    assert!(home.at("a/yeni klasör").is_dir());
+    let change = home.last();
+    assert!(change.can_undo());
+    assert_eq!((change.id, change.kind), (id, ChangeKind::Create));
+    assert_eq!(change.path, home.at("a/yeni klasör"));
+
+    fs::write(home.at("a/yeni klasör/x"), "").unwrap();
+    assert_eq!(home.store().undo(id), Err(Failure::NotEmpty));
+    fs::remove_file(home.at("a/yeni klasör/x")).unwrap();
+    let undo = home.store().undo(id).unwrap();
+    assert_eq!(home.tree(), TREE);
+    assert_eq!(home.trashed(), [1, 1]);
+    assert_eq!(home.last().undoes, Some(id));
+    assert!(!home.last().can_undo());
+    assert_eq!(home.store().undo(id), Err(Failure::AlreadyRestored));
+    assert_eq!(home.store().undo(undo), Err(Failure::NothingToRestore));
+}
+
+#[test]
+fn a_new_folder_replaces_nothing() {
+    let home = Home::new("create-taken");
+    symlink("nowhere", home.at("link")).unwrap();
+    for name in ["a", "note", "link"] {
+        assert_eq!(home.create("", name), Err(Failure::PathTaken), "{name}");
+    }
+    assert_eq!(home.last().state, ActionState::Failed(Failure::PathTaken));
+    assert_eq!(home.create("", "x/y"), Err(Failure::BadName));
+    assert_eq!(home.create("missing", "x"), Err(Failure::Changed));
+    assert_eq!(home.create("note", "x"), Err(Failure::Changed));
+    let protected = Err(Failure::Path(PathError::Protected));
+    assert_eq!(home.create("", ".gnupg"), protected);
+    assert_eq!(home.create(".local/share/Trash", "x"), protected);
+    assert_eq!(
+        home.tree(),
+        ["a", "a/sub", "a/sub/file", "b", "link", "note"]
+    );
+}
+
+#[test]
+fn rename_and_undo() {
+    let home = Home::new("rename");
+    for (path, name, after) in [("a", "ç", "ç"), ("note", "note.txt", "note.txt")] {
+        let before = home.identity(path);
+        let id = home.rename(path, name).unwrap();
+        assert_eq!(home.identity(after), before);
+        assert!(!home.at(path).exists());
+        assert_eq!(home.last().kind, ChangeKind::Move(home.at(after)));
+        home.store().undo(id).unwrap();
+        assert_eq!(home.identity(path), before);
+        assert_eq!(home.tree(), TREE);
+    }
+}
+
+#[test]
+fn move_and_undo() {
+    let home = Home::new("move");
+    let id = home.move_into("a/sub", "b").unwrap();
+    assert_eq!(fs::read(home.at("b/sub/file")).unwrap(), b"content");
+    let second = home.move_into("b/sub/file", "").unwrap();
+    assert_eq!(home.tree(), ["a", "b", "b/sub", "file", "note"]);
+    // The contents of the folder changed since, but it is the same folder.
+    home.store().undo(id).unwrap();
+    assert_eq!(home.store().undo(second), Err(Failure::Changed));
+    assert!(home.at("file").exists());
+}
+
+#[test]
+fn a_move_replaces_nothing() {
+    let home = Home::new("taken");
+    fs::write(home.at("b/note"), "other").unwrap();
+    fs::create_dir(home.at("b/a")).unwrap();
+    assert_eq!(home.move_into("note", "b"), Err(Failure::PathTaken));
+    // An empty directory must stay, too.
+    assert_eq!(home.move_into("a", "b"), Err(Failure::PathTaken));
+    assert_eq!(home.rename("note", "a"), Err(Failure::PathTaken));
+    assert_eq!(home.rename("a", "a"), Err(Failure::PathTaken));
+    assert_eq!(home.move_into("note", ""), Err(Failure::PathTaken));
+    assert_eq!(fs::read(home.at("b/note")).unwrap(), b"other");
+    assert_eq!(fs::read(home.at("note")).unwrap(), b"text");
+
+    let id = home.rename("note", "other").unwrap();
+    fs::write(home.at("note"), "new").unwrap();
+    assert_eq!(home.store().undo(id), Err(Failure::PathTaken));
+    assert_eq!(fs::read(home.at("note")).unwrap(), b"new");
+    assert_eq!(fs::read(home.at("other")).unwrap(), b"text");
+    // It works after the other file is gone.
+    fs::remove_file(home.at("note")).unwrap();
+    home.store().undo(id).unwrap();
+    assert_eq!(fs::read(home.at("note")).unwrap(), b"text");
+}
+
+#[test]
+fn a_folder_cannot_move_into_itself() {
+    let home = Home::new("itself");
+    assert_eq!(home.move_into("a", "a"), Err(Failure::IntoItself));
+    assert_eq!(home.move_into("a", "a/sub"), Err(Failure::IntoItself));
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn trash_and_undo() {
+    let home = Home::new("trash");
+    symlink("note", home.at("link")).unwrap();
+    for path in ["a", "note", "link"] {
+        let before = home.identity(path);
+        let id = home.discard(path).unwrap();
+        assert!(home.at(path).symlink_metadata().is_err());
+        assert_eq!(home.trashed(), [1, 1]);
+        let info = home.at(&format!(".local/share/Trash/info/{path}.trashinfo"));
+        assert!(
+            fs::read_to_string(info)
+                .unwrap()
+                .contains(&format!("/{path}\nDeletionDate="))
+        );
+        home.store().undo(id).unwrap();
+        assert_eq!(home.identity(path), before);
+        assert_eq!(home.trashed(), [0, 0]);
+    }
+}
+
+#[test]
+fn undo_needs_the_trashed_entry_and_a_free_place() {
+    let home = Home::new("trash-undo");
+    let id = home.discard("note").unwrap();
+    fs::write(home.at("note"), "new").unwrap();
+    assert_eq!(home.store().undo(id), Err(Failure::PathTaken));
+    fs::remove_file(home.at("note")).unwrap();
+    let trashed = home.at(".local/share/Trash/files/note");
+    fs::rename(&trashed, home.at("kept")).unwrap();
+    fs::write(&trashed, "another").unwrap();
+    assert_eq!(home.store().undo(id), Err(Failure::NotInTrash));
+    assert!(!home.at("note").exists());
+}
+
+#[test]
+fn long_and_odd_names_reach_the_trash() {
+    let home = Home::new("names");
+    let long = "ğ".repeat(127);
+    for name in [OsStr::new(&long), OsStr::from_bytes(b"\xff\n%")] {
+        for _ in 0..2 {
+            fs::write(home.0.join(name), "x").unwrap();
+            let metadata = fs::symlink_metadata(home.0.join(name)).unwrap();
+            let identity = Identity {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+                modified: (metadata.mtime(), metadata.mtime_nsec()),
+            };
+            let seen = Seen {
+                folder: &[],
+                name,
+                identity: &identity,
+            };
+            home.store().discard(seen).unwrap();
+        }
+        let id = home.last().id;
+        home.store().undo(id).unwrap();
+        assert_eq!(fs::read(home.0.join(name)).unwrap(), b"x");
+    }
+}
+
+#[test]
+fn a_changed_entry_stays() {
+    let home = Home::new("changed");
+    let folder = home.identity("a");
+    let note = home.identity("note");
+    fs::write(home.at("a/new"), "").unwrap();
+    fs::rename(home.at("note"), home.at("old")).unwrap();
+    symlink("old", home.at("note")).unwrap();
+    let to = names("b");
+    for (path, identity) in [("a", folder), ("note", note), ("missing", note)] {
+        seen(path, &identity, |seen| {
+            assert_eq!(home.store().rename(seen, "x"), Err(Failure::Changed));
+            assert_eq!(home.store().move_into(seen, &to), Err(Failure::Changed));
+            assert_eq!(home.store().discard(seen), Err(Failure::Changed));
+        });
+    }
+    assert_eq!(home.last().state, ActionState::Failed(Failure::Changed));
+    assert_eq!(home.trashed(), [0, 0]);
+    assert!(home.at("a/new").exists() && home.at("old").exists());
+}
+
+#[test]
+fn symbolic_links_are_not_followed() {
+    let home = Home::new("links");
+    symlink("a", home.at("link")).unwrap();
+    let file = home.identity("a/sub/file");
+    seen("link/sub/file", &file, |seen| {
+        assert_eq!(home.store().discard(seen), Err(Failure::Changed));
+        assert_eq!(home.store().rename(seen, "x"), Err(Failure::Changed));
+    });
+    assert_eq!(home.move_into("note", "link"), Err(Failure::Changed));
+    assert_eq!(home.create("link", "x"), Err(Failure::Changed));
+    // The link itself moves.
+    home.move_into("link", "b").unwrap();
+    assert_eq!(fs::read_link(home.at("b/link")).unwrap(), Path::new("a"));
+    assert!(home.at("a/sub/file").exists());
+}
+
+#[test]
+fn protected_entries_stay() {
+    let home = Home::new("protected");
+    for path in [
+        ".ssh",
+        ".config/systemd/user",
+        ".local/share/keyrings",
+        "Belgeler",
+    ] {
+        fs::create_dir_all(home.at(path)).unwrap();
+        fs::write(home.at(path).join("x"), "").unwrap();
+    }
+    fs::write(
+        home.at(".config/user-dirs.dirs"),
+        "XDG_DOCUMENTS_DIR=\"$HOME/Belgeler\"\n",
+    )
+    .unwrap();
+    let protected = Err(Failure::Path(PathError::Protected));
+    for path in [
+        ".ssh",
+        ".ssh/x",
+        ".config",
+        ".config/systemd",
+        ".local",
+        ".local/share/keyrings/x",
+        "Belgeler",
+    ] {
+        assert_eq!(home.discard(path), protected, "{path}");
+        assert_eq!(home.rename(path, "new"), protected, "{path}");
+        assert_eq!(home.move_into(path, "b"), protected, "{path}");
+    }
+    assert_eq!(home.move_into("note", ".ssh"), protected);
+    assert_eq!(home.move_into("note", ".local/share/keyrings"), protected);
+    assert_eq!(home.rename("note", ".ssh"), protected);
+    assert_eq!(
+        home.last().state,
+        ActionState::Failed(PathError::Protected.into())
+    );
+    home.move_into("note", "Belgeler").unwrap();
+    home.discard(".config/systemd/user/x").unwrap();
+}
+
+#[test]
+fn sockets_and_read_only_folders_fail_cleanly() {
+    let home = Home::new("cannot");
+    let _socket = UnixListener::bind(home.at("s")).unwrap();
+    let result = home.discard("s");
+    assert!(matches!(result, Err(Failure::Io(_))), "{result:?}");
+    let identity = home.identity("a/sub");
+    fs::set_permissions(home.at("a"), fs::Permissions::from_mode(0o500)).unwrap();
+    let results = seen("a/sub", &identity, |seen| {
+        let store = home.store();
+        [store.discard(seen), store.rename(seen, "x")]
+    });
+    fs::set_permissions(home.at("a"), fs::Permissions::from_mode(0o700)).unwrap();
+    for result in results {
+        assert!(matches!(result, Err(Failure::Io(_))), "{result:?}");
+    }
+    assert_eq!(home.trashed(), [0, 0]);
+    assert!(home.at("a/sub/file").exists());
+}
+
+#[test]
+fn interrupted_changes_are_settled() {
+    let home = Home::new("interrupted");
+    let moved = home.rename("note", "x").unwrap();
+    let created = home.create("", "new").unwrap();
+    let trashed = home.discard("b").unwrap();
+    home.sql("UPDATE changes SET state = 'pending'");
+    let states = |home: &Home| -> Vec<ActionState> {
+        let changes = home.store().changes().unwrap();
+        changes.into_iter().map(|change| change.state).collect()
+    };
+    assert_eq!(
+        states(&home),
+        [ActionState::Done, ActionState::Done, ActionState::Done]
+    );
+
+    // The state before each step.
+    let trash = home.at(".local/share/Trash/files/b");
+    fs::rename(&trash, home.at("b")).unwrap();
+    fs::rename(home.at("x"), home.at("note")).unwrap();
+    fs::remove_dir(home.at("new")).unwrap();
+    home.sql("UPDATE changes SET state = 'pending'");
+    let failed = |failure| ActionState::Failed(failure);
+    let expected = [Failure::Interrupted, Failure::Unclear, Failure::Interrupted];
+    assert_eq!(states(&home), expected.map(failed));
+    assert_eq!(home.trashed(), [0, 0]);
+    for id in [moved, created, trashed] {
+        assert_eq!(home.store().undo(id), Err(Failure::NothingToRestore));
+    }
+
+    // Nothing is left of them.
+    fs::remove_file(home.at("note")).unwrap();
+    fs::remove_dir(home.at("b")).unwrap();
+    home.sql("UPDATE changes SET state = 'pending'");
+    assert_eq!(states(&home), [(); 3].map(|()| failed(Failure::Unclear)));
+}
+
+#[test]
+fn interrupted_undo_is_settled() {
+    let home = Home::new("interrupted-undo");
+    let id = home.discard("note").unwrap();
+    home.store().undo(id).unwrap();
+    home.sql("UPDATE changes SET state = 'pending' WHERE source IS NOT NULL");
+    assert_eq!(home.last().state, ActionState::Done);
+
+    let id = home.discard("note").unwrap();
+    home.sql(&format!(
+        "INSERT INTO changes (kind, path, inode, source) \
+         SELECT 'restore', path, inode, id FROM changes WHERE id = {id}"
+    ));
+    assert_eq!(home.last().state, ActionState::Failed(Failure::Interrupted));
+    home.store().undo(id).unwrap();
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn an_unusable_pending_change_does_not_stop_the_cleanup() {
+    let home = Home::new("unusable");
+    drop(home.store());
+    home.sql(
+        "INSERT INTO changes (kind, path, destination, inode) VALUES
+            ('trash', X'2F657463', NULL, 1), ('move', X'2F', X'2F657463', 2),
+            ('restore', X'', NULL, 3), ('create', X'2F2E2E', NULL, 0)",
+    );
+    let store = home.store();
+    for change in store.changes().unwrap() {
+        assert_eq!(change.state, ActionState::Failed(Failure::Unclear));
+    }
+}
+
+#[test]
+fn an_older_journal_gets_the_new_table() {
+    let home = Home::new("older");
+    drop(home.store());
+    home.sql(
+        "DROP TABLE changes; INSERT INTO actions (kind, path, inode) VALUES ('trash', X'2F61', 1)",
+    );
+    let id = home.rename("note", "x").unwrap();
+    home.store().undo(id).unwrap();
+    assert_eq!(bayterek_safety::history(&home.0).unwrap().len(), 1);
+}

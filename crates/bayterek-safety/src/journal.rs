@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
+use crate::changes;
 use crate::failure::Failure;
 
 const VERSION: i64 = 1;
@@ -82,8 +83,13 @@ impl Journal {
             VERSION => {}
             version => return Err(Failure::Journal(format!("unknown version {version}"))),
         }
+        transaction.execute_batch(changes::SCHEMA)?;
         transaction.commit()?;
         Ok(Self(connection))
+    }
+
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.0
     }
 
     pub(crate) fn begin(

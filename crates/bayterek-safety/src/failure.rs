@@ -30,6 +30,16 @@ pub enum Failure {
     PathTaken,
     /// The process stopped before the move.
     Interrupted,
+    /// The process stopped, and nothing shows whether the change happened.
+    Unclear,
+    /// The new name is empty, too long or not a plain name.
+    BadName,
+    /// A folder cannot move into itself.
+    IntoItself,
+    /// The new folder has contents by now.
+    NotEmpty,
+    /// Another filesystem is there or below it.
+    Mounted,
     Io(String),
 }
 
@@ -51,6 +61,11 @@ impl Failure {
             Self::NotInTrash => "not-in-trash",
             Self::PathTaken => "path-taken",
             Self::Interrupted => "interrupted",
+            Self::Unclear => "unclear",
+            Self::BadName => "bad-name",
+            Self::IntoItself => "into-itself",
+            Self::NotEmpty => "not-empty",
+            Self::Mounted => "mounted",
             Self::Io(_) => "io",
         }
     }
@@ -82,6 +97,11 @@ impl Failure {
             "not-in-trash" => Self::NotInTrash,
             "path-taken" => Self::PathTaken,
             "interrupted" => Self::Interrupted,
+            "unclear" => Self::Unclear,
+            "bad-name" => Self::BadName,
+            "into-itself" => Self::IntoItself,
+            "not-empty" => Self::NotEmpty,
+            "mounted" => Self::Mounted,
             _ => Self::Io(detail),
         }
     }

@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use bayterek_core::{Entry, Leftover, ReadError, ScanError};
-use bayterek_safety::{Action, Failure, Store, check_path};
+use bayterek_safety::{Action, Change, Failure, Seen, Store, check_path};
 
 pub use open::OpenError;
 pub use privilege::{PrivilegeError, refuse_root};
@@ -97,6 +97,48 @@ impl App {
         path
     }
 
+    /// Makes an empty folder. Like all changes, it returns its ID.
+    pub fn create_folder(&self, folder: &[OsString], name: &str) -> Result<i64, AppError> {
+        Ok(Store::open(&self.home)?.create_folder(folder, name)?)
+    }
+
+    pub fn rename(&self, folder: &[OsString], entry: &Entry, name: &str) -> Result<i64, AppError> {
+        Ok(Store::open(&self.home)?.rename(seen(folder, entry)?, name)?)
+    }
+
+    /// Moves a listed entry into another folder.
+    pub fn move_entry(
+        &self,
+        folder: &[OsString],
+        entry: &Entry,
+        to: &[OsString],
+    ) -> Result<i64, AppError> {
+        Ok(Store::open(&self.home)?.move_into(seen(folder, entry)?, to)?)
+    }
+
+    /// Moves a listed entry to the trash.
+    pub fn discard(&self, folder: &[OsString], entry: &Entry) -> Result<i64, AppError> {
+        check_trash_location(&self.home)?;
+        Ok(Store::open(&self.home)?.discard(seen(folder, entry)?)?)
+    }
+
+    /// Takes back a change of the file browser.
+    pub fn undo(&self, id: i64) -> Result<Change, AppError> {
+        check_trash_location(&self.home)?;
+        let store = Store::open(&self.home)?;
+        let undo = store.undo(id)?;
+        let change = store
+            .changes()?
+            .into_iter()
+            .find(|change| change.id == undo);
+        Ok(change.ok_or(Failure::NothingToRestore)?)
+    }
+
+    /// What the file browser changed, oldest first.
+    pub fn changes(&self) -> Result<Vec<Change>, AppError> {
+        Ok(bayterek_safety::changes(&self.home)?)
+    }
+
     /// Finds the leftover at `path` and checks that it may be moved. Interfaces
     /// show the result to the user before they call [`Self::trash`].
     pub fn prepare(&self, path: &Path) -> Result<Leftover, AppError> {
@@ -149,6 +191,16 @@ impl App {
             .find(|leftover| leftover.path == path)
             .ok_or(AppError::NotListed(scan.problems))
     }
+}
+
+fn seen<'a>(folder: &'a [OsString], entry: &'a Entry) -> Result<Seen<'a>, AppError> {
+    // Another disk starts there, so nobody looked at it.
+    let identity = entry.identity.as_ref().ok_or(Failure::Mounted)?;
+    Ok(Seen {
+        folder,
+        name: &entry.name,
+        identity,
+    })
 }
 
 /// File managers look for the trash in `XDG_DATA_HOME`. We support only the

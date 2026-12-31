@@ -12,7 +12,7 @@ use bayterek_core::{
     ScanError, SkipReason, Usage,
 };
 use bayterek_providers::ProviderError;
-use bayterek_safety::{Action, ActionKind, ActionState, Failure};
+use bayterek_safety::{Action, ActionKind, ActionState, Change, ChangeKind, Failure};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -127,6 +127,31 @@ pub struct ActionView {
     detail: String,
     restored: bool,
     pub can_restore: bool,
+}
+
+/// The result of a change in the file browser.
+#[derive(Debug, Serialize)]
+pub struct ChangedView {
+    pub id: i64,
+    /// The name of the entry after the change.
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeView {
+    id: i64,
+    time: String,
+    kind: &'static str,
+    path: String,
+    /// Where a moved entry went.
+    destination: Option<String>,
+    is_undo: bool,
+    state: &'static str,
+    pub code: &'static str,
+    detail: String,
+    undone: bool,
+    pub can_undo: bool,
 }
 
 impl ScanView {
@@ -412,6 +437,58 @@ impl EntryView {
     }
 }
 
+impl ChangedView {
+    pub fn new(id: i64, name: impl AsRef<OsStr>) -> Self {
+        Self {
+            id,
+            name: text(name.as_ref()),
+        }
+    }
+
+    pub fn of(change: &Change) -> Self {
+        let path = match &change.kind {
+            ChangeKind::Move(destination) => destination,
+            _ => &change.path,
+        };
+        Self::new(change.id, path.file_name().unwrap_or_default())
+    }
+}
+
+impl ChangeView {
+    pub fn new(change: &Change) -> Self {
+        let path = |path: &Path| text(path.as_os_str());
+        let (state, code, detail) = state_text(&change.state);
+        let (kind, destination) = match &change.kind {
+            ChangeKind::Create => ("create", None),
+            ChangeKind::Move(to) if to.parent() == change.path.parent() => ("rename", Some(to)),
+            ChangeKind::Move(to) => ("move", Some(to)),
+            ChangeKind::Trash => ("discard", None),
+            ChangeKind::Restore => ("bring-back", None),
+        };
+        Self {
+            id: change.id,
+            time: change.time.clone(),
+            kind,
+            path: path(&change.path),
+            destination: destination.map(|to| path(to)),
+            is_undo: change.undoes.is_some(),
+            state,
+            code,
+            detail,
+            undone: change.undone,
+            can_undo: change.can_undo(),
+        }
+    }
+}
+
+fn state_text(state: &ActionState) -> (&'static str, &'static str, String) {
+    match state {
+        ActionState::Pending => ("pending", "", String::new()),
+        ActionState::Done => ("done", "", String::new()),
+        ActionState::Failed(failure) => ("failed", failure.code(), failure.detail().to_owned()),
+    }
+}
+
 impl ActionView {
     pub fn new(action: &Action) -> Self {
         let failure: Option<&Failure> = match &action.state {
@@ -486,6 +563,11 @@ mod tests {
             Failure::NotInTrash,
             Failure::PathTaken,
             Failure::Interrupted,
+            Failure::Unclear,
+            Failure::BadName,
+            Failure::IntoItself,
+            Failure::NotEmpty,
+            Failure::Mounted,
             Failure::Io(text()),
         ]
         .map(AppError::Failure);
@@ -525,6 +607,12 @@ mod tests {
             "error.launcher",
             "error.not-text",
             "error.no-picture",
+            "error.nothing-cut",
+            "history.create",
+            "history.rename",
+            "history.move",
+            "history.discard",
+            "history.bring-back",
             "origin.app",
             "origin.installed",
             "origin.installed.similar",

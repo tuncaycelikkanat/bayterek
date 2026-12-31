@@ -3,13 +3,18 @@
 //! Every operation that moves user files goes through this crate. It never
 //! deletes them.
 
+mod changes;
 mod directory;
 mod failure;
+mod files;
 mod journal;
+mod place;
 mod protected;
 mod store;
 
+pub use changes::{Change, ChangeKind};
 pub use failure::Failure;
+pub use files::Seen;
 pub use journal::{Action, ActionKind, ActionState};
 pub use protected::{PathError, Target, check_path};
-pub use store::{Store, history};
+pub use store::{Store, changes, history};

@@ -25,6 +25,8 @@ export interface Actions {
   menu(index: number | null, x: number, y: number): void;
   /** Somebody clicked the drop that stands for the rest. */
   showRest(): void;
+  /** An entry was dragged into a folder. `takeBack` undoes the movement. */
+  put(index: number, into: number): void;
   /** The picture has another size now. */
   resized(): void;
 }
@@ -199,6 +201,10 @@ export class Droplets {
   private frame = 0;
   private drag: { x: number; y: number; moved: boolean } | null = null;
   private skip = false;
+  /** A drop that the pointer drags, and the place where it belongs. */
+  private carried: { node: Node; home: Vector } | null = null;
+  /** A drop that flows into a folder until the folder is read again. */
+  private sunk: { node: Node; home: Vector; into: Node } | null = null;
   /** The drops fill the shape of the picture. */
   private stretch = 1;
 
@@ -221,14 +227,24 @@ export class Droplets {
       if (event.button !== 0) return;
       canvas.setPointerCapture(event.pointerId);
       this.drag = { x: event.clientX, y: event.clientY, moved: false };
+      const node = this.nodeAt(event);
+      if (node && !node.center && node.index !== null && !this.sunk && this.isSettled()) {
+        this.carried = { node, home: [...node.goal] };
+      }
     };
     canvas.onpointermove = (event) => this.pointerMove(event);
     canvas.onpointerup = (event) => {
       const clicked = this.drag !== null && !this.drag.moved;
       this.drag = null;
-      if (clicked) this.press(this.nodeAt(event));
+      if (clicked) {
+        this.carried = null;
+        this.press(this.nodeAt(event));
+      } else this.letGo(this.folderAt(event));
     };
-    canvas.onpointercancel = () => (this.drag = null);
+    canvas.onpointercancel = () => {
+      this.drag = null;
+      this.letGo(null);
+    };
     canvas.onpointerenter = () => (this.pointerInside = true);
     canvas.onpointerleave = () => {
       this.pointerInside = false;
@@ -309,6 +325,55 @@ export class Droplets {
     this.wake();
   }
 
+  /** The dragged drop returns to its place. */
+  takeBack(): void {
+    if (!this.sunk) return;
+    this.sunk.node.goal = this.sunk.home;
+    this.sunk = null;
+    this.wake();
+  }
+
+  private letGo(into: Node | null): void {
+    const { carried } = this;
+    this.carried = null;
+    this.hover(null);
+    if (!carried) return;
+    const { node, home } = carried;
+    node.goal = home;
+    this.wake();
+    if (!into || into.index === null || node.index === null || node.growGoal === 0) return;
+    this.sunk = { node, home, into };
+    node.goal = [...into.goal];
+    into.ripple = 1;
+    into.wobble = Math.max(into.wobble, 0.1);
+    this.actions.put(node.index, into.index);
+  }
+
+  /** The folder below a dragged drop. */
+  private folderAt(event: MouseEvent): Node | null {
+    if (!this.carried) return null;
+    const node = this.nodeAt(event, this.carried.node);
+    return node && node.kind === "folder" && !node.center && node.index !== null ? node : null;
+  }
+
+  /** Moves the dragged drop with the pointer. Its strand follows like rubber. */
+  private carry(x: number, y: number): void {
+    const { carried } = this;
+    const shown = this.shown.find(({ node }) => node === carried?.node);
+    if (!carried || !shown) return;
+    const scale = this.canvas.clientHeight / shown.depth;
+    const { yaw, pitch } = this.view;
+    const [right, up] = [x / scale, -y / scale];
+    const axes: Vector[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    axes.forEach((axis, number) => {
+      // Turning back is the same as reading the turned axes the other way.
+      const [across, high] = turn(axis, yaw, pitch);
+      const step = across * right + high * up;
+      carried.node.goal[number as 0 | 1 | 2] += step;
+      carried.node.position[number as 0 | 1 | 2] += step;
+    });
+  }
+
   resetView(): void {
     this.zoomed = false;
     this.goal = { target: [0, 0, 0], yaw: 0, pitch: PITCH, distance: this.fit(this.nodes) };
@@ -325,6 +390,11 @@ export class Droplets {
     this.selected = null;
     this.found = null;
     if (way !== "refresh") this.changedAt = performance.now();
+
+    const { sunk } = this;
+    if (this.carried) this.carried.node.goal = this.carried.home;
+    if (sunk) sunk.node.goal = sunk.home;
+    this.carried = this.sunk = null;
 
     const { clientWidth, clientHeight } = this.canvas;
     if (clientWidth > 0) this.stretch = clamp(Math.sqrt(clientWidth / clientHeight), 0.8, 1.3);
@@ -376,7 +446,7 @@ export class Droplets {
       node.growGoal = 0;
       node.delay = 0;
       // Contents flow back into their folder. Everything else stays and fades.
-      node.goal = outOf ? [...shift] : [...node.position];
+      node.goal = outOf ? [...shift] : node === sunk?.node ? [...sunk.into.goal] : [...node.position];
     }
     this.nodes = [...this.nodes.filter((node) => !kept.has(node)), ...nodes];
     if (way !== "refresh") center.wobble = Math.max(center.wobble, 0.09);
@@ -494,6 +564,12 @@ export class Droplets {
     const y = event.clientY - this.drag.y;
     if (!this.drag.moved && Math.hypot(x, y) < 4) return;
     this.drag = { x: event.clientX, y: event.clientY, moved: true };
+    if (this.carried) {
+      this.carry(x, y);
+      this.hover(this.folderAt(event));
+      this.wake();
+      return;
+    }
     this.goal.yaw = clamp(this.goal.yaw - x * 0.004, -MAX_TURN, MAX_TURN);
     this.goal.pitch = clamp(this.goal.pitch + y * 0.004, -MAX_TURN, MAX_TURN);
     this.wake();
@@ -510,13 +586,13 @@ export class Droplets {
     this.wake();
   }
 
-  private nodeAt(event: MouseEvent): Node | null {
+  private nodeAt(event: MouseEvent, except: Node | null = null): Node | null {
     const { left, top } = this.canvas.getBoundingClientRect();
     const x = event.clientX - left;
     const y = event.clientY - top;
     // The nearest one is last.
     const hits = this.shown.filter(
-      (item) => item.node.growGoal > 0 && (item.node.center || item.node.grown > 0.6) && Math.hypot(item.x - x, item.y - y) < Math.max(10, item.radius + 2),
+      (item) => item.node !== except && item.node.growGoal > 0 && (item.node.center || item.node.grown > 0.6) && Math.hypot(item.x - x, item.y - y) < Math.max(10, item.radius + 2),
     );
     return hits.at(-1)?.node ?? null;
   }
@@ -650,7 +726,7 @@ export class Droplets {
     const height = canvas.clientHeight;
     this.shown = this.nodes
       .flatMap((node) => this.project(node, width, height) ?? [])
-      .sort((a, b) => b.depth - a.depth);
+      .sort((a, b) => Number(a.node === this.carried?.node) - Number(b.node === this.carried?.node) || b.depth - a.depth);
     const center = this.shown.find(({ node }) => node.center && node.growGoal > 0);
     const strands: Strand[] = [];
     for (const to of this.shown) {

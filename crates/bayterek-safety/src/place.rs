@@ -1,0 +1,379 @@
+//! Decides which entries the file browser may change.
+//!
+//! These rules are for things the user picks by hand. They do not replace the
+//! narrower rules for leftovers in [`crate::protected`].
+
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Component, Path, PathBuf};
+
+use crate::failure::Failure;
+use crate::protected::PathError;
+
+/// Nothing in these changes: they hold keys, the trash, installed apps or
+/// Bayterek's own files. Compared without case.
+const CLOSED: [&str; 17] = [
+    ".cache/bayterek",
+    ".config/bayterek",
+    ".config/dconf",
+    ".config/gnupg",
+    ".gnupg",
+    ".local/share/bayterek",
+    ".local/share/containers",
+    ".local/share/flatpak",
+    ".local/share/gnupg",
+    ".local/share/io.github.tuncaycelikkanat.bayterek",
+    ".local/share/keyrings",
+    ".local/share/kwalletd",
+    ".local/share/password-store",
+    ".local/share/trash",
+    ".local/state/bayterek",
+    ".password-store",
+    ".pki",
+];
+/// The same, but sorted apart because people do look for it.
+const KEYS: &str = ".ssh";
+
+/// Many programs expect these at their place. Their contents may change.
+const FIXED: [&str; 12] = [
+    ".cache",
+    ".config/autostart",
+    ".config/environment.d",
+    ".config/systemd",
+    ".local/bin",
+    ".local/share/applications",
+    ".local/share/fonts",
+    ".local/share/icons",
+    ".local/share/mime",
+    ".local/share/systemd",
+    ".local/share/themes",
+    ".var/app",
+];
+
+const USER_DIRS: [&str; 2] = [".config", "user-dirs.dirs"];
+const MAX_NAME: usize = 255;
+
+/// An entry below the home directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) folder: Vec<OsString>,
+    pub(crate) name: OsString,
+}
+
+impl Place {
+    pub(crate) fn new(folder: &[OsString], name: &OsStr) -> Result<Self, PathError> {
+        let is_plain = |name: &OsStr| {
+            let mut components = Path::new(name).components();
+            // Also refuses names like "a/" and "a/.".
+            matches!(components.next(), Some(Component::Normal(only)) if only == name)
+                && components.next().is_none()
+        };
+        if !is_plain(name) || !folder.iter().all(|name| is_plain(name)) {
+            return Err(PathError::NotAllowed);
+        }
+        Ok(Self {
+            folder: folder.to_vec(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// Reads a path that the journal holds.
+    pub(crate) fn from_path(home: &Path, path: &Path) -> Result<Self, PathError> {
+        let relative = path.strip_prefix(home).map_err(|_| PathError::NotAllowed)?;
+        let names: Vec<_> = relative.iter().map(OsStr::to_owned).collect();
+        let (name, folder) = names.split_last().ok_or(PathError::NotAllowed)?;
+        Self::new(folder, name)
+    }
+
+    fn relative(&self) -> PathBuf {
+        let mut path: PathBuf = self.folder.iter().collect();
+        path.push(&self.name);
+        path
+    }
+
+    pub(crate) fn path(&self, home: &Path) -> PathBuf {
+        home.join(self.relative())
+    }
+
+    pub(crate) fn contains(&self, folder: &[OsString]) -> bool {
+        folder.len() > self.folder.len()
+            && folder.starts_with(&self.folder)
+            && folder[self.folder.len()] == self.name
+    }
+}
+
+/// Checks a name that the user typed.
+pub(crate) fn check_name(name: &str) -> Result<&OsStr, Failure> {
+    let is_bad = name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.len() > MAX_NAME
+        || name.trim().is_empty()
+        || name.contains(|letter: char| letter == '/' || letter.is_control());
+    if is_bad {
+        Err(Failure::BadName)
+    } else {
+        Ok(OsStr::new(name))
+    }
+}
+
+/// What must stay in this home directory right now.
+pub(crate) struct Rules {
+    /// Paths below the home directory, in lower case.
+    fixed: Vec<PathBuf>,
+    closed: Vec<PathBuf>,
+    /// Relative to the home directory.
+    mounts: Vec<PathBuf>,
+}
+
+impl Rules {
+    pub(crate) fn load(home: &Path) -> Result<Self, Failure> {
+        let mounts = bayterek_core::read_mount_points()?;
+        let user_dirs = match fs::read(home.join(USER_DIRS[0]).join(USER_DIRS[1])) {
+            Ok(text) => user_dirs(&text),
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Self::new(home, &mounts, &user_dirs))
+    }
+
+    fn new(home: &Path, mounts: &BTreeSet<PathBuf>, user_dirs: &[PathBuf]) -> Self {
+        Self {
+            fixed: FIXED
+                .iter()
+                .map(PathBuf::from)
+                .chain(user_dirs.iter().map(|path| lowercase(path)))
+                .collect(),
+            closed: CLOSED.iter().chain([&KEYS]).map(PathBuf::from).collect(),
+            mounts: mounts
+                .iter()
+                .filter_map(|mount| mount.strip_prefix(home).ok())
+                .filter(|mount| !mount.as_os_str().is_empty())
+                .map(Path::to_owned)
+                .collect(),
+        }
+    }
+
+    /// Whether entries may come into this folder or leave it.
+    pub(crate) fn check_folder(&self, folder: &[OsString]) -> Result<(), Failure> {
+        self.check_inside(&folder.iter().collect::<PathBuf>())
+    }
+
+    /// Whether something new may be made here.
+    pub(crate) fn check_new(&self, place: &Place) -> Result<(), Failure> {
+        self.check_inside(&place.relative())
+    }
+
+    /// Whether this entry may leave its place, with everything in it.
+    pub(crate) fn check_entry(&self, place: &Place) -> Result<(), Failure> {
+        let path = place.relative();
+        self.check_inside(&path)?;
+        if self.mounts.iter().any(|mount| mount.starts_with(&path)) {
+            return Err(Failure::Mounted);
+        }
+        let path = lowercase(&path);
+        let must_stay = |other: &PathBuf| other.starts_with(&path);
+        if self.fixed.iter().any(must_stay) || self.closed.iter().any(must_stay) {
+            return Err(PathError::Protected.into());
+        }
+        Ok(())
+    }
+
+    fn check_inside(&self, path: &Path) -> Result<(), Failure> {
+        if self.mounts.iter().any(|mount| path.starts_with(mount)) {
+            return Err(Failure::Mounted);
+        }
+        let path = lowercase(path);
+        if self.closed.iter().any(|closed| path.starts_with(closed)) {
+            return Err(PathError::Protected.into());
+        }
+        Ok(())
+    }
+}
+
+/// Folders can ignore the case of names.
+fn lowercase(path: &Path) -> PathBuf {
+    path.to_string_lossy().to_lowercase().into()
+}
+
+/// Reads lines like `XDG_MUSIC_DIR="$HOME/Music"`. The home directory itself
+/// means that there is no such folder.
+fn user_dirs(text: &[u8]) -> Vec<PathBuf> {
+    text.split(|&byte| byte == b'\n')
+        .filter_map(|line| {
+            let line = line.trim_ascii();
+            let (name, value) = line.split_at(line.iter().position(|&byte| byte == b'=')?);
+            if !name.starts_with(b"XDG_") {
+                return None;
+            }
+            let value = value.strip_prefix(b"=\"$HOME/")?.strip_suffix(b"\"")?;
+            let mut path = Vec::new();
+            let mut bytes = value.iter();
+            while let Some(&byte) = bytes.next() {
+                path.push(if byte == b'\\' { *bytes.next()? } else { byte });
+            }
+            Some(PathBuf::from(OsString::from_vec(path)))
+        })
+        .filter(|path| !path.as_os_str().as_bytes().iter().all(|&byte| byte == b'/'))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOME: &str = "/home/user";
+
+    fn rules() -> Rules {
+        let mounts = [
+            "/",
+            "/home",
+            "/home/user",
+            "/home/user/Disks/usb",
+            "/home/user2/x",
+        ];
+        let dirs = user_dirs(
+            b"# comment\nXDG_MUSIC_DIR=\"$HOME/M\xc3\xbczik\"\nXDG_DESKTOP_DIR=\"$HOME/\"\n\
+              XDG_PICTURES_DIR=\"$HOME/Media/a \\\"b\\\"\"\nXDG_X_DIR=\"/data\"\nbroken",
+        );
+        assert_eq!(dirs, [Path::new("Müzik"), Path::new("Media/a \"b\"")]);
+        Rules::new(Path::new(HOME), &mounts.map(PathBuf::from).into(), &dirs)
+    }
+
+    fn entry(path: &str) -> Result<(), Failure> {
+        rules().check_entry(&Place::from_path(
+            Path::new(HOME),
+            &Path::new(HOME).join(path),
+        )?)
+    }
+
+    fn folder(path: &str) -> Result<(), Failure> {
+        let names: Vec<_> = Path::new(path).iter().map(OsStr::to_owned).collect();
+        rules().check_folder(&names)
+    }
+
+    #[test]
+    fn user_files_may_move() {
+        for path in [
+            "Documents",
+            "Documents/a/b",
+            "Müzik/song.flac",
+            "Media/other",
+            ".bashrc",
+            ".config/zip",
+            ".config/autostart/a.desktop",
+            ".var/app/org.example.App",
+            ".sshx",
+            "Disks/other",
+            "notes.ssh",
+        ] {
+            assert_eq!(entry(path), Ok(()), "{path}");
+        }
+    }
+
+    #[test]
+    fn some_entries_must_stay() {
+        let protected = Err(Failure::Path(PathError::Protected));
+        for path in [
+            ".ssh",
+            ".ssh/id_ed25519",
+            ".SSH/config",
+            ".gnupg/private-keys-v1.d/x",
+            ".config",
+            ".config/Autostart",
+            ".config/dconf/user",
+            ".local",
+            ".local/share",
+            ".local/share/keyrings",
+            ".local/share/keyrings/login.keyring",
+            ".local/share/Trash",
+            ".local/share/Trash/files/zip",
+            ".local/state",
+            ".local/state/bayterek/journal.sqlite",
+            ".var",
+            ".var/app",
+            ".cache",
+            "Müzik",
+            "müzik",
+            "Media",
+            "Media/a \"b\"",
+        ] {
+            assert_eq!(entry(path), protected, "{path}");
+        }
+        for path in ["Disks", "Disks/usb", "Disks/usb/a/b"] {
+            assert_eq!(entry(path), Err(Failure::Mounted), "{path}");
+        }
+        for path in ["", "../user2/x", "Documents/../.ssh"] {
+            let result = entry(path);
+            assert_eq!(result, Err(Failure::Path(PathError::NotAllowed)), "{path}");
+        }
+    }
+
+    #[test]
+    fn some_folders_receive_nothing() {
+        for path in [
+            "",
+            ".config",
+            "Müzik",
+            ".local/share",
+            "Disks",
+            ".var/app/x",
+        ] {
+            assert_eq!(folder(path), Ok(()), "{path}");
+        }
+        for path in [
+            ".ssh",
+            ".ssh/a",
+            ".Local/Share/trash/files",
+            ".config/bayterek",
+        ] {
+            let protected = Err(Failure::Path(PathError::Protected));
+            assert_eq!(folder(path), protected, "{path}");
+        }
+        assert_eq!(folder("Disks/usb"), Err(Failure::Mounted));
+    }
+
+    #[test]
+    fn typed_names_are_one_plain_name() {
+        for name in ["a", ".hidden", "ç ğ", "a.b", "...", "-rf", &"a".repeat(255)] {
+            assert_eq!(check_name(name), Ok(OsStr::new(name)));
+        }
+        for name in [
+            "",
+            " ",
+            ".",
+            "..",
+            "a/b",
+            "/",
+            "a\n",
+            "a\0b",
+            &"a".repeat(256),
+        ] {
+            assert_eq!(check_name(name), Err(Failure::BadName), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn an_entry_contains_the_folders_below_it() {
+        let names =
+            |path: &str| -> Vec<OsString> { Path::new(path).iter().map(Into::into).collect() };
+        let place = Place::new(&names("a"), OsStr::new("b")).unwrap();
+        assert!(place.contains(&names("a/b")));
+        assert!(place.contains(&names("a/b/c")));
+        assert!(!place.contains(&names("a")));
+        assert!(!place.contains(&names("a/bc")));
+        for name in ["a/", "a/b", "..", ".", ""] {
+            assert!(Place::new(&[], OsStr::new(name)).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn protected_names_are_lowercase() {
+        for path in CLOSED.iter().chain(&FIXED) {
+            assert_eq!(*path, path.to_lowercase());
+        }
+    }
+}

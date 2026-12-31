@@ -1,7 +1,9 @@
 // The file browser: a list, the drops and the properties of one folder. All
-// three show the same selection. It changes no file.
+// three show the same selection. Files change only through the commands in
+// `api.ts`, which check and record everything.
 
 import * as api from "./api.js";
+import { ask, isAsking } from "./ask.js";
 import { type Child, byId, el, visible } from "./dom.js";
 import { type DropItem, Droplets, type Way } from "./droplets.js";
 import { fold, formatSize, language, t } from "./i18n.js";
@@ -22,6 +24,8 @@ export interface FilesOptions {
   failureText(error: unknown): string;
   /** Tells where a folder comes from, for the names that lead to it. */
   explain(folder: string[]): Child[];
+  /** Files changed, so other views are out of date. */
+  changed(): void;
 }
 
 interface Item {
@@ -65,6 +69,14 @@ export class Files {
   private error: (() => string) | null = null;
   /** What just happened, until the next action. */
   private news: (() => string) | null = null;
+  /** The change that the news are about, if it can be taken back. */
+  private newsUndo: number | null = null;
+  /** Changes since the start that can be taken back, the newest last. */
+  private readonly undoable: number[] = [];
+  /** One change at a time. */
+  private changing = false;
+  /** The entry that waits for its new place. */
+  private cut: { folder: string; key: string; name: string } | null = null;
   private waiting: "slow" | "very-slow" | null = null;
   private request = 0;
   private started = false;
@@ -102,6 +114,7 @@ export class Files {
       open,
       menu,
       showRest: () => this.list.focus(),
+      put: (index, into) => this.putInto(index, into),
       resized: () => {
         // Another number of drops may fit now.
         if (this.listing && this.dropCount() !== this.drawn.size) this.drawDrops("refresh");
@@ -157,7 +170,8 @@ export class Files {
   }
 
   refresh(): void {
-    if (this.listing && this.waiting === null) this.load(() => api.refresh(), "refresh");
+    // The numbers in an open question belong to the old listing.
+    if (this.listing && this.waiting === null && !this.changing && !isAsking()) this.load(() => api.refresh(), "refresh");
   }
 
   updateColors(): void {
@@ -166,7 +180,7 @@ export class Files {
 
   /** Handles a key of the whole page. Returns whether it did something. */
   key(event: KeyboardEvent): boolean {
-    if (isMenuOpen()) return false;
+    if (isMenuOpen() || isAsking()) return false;
     const { ui } = this;
     const writes = event.target === ui.search;
     const only = (key: "ctrlKey" | "altKey") =>
@@ -185,6 +199,10 @@ export class Files {
         ui.search.select();
       } else if (letter === "h") ui.hidden.click();
       else if (letter === "c" && event.shiftKey) this.copyPath();
+      else if (letter === "n" && event.shiftKey) void this.askForFolder();
+      else if (letter === "x" && !writes) this.cutSelected();
+      else if (letter === "v" && !writes) this.paste();
+      else if (letter === "z" && !writes) this.undo(this.undoable.at(-1));
       else if (letter === "r") this.refresh();
       else if (letter === "+" || letter === "=") this.droplets.zoom(0.85);
       else if (letter === "-") this.droplets.zoom(1 / 0.85);
@@ -196,9 +214,15 @@ export class Files {
     } else if (event.key === "F5") this.refresh();
     else if (event.key === "Escape") {
       if (ui.search.value) this.clearSearch();
-      else this.select(null);
+      else if (this.selected === null && this.cut) {
+        this.cut = null;
+        this.renderList();
+        this.renderNote();
+      } else this.select(null);
       if (writes) this.ui.list.focus();
     } else if (event.key === "Backspace" && !writes) this.up();
+    else if (event.key === "Delete" && !writes) void this.askToDiscard();
+    else if (event.key === "F2") void this.askForName();
     else {
       const free = !(event.target instanceof HTMLSelectElement) && !writes;
       // Writing anywhere starts a search. The letter goes into the field.
@@ -250,6 +274,7 @@ export class Files {
       () => {
         if (request !== this.request) return;
         this.error = null;
+        this.clearNews();
         this.news = news;
         this.renderNote();
       },
@@ -269,6 +294,143 @@ export class Files {
     this.act(work, () => t("files.copied"));
   }
 
+  /** Changes files, then reads the folder again, whatever happened. */
+  private change(work: () => Promise<api.Changed>, news: (name: string) => string, follow = true): void {
+    if (this.changing || !this.listing) return;
+    this.changing = true;
+    const place = keyOf(this.listing.folder);
+    const finish = (after: () => void) => {
+      this.changing = false;
+      this.options.changed();
+      this.load(() => api.refresh(), "refresh", after);
+    };
+    work().then(
+      ({ id, name }) => {
+        if (follow) this.remembered.set(place, name);
+        finish(() => {
+          this.news = () => news(visible(name));
+          this.newsUndo = this.undoable.at(-1) === id ? id : null;
+          this.renderNote();
+        });
+      },
+      (error: unknown) => {
+        this.droplets.takeBack();
+        finish(() => this.fail(error));
+      },
+    );
+  }
+
+  /** For changes that can be taken back. */
+  private async remember(work: Promise<api.Changed>): Promise<api.Changed> {
+    const changed = await work;
+    this.undoable.push(changed.id);
+    return changed;
+  }
+
+  private undo(id: number | undefined): void {
+    if (id === undefined) return;
+    const forget = () => {
+      const at = this.undoable.indexOf(id);
+      if (at >= 0) this.undoable.splice(at, 1);
+    };
+    // A failed undo would fail again and hide older ones. History still has it.
+    this.change(() => api.undo(id).finally(forget), (name) => t("files.undone", { name }));
+  }
+
+  private selectedItem(): Item | undefined {
+    return this.items.find((item) => item.index === this.selected);
+  }
+
+  private checkName(name: string, old: string | null): string | null {
+    if (!name.trim()) return t("error.bad-name");
+    if (/[/\p{Cc}]/u.test(name) || name === "." || name === "..") return t("error.bad-name");
+    if (new TextEncoder().encode(name).length > 255) return t("files.longName");
+    if (name !== old && this.items.some((item) => item.entry.name === name)) return t("files.nameTaken");
+    return null;
+  }
+
+  private async askForFolder(): Promise<void> {
+    const { listing } = this;
+    if (!listing) return;
+    const name = await ask({
+      title: t("files.newFolder"),
+      yes: t("files.create"),
+      value: "",
+      check: (value) => this.checkName(value, null),
+    });
+    if (name === null) return;
+    this.change(() => this.remember(api.createFolder(this.number(), name)), (done) => t("files.created", { name: done }));
+  }
+
+  private async askForName(): Promise<void> {
+    const item = this.selectedItem();
+    if (!item || !this.listing) return;
+    const { listing } = this.listing;
+    const old = item.entry.name;
+    const dot = item.entry.kind === "file" ? old.lastIndexOf(".") : -1;
+    const name = await ask({
+      title: t("files.rename"),
+      yes: t("files.rename.yes"),
+      value: old,
+      // The end tells the type of a file, so it usually stays.
+      selected: dot > 0 ? dot : old.length,
+      check: (value) => this.checkName(value, old),
+    });
+    if (name === null || name === old) return;
+    this.change(() => this.remember(api.rename(listing, item.index, name)), (done) => t("files.renamed", { name: done }));
+  }
+
+  private async askToDiscard(): Promise<void> {
+    const item = this.selectedItem();
+    if (!item || !this.listing) return;
+    const { listing, folder } = this.listing;
+    const path = ["~", ...folder, item.entry.name].map(visible).join("/");
+    // Programs keep their data in hidden places. Everything else only needs undo.
+    if (item.hidden || folder.some((name) => name.startsWith("."))) {
+      const answer = await ask({ title: t("files.discard.title"), text: `${path}\n\n${t("files.discard.hidden")}`, yes: t("confirm.yes"), danger: true });
+      if (answer === null) return;
+    }
+    const rows = this.shownItems();
+    const at = rows.findIndex(({ index }) => index === item.index);
+    const next = rows[at + 1] ?? rows[at - 1];
+    if (next) this.remembered.set(keyOf(folder), next.key);
+    this.change(() => this.remember(api.discard(listing, item.index)), (name) => t("files.discarded", { name }), false);
+  }
+
+  private cutSelected(): void {
+    const item = this.selectedItem();
+    const { listing } = this;
+    if (!item || !listing) return;
+    const cut = { folder: keyOf(listing.folder), key: item.key, name: item.entry.name };
+    this.act(api.cut(listing.listing, item.index).then(() => {
+      this.cut = cut;
+      this.renderList();
+    }), () => t("files.cut.done", { name: visible(cut.name) }));
+  }
+
+  private paste(): void {
+    if (!this.cut) return;
+    const work = async () => {
+      const changed = await this.remember(api.paste(this.number()));
+      this.cut = null;
+      return changed;
+    };
+    this.change(work, (name) => t("files.moved", { name }));
+  }
+
+  private putInto(index: number, into: number): void {
+    const folder = this.items.find((item) => item.index === into);
+    if (!folder || this.changing) return this.droplets.takeBack();
+    const target = visible(folder.entry.name);
+    const work = () => this.remember(api.putInto(this.number(), index, into));
+    this.change(work, (name) => t("files.movedInto", { name, folder: target }), false);
+  }
+
+  /** The number of the listing that is shown. */
+  private number(): number {
+    return this.listing?.listing ?? 0;
+  }
+
   /** The actions for the selected entry, or for the folder. */
   private actionsFor(): MenuItem[] {
     const { selected } = this;
@@ -282,8 +444,24 @@ export class Files {
     return items;
   }
 
+  /** The actions that change something. */
+  private changesFor(): MenuItem[] {
+    const item = this.selectedItem();
+    if (item && item.entry.kind !== "mount" && item.entry.kind !== "other") {
+      return [
+        { label: t("files.rename"), key: "F2", run: () => void this.askForName() },
+        { label: t("files.cut"), key: "Ctrl+X", run: () => this.cutSelected() },
+        { label: t("files.discard"), key: t("files.key.delete"), run: () => void this.askToDiscard() },
+      ];
+    }
+    return [
+      { label: t("files.newFolder"), key: "Ctrl+Shift+N", run: () => void this.askForFolder() },
+      { label: t("files.paste"), key: "Ctrl+V", run: () => this.paste(), disabled: !this.cut },
+    ];
+  }
+
   private showMenu(x: number, y: number): void {
-    if (this.listing) showMenu(x, y, this.actionsFor());
+    if (this.listing) showMenu(x, y, [...this.actionsFor(), null, ...this.changesFor()]);
   }
 
   /** Fills the drops of pictures one after the other. */
@@ -301,7 +479,7 @@ export class Files {
   }
 
   private fail(error: unknown): void {
-    this.news = null;
+    this.clearNews();
     this.error = () => this.options.failureText(error);
     this.renderNote();
   }
@@ -310,7 +488,7 @@ export class Files {
    * The newest request wins, so a folder that does not answer never blocks the
    * browser. After an error, the old folder stays.
    */
-  private load(open: () => Promise<api.Listing>, kind: "travel" | "refresh"): void {
+  private load(open: () => Promise<api.Listing>, kind: "travel" | "refresh", after = () => {}): void {
     this.request += 1;
     const { request } = this;
     const isNewest = () => request === this.request;
@@ -329,7 +507,9 @@ export class Files {
     };
     open().then(
       (listing) => {
-        if (finish()) this.show(listing, kind);
+        if (!finish()) return;
+        this.show(listing, kind);
+        after();
       },
       (error: unknown) => {
         if (finish()) this.fail(error);
@@ -348,12 +528,14 @@ export class Files {
       this.listing = listing;
       this.loadPictures();
       if (kind === "travel") this.error = null;
+      this.clearNews();
       this.render();
       return;
     }
     const way = this.wayTo(listing);
     this.listing = listing;
-    this.error = this.news = null;
+    this.error = null;
+    this.clearNews();
     closeMenu();
     const seen = new Set<string>();
     this.items = listing.entries.map((entry, index) => {
@@ -392,12 +574,18 @@ export class Files {
       if (item) this.remembered.set(key, item.key);
       else this.remembered.delete(key);
     }
-    this.error = this.news = null;
+    this.error = null;
+    this.clearNews();
     if (item && !this.drawn.has(item.index)) this.drawDrops("refresh");
     this.droplets.select(index);
     this.list.select(index);
     this.renderDetail();
     this.renderNote();
+  }
+
+  private clearNews(): void {
+    this.news = null;
+    this.newsUndo = null;
   }
 
   private isShown(item: Item): boolean {
@@ -563,7 +751,7 @@ export class Files {
     this.list.set(
       items.map((item) => ({
         index: item.index,
-        className: item.hidden ? "hidden-file" : "",
+        className: `${item.hidden ? "hidden-file" : ""} ${this.isCut(item) ? "cut" : ""}`,
         fill: () => [
           icon(item.kind),
           el("span", "name", visible(item.entry.name)),
@@ -580,6 +768,10 @@ export class Files {
           ? t("files.noMatch")
           : t("files.onlyHidden");
     this.ui.empty.textContent = items.length === 0 ? text : "";
+  }
+
+  private isCut(item: Item): boolean {
+    return this.cut !== null && this.listing !== null && this.cut.folder === keyOf(this.listing.folder) && this.cut.key === item.key;
   }
 
   private renderDetail(): void {
@@ -612,12 +804,17 @@ export class Files {
     const notes: Child[] = [];
     if (kind === "mount") notes.push(el("p", "muted note", t("error.mount")));
     if (kind === "link") notes.push(el("p", "muted note", t("files.linkNote")));
-    const buttons = this.actionsFor().map(({ label, run }) => {
-      const button = el("button", "", label);
-      button.type = "button";
-      button.onclick = run;
-      return button;
-    });
+    const openItem = item && (item.entry.kind === "folder" || item.entry.kind === "file");
+    const buttons = openItem ? [el("button", "primary", t("files.open"))] : [];
+    if (openItem) buttons[0]!.onclick = () => this.open(item.index);
+    const more = el("button", "", `${t("files.more")} ▾`);
+    more.setAttribute("aria-haspopup", "menu");
+    more.onclick = () => {
+      const { left, bottom } = more.getBoundingClientRect();
+      this.showMenu(left, bottom + 4);
+    };
+    buttons.push(more);
+    for (const button of buttons) button.type = "button";
     const preview = el("div", "preview");
     preview.hidden = true;
     if (item && hasPicture(item.entry)) {
@@ -646,6 +843,14 @@ export class Files {
   private renderNote(): void {
     const { note, legend } = this.ui;
     note.textContent = this.waiting ? t(`files.${this.waiting}`) : (this.error?.() ?? this.news?.() ?? this.counts());
+    const undo = this.newsUndo;
+    if (undo !== null && !this.waiting && !this.error) {
+      const button = el("button", "", t("restore"));
+      button.type = "button";
+      button.title = "Ctrl+Z";
+      button.onclick = () => this.undo(undo);
+      note.append(" ", button);
+    }
     note.classList.toggle("error", this.error !== null || this.waiting === "very-slow");
     const present = new Set(this.items.filter((item) => this.isShown(item)).map((item) => item.kind));
     legend.replaceChildren(...KINDS.filter((kind) => present.has(kind)).map((kind) => el("li", kind, t(`files.kind.${kind}`))));
@@ -661,6 +866,7 @@ export class Files {
       return parts.join(" · ");
     }
     const parts = [t("files.items", { count: this.items.length - hidden.length })];
+    if (this.cut) parts.push(t("files.cut.waiting", { name: visible(this.cut.name) }));
     if (hidden.length > 0) parts.push(t("files.hiddenCount", { count: hidden.length }));
     return parts.join(" · ");
   }

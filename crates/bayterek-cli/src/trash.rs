@@ -25,8 +25,7 @@ pub fn trash(path: &Path) -> Result<String, String> {
 
 pub fn history() -> Result<String, String> {
     App::from_env()
-        .and_then(|app| app.history())
-        .map(|actions| report::history(&actions))
+        .and_then(|app| Ok(report::history(&app.history()?, &app.changes()?)))
         .map_err(|error| report::app_error(&error))
 }
 

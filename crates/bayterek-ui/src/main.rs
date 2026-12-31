@@ -13,9 +13,10 @@ use std::sync::Arc;
 use tauri::ipc::Response;
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
+use bayterek_app::App;
 use browser::{Browser, Step};
 use session::Session;
-use view::{ActionView, ErrorView, ListingView, ScanView};
+use view::{ActionView, ChangeView, ChangedView, ErrorView, ListingView, ScanView};
 
 // `async` runs the commands outside the main thread, so the window stays
 // responsive.
@@ -123,6 +124,75 @@ async fn picture(
     Ok(Response::new(bytes))
 }
 
+#[tauri::command]
+async fn create_folder(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    name: String,
+) -> Result<ChangedView, ErrorView> {
+    browse(&browser, move |browser| {
+        browser.create_folder(listing, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rename(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: usize,
+    name: String,
+) -> Result<ChangedView, ErrorView> {
+    browse(&browser, move |browser| {
+        browser.rename(listing, item, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn cut(browser: State<'_, Arc<Browser>>, listing: u32, item: usize) -> Result<(), ErrorView> {
+    browse(&browser, move |browser| browser.cut(listing, item)).await
+}
+
+#[tauri::command]
+async fn paste(browser: State<'_, Arc<Browser>>, listing: u32) -> Result<ChangedView, ErrorView> {
+    browse(&browser, move |browser| browser.paste(listing)).await
+}
+
+#[tauri::command]
+async fn put_into(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: usize,
+    into: usize,
+) -> Result<ChangedView, ErrorView> {
+    browse(&browser, move |browser| {
+        browser.put_into(listing, item, into)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn discard(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: usize,
+) -> Result<ChangedView, ErrorView> {
+    browse(&browser, move |browser| browser.discard(listing, item)).await
+}
+
+#[tauri::command(async)]
+fn undo(id: i64) -> Result<ChangedView, ErrorView> {
+    let change = App::from_env()?.undo(id)?;
+    Ok(ChangedView::of(&change))
+}
+
+#[tauri::command(async)]
+fn changes() -> Result<Vec<ChangeView>, ErrorView> {
+    let changes = App::from_env()?.changes()?;
+    Ok(changes.iter().map(ChangeView::new).collect())
+}
+
 /// Opens a folder of the last scan in the file browser.
 #[tauri::command]
 async fn open_scanned(
@@ -159,7 +229,15 @@ fn main() -> ExitCode {
             open_file,
             show_outside,
             path_of,
-            picture
+            picture,
+            create_folder,
+            rename,
+            cut,
+            paste,
+            put_into,
+            discard,
+            undo,
+            changes
         ])
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

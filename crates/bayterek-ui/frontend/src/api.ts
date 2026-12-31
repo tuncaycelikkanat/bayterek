@@ -126,3 +126,35 @@ export const openFile = (listing: number, item: number) => invoke<null>("open_fi
 export const showOutside = (listing: number, item: number | null) => invoke<null>("show_outside", { listing, item });
 export const pathOf = (listing: number, item: number | null) => invoke<string>("path_of", { listing, item });
 export const picture = (listing: number, item: number) => invoke<ArrayBuffer>("picture", { listing, item });
+
+/** Every change returns this. */
+export interface Changed {
+  id: number;
+  /** The name of the entry now. */
+  name: string;
+}
+
+export interface Change {
+  id: number;
+  time: string;
+  kind: "create" | "rename" | "move" | "discard" | "bring-back";
+  path: string;
+  destination: string | null;
+  isUndo: boolean;
+  state: "pending" | "done" | "failed";
+  code: string;
+  detail: string;
+  undone: boolean;
+  canUndo: boolean;
+}
+
+export const createFolder = (listing: number, name: string) => invoke<Changed>("create_folder", { listing, name });
+export const rename = (listing: number, item: number, name: string) =>
+  invoke<Changed>("rename", { listing, item, name });
+export const cut = (listing: number, item: number) => invoke<null>("cut", { listing, item });
+export const paste = (listing: number) => invoke<Changed>("paste", { listing });
+export const putInto = (listing: number, item: number, into: number) =>
+  invoke<Changed>("put_into", { listing, item, into });
+export const discard = (listing: number, item: number) => invoke<Changed>("discard", { listing, item });
+export const undo = (id: number) => invoke<Changed>("undo", { id });
+export const changes = () => invoke<Change[]>("changes");

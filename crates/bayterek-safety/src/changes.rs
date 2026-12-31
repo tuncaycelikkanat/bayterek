@@ -1,0 +1,179 @@
+//! Records what the file browser did, in a table of its own.
+//!
+//! The table for leftovers stays as it is, so older versions can still read it.
+
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+
+use rusqlite::types::Type;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::failure::Failure;
+use crate::journal::ActionState;
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')),
+    kind TEXT NOT NULL CHECK (kind IN ('create', 'move', 'trash', 'restore')),
+    path BLOB NOT NULL,
+    destination BLOB,
+    inode INTEGER NOT NULL,
+    trash_name BLOB,
+    source INTEGER REFERENCES changes (id),
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'failed')),
+    code TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    CHECK ((kind = 'move') = (destination IS NOT NULL))
+) STRICT;
+";
+const COLUMNS: &str = "id, time, kind, path, destination, inode, trash_name, source, state, code, \
+    detail, EXISTS (SELECT 1 FROM changes u WHERE u.source = c.id AND u.state = 'done')";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeKind {
+    /// Made a new folder.
+    Create,
+    /// Moved or renamed an entry to this path.
+    Move(PathBuf),
+    /// Moved an entry to the trash.
+    Trash,
+    /// Moved an entry back from the trash.
+    Restore,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub id: i64,
+    /// Local time in ISO 8601 format.
+    pub time: String,
+    pub kind: ChangeKind,
+    /// Where the entry was, or is again after [`ChangeKind::Restore`].
+    pub path: PathBuf,
+    /// The change that this one took back.
+    pub undoes: Option<i64>,
+    /// True if a later change took this one back.
+    pub undone: bool,
+    pub state: ActionState,
+    /// 0 if it is not known yet.
+    pub(crate) inode: u64,
+    pub(crate) trash_name: Option<OsString>,
+}
+
+impl Change {
+    pub fn can_undo(&self) -> bool {
+        self.state == ActionState::Done && !self.undone && self.undoes.is_none()
+    }
+}
+
+pub(crate) struct Changes<'a>(pub(crate) &'a Connection);
+
+impl Changes<'_> {
+    pub(crate) fn begin(
+        &self,
+        kind: &ChangeKind,
+        path: &Path,
+        inode: u64,
+        trash_name: Option<&OsStr>,
+        undoes: Option<i64>,
+    ) -> Result<Change, Failure> {
+        let (kind, destination) = match kind {
+            ChangeKind::Create => ("create", None),
+            ChangeKind::Move(destination) => ("move", Some(destination.as_os_str().as_bytes())),
+            ChangeKind::Trash => ("trash", None),
+            ChangeKind::Restore => ("restore", None),
+        };
+        self.0.execute(
+            "INSERT INTO changes (kind, path, destination, inode, trash_name, source) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+            params![
+                kind,
+                path.as_os_str().as_bytes(),
+                destination,
+                inode.cast_signed(),
+                trash_name.map(OsStr::as_bytes),
+                undoes
+            ],
+        )?;
+        self.get(self.0.last_insert_rowid())?
+            .ok_or_else(|| Failure::Journal("the new record is missing".to_owned()))
+    }
+
+    pub(crate) fn set_inode(&self, id: i64, inode: u64) -> Result<(), Failure> {
+        let sql = "UPDATE changes SET inode = ? WHERE id = ?";
+        self.0.execute(sql, params![inode.cast_signed(), id])?;
+        Ok(())
+    }
+
+    pub(crate) fn set_trash_name(&self, id: i64, name: &OsStr) -> Result<(), Failure> {
+        let sql = "UPDATE changes SET trash_name = ? WHERE id = ?";
+        self.0.execute(sql, params![name.as_bytes(), id])?;
+        Ok(())
+    }
+
+    pub(crate) fn finish(&self, id: i64, result: Result<(), &Failure>) -> Result<(), Failure> {
+        let (state, code, detail) = match result {
+            Ok(()) => ("done", "", ""),
+            Err(failure) => ("failed", failure.code(), failure.detail()),
+        };
+        self.0.execute(
+            "UPDATE changes SET state = ?, code = ?, detail = ? WHERE id = ?",
+            params![state, code, detail, id],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn get(&self, id: i64) -> Result<Option<Change>, Failure> {
+        let sql = format!("SELECT {COLUMNS} FROM changes c WHERE id = ?");
+        Ok(self.0.query_row(&sql, [id], read_change).optional()?)
+    }
+
+    /// All changes, oldest first.
+    pub(crate) fn all(&self) -> Result<Vec<Change>, Failure> {
+        self.list("")
+    }
+
+    pub(crate) fn pending(&self) -> Result<Vec<Change>, Failure> {
+        self.list("WHERE state = 'pending'")
+    }
+
+    fn list(&self, filter: &str) -> Result<Vec<Change>, Failure> {
+        let sql = format!("SELECT {COLUMNS} FROM changes c {filter} ORDER BY id");
+        let mut statement = self.0.prepare(&sql)?;
+        let changes = statement.query_map([], read_change)?;
+        Ok(changes.collect::<Result<_, _>>()?)
+    }
+}
+
+fn read_change(row: &Row<'_>) -> rusqlite::Result<Change> {
+    let path = |bytes| PathBuf::from(OsString::from_vec(bytes));
+    let invalid = |column, text: &str| {
+        rusqlite::Error::InvalidColumnType(column, text.to_owned(), Type::Text)
+    };
+    let kind: String = row.get(2)?;
+    let state: String = row.get(8)?;
+    let code: String = row.get(9)?;
+    Ok(Change {
+        id: row.get(0)?,
+        time: row.get(1)?,
+        kind: match kind.as_str() {
+            "create" => ChangeKind::Create,
+            "move" => ChangeKind::Move(path(row.get(4)?)),
+            "trash" => ChangeKind::Trash,
+            "restore" => ChangeKind::Restore,
+            kind => return Err(invalid(2, kind)),
+        },
+        path: path(row.get(3)?),
+        inode: row.get::<_, i64>(5)?.cast_unsigned(),
+        trash_name: row.get::<_, Option<Vec<u8>>>(6)?.map(OsString::from_vec),
+        undoes: row.get(7)?,
+        state: match state.as_str() {
+            "pending" => ActionState::Pending,
+            "done" => ActionState::Done,
+            "failed" => ActionState::Failed(Failure::from_code(&code, row.get(10)?)),
+            state => return Err(invalid(8, state)),
+        },
+        undone: row.get(11)?,
+    })
+}

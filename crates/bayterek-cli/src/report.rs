@@ -10,7 +10,7 @@ use bayterek_core::{
     Confidence, Contents, Evidence, KnownWriter, Leftover, ScanError, ScanResult, SkipReason,
 };
 use bayterek_providers::ProviderError;
-use bayterek_safety::{Action, ActionKind, ActionState, Failure, PathError};
+use bayterek_safety::{Action, ActionKind, ActionState, Change, ChangeKind, Failure, PathError};
 
 fn source_name(source: Source) -> &'static str {
     match source {
@@ -207,8 +207,8 @@ pub fn restored(path: &Path) -> String {
     format!("Restored {}\n", printable(path.as_os_str()))
 }
 
-pub fn history(actions: &[Action]) -> String {
-    if actions.is_empty() {
+pub fn history(actions: &[Action], changes: &[Change]) -> String {
+    if actions.is_empty() && changes.is_empty() {
         return "Nothing was moved yet.\n".to_owned();
     }
     let mut text = String::new();
@@ -217,12 +217,7 @@ pub fn history(actions: &[Action]) -> String {
             ActionKind::Trash => "trash".to_owned(),
             ActionKind::Restore(source) => format!("restore {source}"),
         };
-        let state = match &action.state {
-            ActionState::Pending => "not finished".to_owned(),
-            ActionState::Done if action.restored => "done, restored later".to_owned(),
-            ActionState::Done => "done".to_owned(),
-            ActionState::Failed(reason) => format!("failed: {}", failure(reason)),
-        };
+        let state = state(&action.state, action.restored);
         let _ = writeln!(
             text,
             "{}  {}  {kind}  {}\n    {state}",
@@ -231,7 +226,43 @@ pub fn history(actions: &[Action]) -> String {
             printable(action.path.as_os_str())
         );
     }
+    if !changes.is_empty() {
+        text.push_str("\nChanges in the file browser. The window can take them back:\n");
+    }
+    for change in changes {
+        let kind = match &change.kind {
+            ChangeKind::Create => "new folder",
+            ChangeKind::Move(_) => "move",
+            ChangeKind::Trash => "trash",
+            ChangeKind::Restore => "restore",
+        };
+        let undo = if change.undoes.is_some() {
+            "undo: "
+        } else {
+            ""
+        };
+        let to = match &change.kind {
+            ChangeKind::Move(to) => format!(" -> {}", printable(to.as_os_str())),
+            _ => String::new(),
+        };
+        let _ = writeln!(
+            text,
+            "{}  {undo}{kind}  {}{to}\n    {}",
+            change.time,
+            printable(change.path.as_os_str()),
+            state(&change.state, change.undone)
+        );
+    }
     text
+}
+
+fn state(state: &ActionState, undone: bool) -> String {
+    match state {
+        ActionState::Pending => "not finished".to_owned(),
+        ActionState::Done if undone => "done, restored later".to_owned(),
+        ActionState::Done => "done".to_owned(),
+        ActionState::Failed(reason) => format!("failed: {}", failure(reason)),
+    }
 }
 
 fn failure(failure: &Failure) -> String {
@@ -239,6 +270,11 @@ fn failure(failure: &Failure) -> String {
         Failure::Path(PathError::NotAllowed) => "this location is never moved",
         Failure::Path(PathError::Protected) => "this directory is protected",
         Failure::Busy => "another bayterek process is working",
+        Failure::Unclear => "it was interrupted, and it is not clear whether it happened",
+        Failure::BadName => "this name cannot be used",
+        Failure::IntoItself => "a folder cannot move into itself",
+        Failure::NotEmpty => "the folder is not empty any more",
+        Failure::Mounted => "another disk or a network folder is there",
         Failure::Journal(_) => "nothing was moved, because the history cannot be used",
         Failure::NotRecorded(_) => {
             "the files were moved, but the result could not be recorded; \

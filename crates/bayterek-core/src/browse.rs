@@ -235,7 +235,8 @@ pub fn read_start(
     Ok((path.join(&entry.name), bytes))
 }
 
-fn read_mount_points() -> io::Result<BTreeSet<PathBuf>> {
+/// The paths where another filesystem starts.
+pub fn read_mount_points() -> io::Result<BTreeSet<PathBuf>> {
     fs::read(MOUNT_TABLE).map(|text| mount_points(&text))
 }
 

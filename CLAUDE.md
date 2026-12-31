@@ -192,4 +192,4 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Arch paketi (`packaging/arch/PKGBUILD`) ve CI'da kurulum denemesi
 - [x] README ve değişiklik günlüğü
 - [x] Proje sahibi lisansı gözden geçirir, depoyu herkese açar
-- [ ] `v0.1.0` etiketi ve GitHub yayını
+- [x] `v0.1.0` etiketi ve GitHub yayını

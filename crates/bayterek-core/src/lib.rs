@@ -5,6 +5,7 @@
 mod contents;
 mod directory;
 mod flatpak;
+mod known;
 mod model;
 mod pacman;
 mod programs;

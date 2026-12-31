@@ -220,6 +220,8 @@ fn every_directory_has_an_origin_but_only_leftovers_are_listed() {
         ".config/mystery/x",
         ".config/tool/x",
         ".config/file",
+        ".local/share/icons/x",
+        ".local/state/bayterek/x",
         "commands/tool",
     ] {
         home.write(file);
@@ -255,6 +257,8 @@ fn every_directory_has_an_origin_but_only_leftovers_are_listed() {
             ("Zip", "zip", removed),
             ("mystery", "mystery", Origin::Unknown),
             ("tool", "tool", Origin::Program),
+            ("icons", "icons", Origin::Shared),
+            ("bayterek", "bayterek", Origin::Bayterek),
         ]
     );
     assert_eq!(result.leftovers.len(), 1);

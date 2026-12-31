@@ -141,6 +141,10 @@ pub enum Origin {
     },
     /// Another program creates such directories.
     CreatedBy(KnownWriter),
+    /// Many programs use the directory together.
+    Shared,
+    /// The data of Bayterek itself.
+    Bayterek,
     Unknown,
 }
 

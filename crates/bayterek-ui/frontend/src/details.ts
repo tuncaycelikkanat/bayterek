@@ -18,6 +18,8 @@ export interface DetailsOptions {
   /** The actions that change something. */
   changes(): Change[];
   showMenu(x: number, y: number): void;
+  /** Shows the entry in the usual file manager. */
+  showOutside(): void;
   /** Tells where a folder comes from, for the names that lead to it. */
   explain(folder: string[]): Child[];
   fail(error: unknown): void;
@@ -167,21 +169,22 @@ export class Details {
   private buttons(item: Item | undefined): HTMLElement {
     const buttons: HTMLButtonElement[] = [];
     if (item && canOpen(item)) {
-      const button = el("button", "primary", t("files.open"));
-      button.onclick = () => this.options.open(item);
+      // Bayterek would refuse to start it.
+      const isProgram = item.entry.kind === "file" && ((item.entry.mode ?? 0) & 0o111) !== 0;
+      const button = el("button", "primary", t(isProgram ? "files.showOutside" : "files.open"));
+      button.onclick = () => (isProgram ? this.options.showOutside() : this.options.open(item));
       buttons.push(button);
     }
-    // The menu says the same with words.
     for (const { label, key, run, disabled, picture } of this.options.changes()) {
       if (!picture) continue;
-      const button = el("button", "tool", sign(picture));
+      const button = el("button", "tool", sign(picture), el("span", "", label));
       button.title = key ? `${label} (${key})` : label;
       button.setAttribute("aria-label", label);
       button.disabled = disabled ?? false;
       button.onclick = run;
       buttons.push(button);
     }
-    const more = el("button", "tool", sign("more"));
+    const more = el("button", "tool more", sign("more"));
     more.title = t("files.more");
     more.setAttribute("aria-label", more.title);
     more.setAttribute("aria-haspopup", "menu");

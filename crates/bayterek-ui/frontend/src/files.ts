@@ -70,6 +70,8 @@ export class Files {
   /** The entries that wait to be moved or copied. */
   private taken: Taken | null = null;
   private drawing = 0;
+  /** The picture contains words, too. */
+  private sceneLanguage = "";
   /** A change did not read the folder again, because somebody left it. */
   private outdated = false;
   private waiting: "slow" | "very-slow" | null = null;
@@ -157,6 +159,7 @@ export class Files {
       changes: () => this.changesFor(),
       showMenu: (x, y) => this.showMenu(x, y),
       explain: (names) => options.explain(names),
+      showOutside: () => this.showOutside(),
       fail: (error) => this.fail(error),
       leave: () => ui.list.focus(),
     });
@@ -1021,7 +1024,10 @@ export class Files {
     // No file name can contain a slash.
     if (rest > 0) drops.push({ index: null, key: "/", label: `+${rest}`, kind: "other", size: 1, hidden: false, locked: true, version: "" });
     const { folder } = listing;
-    this.droplets.show({ key: keyOf(folder), label: visible(folder.at(-1) ?? t("files.home")), items: drops }, way);
+    const count = items.length + rest;
+    const note = count > 0 ? itemsText(count) : t(this.folder.items.length > 0 ? "files.onlyHidden" : "files.empty");
+    this.sceneLanguage = language();
+    this.droplets.show({ key: keyOf(folder), label: visible(folder.at(-1) ?? t("files.home")), note, items: drops }, way);
     this.droplets.select(this.folder.chosen, this.folder.selected);
     this.highlight();
     this.loadPictures();
@@ -1087,6 +1093,7 @@ export class Files {
 
   render(): void {
     const { ui } = this;
+    if (this.listing && this.sceneLanguage !== language()) this.drawDrops("refresh");
     this.renderSteps();
     ui.search.placeholder = t("files.search");
     ui.search.setAttribute("aria-label", t("files.search"));

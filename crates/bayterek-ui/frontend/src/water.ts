@@ -119,12 +119,14 @@ void main() {
   float from = max(v_point.x - v_shape.x * 0.9, 0.0) / max(v_shape.x * 0.32, 0.01);
   float to = max(v_shape.w - v_point.x - v_shape.y * 0.9, 0.0) / max(v_shape.y * 0.5, 0.01);
   float thin = clamp(v_shape.y * 0.045, 0.35, 1.6);
-  float wide = thin + v_shape.x * v_root * exp(-from) + v_shape.y * 0.42 * exp(-to);
+  float wide = thin + v_shape.x * v_root * exp(-from) + v_shape.y * 0.3 * exp(-to);
   float inside = 1.0 - smoothstep(wide - 0.7, wide + 0.7, abs(v_point.y));
   // Inside the first drop, all strands together would look like a star.
   float alpha = inside * v_color.a * smoothstep(0.7, 0.95, v_point.x / max(v_shape.x, 0.01));
   float gap = v_shape.w - v_point.x - v_shape.y;
-  alpha *= mix(1.0, max(0.16, 1.0 - smoothstep(0.3, 1.4, gap / v_shape.y)), v_shape.z);
+  alpha *= mix(1.0, max(0.24, 1.0 - smoothstep(0.3, 1.4, gap / v_shape.y)), v_shape.z);
+  // It ends at the surface of the second drop, or it would show inside like dirt.
+  alpha *= smoothstep(-0.12, 0.02, gap / v_shape.y);
   // Round like a jet of water: dark edges and a bright line on the lit side.
   float across = clamp(v_point.y / max(wide, 0.01), -1.0, 1.0);
   vec3 tone = mix(v_start, v_color.rgb, smoothstep(0.0, 0.6, v_point.x / v_shape.w));
@@ -168,7 +170,7 @@ flat in vec4 v_motion;
 out vec4 color;
 void main() {
   float r = length(v_point);
-  float shade = exp(-r * r * 2.6) * mix(0.34, 0.5, u_dark) * (1.0 - smoothstep(0.9, 1.3, r));
+  float shade = exp(-r * r * 2.6) * mix(0.42, 0.55, u_dark) * (1.0 - smoothstep(0.9, 1.3, r));
   float light = exp(-dot(v_point, v_point) * 9.0) * mix(0.55, 0.35, u_dark);
   vec3 tone = v_color.rgb * mix(0.45, 0.1, u_dark);
   float alpha = shade * v_color.a;
@@ -216,8 +218,8 @@ void main() {
 
   float steep = 1.0 - z;
   vec3 tone = v_color.rgb;
-  vec3 body = back * mix(vec3(1.0), tone, 0.3 + 0.5 * steep);
-  body += tone * u_dark * (0.2 + 0.4 * steep);
+  vec3 body = back * mix(vec3(1.0), tone, 0.6 + 0.35 * steep);
+  body += tone * u_dark * (0.36 + 0.4 * steep);
   if (v_picture > 0.5) {
     // The picture lies in the drop, which makes its middle larger.
     vec2 spot = 0.5 + vec2(p.x, -p.y) * (0.36 + 0.12 * r * r) + vec2(n.x, -n.y) * ring * 0.05;
@@ -230,7 +232,7 @@ void main() {
   body *= mix(vec3(1.0), mix(tone, vec3(1.0), 0.35), 0.55 * smoothstep(0.0, 1.0, -side) * (1.0 - 0.5 * u_dark));
   float gather = smoothstep(0.1, 0.85, side) * (1.0 - smoothstep(0.8, 1.0, r));
   body = mix(body, mix(tone, vec3(1.0), 0.72), gather * mix(0.75, 0.5, u_dark) * (v_picture > 0.5 ? 0.45 : 1.0));
-  body = mix(body, tone * mix(0.6, 1.1, u_dark), pow(steep, 3.0) * 0.7);
+  body = mix(body, tone * mix(0.5, 1.1, u_dark), pow(steep, 2.4) * 0.8);
 
   float shine = dot(n, normalize(vec3(LIGHT * 0.95, 1.0)));
   // A soft window at the top and a thin bright rim, like the sky on water.

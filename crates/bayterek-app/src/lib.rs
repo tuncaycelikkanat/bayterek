@@ -48,6 +48,10 @@ impl App {
         Ok(Self { home })
     }
 
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
     pub fn scan(&self) -> Scan {
         scan::run(&self.home)
     }

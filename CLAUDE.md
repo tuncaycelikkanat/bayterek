@@ -166,6 +166,6 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 **Aşama 4**
 
 - [x] Klasör kaynakları: her klasör için gerekçeli, salt okunur bilgi
-- [ ] Arama ve filtre
+- [x] Arama ve filtre
 - [ ] Seçili öğenin bağlantı listesi ve 2D şeması
 - [ ] Gerçek sistemde örneklerin elle doğrulanması

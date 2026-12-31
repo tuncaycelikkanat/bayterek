@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Bayterek")
-                .inner_size(1000.0, 680.0)
+                .inner_size(1280.0, 800.0)
                 .min_inner_size(640.0, 420.0)
                 // The page never leaves the files inside the program.
                 .on_navigation(|url| url.scheme() == "tauri")

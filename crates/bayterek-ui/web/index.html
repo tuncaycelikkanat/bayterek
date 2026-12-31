@@ -2,7 +2,6 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="color-scheme" content="light dark" />
     <title>Bayterek</title>
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="js/main.js"></script>
@@ -11,11 +10,16 @@
     <header>
       <h1>Bayterek</h1>
       <nav>
-        <button id="tab-leftovers" type="button"></button>
-        <button id="tab-graph" type="button"></button>
+        <button id="tab-folders" type="button"></button>
         <button id="tab-history" type="button"></button>
       </nav>
       <button id="scan" type="button"></button>
+      <label><span id="theme-label"></span>
+        <select id="theme">
+          <option value="light"></option>
+          <option value="dark"></option>
+        </select>
+      </label>
       <label><span id="language-label"></span>
         <select id="language">
           <option value="tr">Türkçe</option>
@@ -24,8 +28,8 @@
       </label>
     </header>
     <p id="message" role="status" tabindex="-1" hidden></p>
-    <main id="leftovers">
-      <div id="side">
+    <main id="folders">
+      <div id="side" class="card">
         <form id="filters" role="search">
           <label class="wide"><span id="search-label"></span> <input id="search" type="search" autocomplete="off" spellcheck="false" /></label>
           <label><span id="status-label"></span> <select id="status"></select></label>
@@ -33,14 +37,17 @@
         </form>
         <section id="list"></section>
       </div>
-      <section id="detail" aria-live="polite"></section>
+      <div id="graph">
+        <canvas id="graph-canvas" role="application" tabindex="0"></canvas>
+        <button id="graph-all" type="button" hidden></button>
+        <div id="graph-notes">
+          <ul id="graph-legend"></ul>
+          <p id="graph-hint"></p>
+        </div>
+      </div>
+      <section id="detail" class="card" aria-live="polite"></section>
     </main>
-    <main id="graph" hidden>
-      <canvas id="graph-canvas" role="img"></canvas>
-      <div id="graph-info"></div>
-      <ul id="graph-legend"></ul>
-    </main>
-    <main id="history" hidden></main>
+    <main id="history" class="card" hidden></main>
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>
       <div id="confirm-body"></div>

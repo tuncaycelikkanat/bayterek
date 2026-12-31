@@ -179,6 +179,7 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 
 - [x] 3D graph denemesi (ayrı sekme, kütüphanesiz)
 - [ ] Proje sahibi görünümü onaylar
-- [ ] Üç bölümlü beyaz arayüz, koyu tema seçeneği
-- [ ] Seçim, kamera ve arama sonucunu vurgulama
-- [ ] Klavye, hareketi azaltma ve çöp akışının gerçek pencerede denenmesi
+- [x] Üç bölümlü beyaz arayüz, koyu tema seçeneği
+- [x] Seçim, kamera ve arama sonucunu vurgulama
+- [x] Hareketi azaltma ve çöp akışının gerçek pencerede denenmesi
+- [ ] Klavyenin gerçek pencerede denenmesi

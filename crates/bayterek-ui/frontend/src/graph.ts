@@ -12,9 +12,12 @@ export interface GraphFolder {
 
 type Vector = [number, number, number];
 
+/** Home and the places have their own color. */
+type Tone = Kind | "hub";
+
 interface GraphNode {
   label: string;
-  color: string;
+  tone: Tone;
   radius: number;
   position: Vector;
   parent: GraphNode | null;
@@ -41,22 +44,34 @@ interface Camera {
   focus: number;
 }
 
-// The legend in style.css has the same colors.
-const COLORS: Record<Kind, string> = {
-  installed: "#1f9d76",
-  known: "#3f7fe0",
-  unknown: "#a9b4bd",
-  leftover: "#f0672e",
-};
-const HUB_COLOR = "#26323a";
-const SELECTED_COLOR = "#0f3d30";
-const TEXT = "29, 40, 36";
+type Colors = Record<Tone | "strong" | "text" | "halo", string>;
+
+/** The colors are in style.css, where the legend uses them too. */
+function readColors(): Colors {
+  const style = getComputedStyle(document.documentElement);
+  const read = (name: string) => style.getPropertyValue(`--graph-${name}`).trim();
+  return {
+    installed: read("installed"),
+    known: read("known"),
+    unknown: read("unknown"),
+    leftover: read("leftover"),
+    hub: read("hub"),
+    strong: read("strong"),
+    text: read("text"),
+    halo: read("halo"),
+  };
+}
+
 const HOME = "~";
 
 const PLACE_DISTANCE = 400;
 const WORLD_RADIUS = 640;
 const OVERVIEW: Omit<Camera, "yaw"> = { target: [0, 0, 0], pitch: 0.28, distance: 1190, focus: 0 };
 const CLOSE_DISTANCE = 430;
+/** Farther away, the selected folder would be too small. */
+const RELATED_DISTANCE = 1000;
+/** Related folders are at least this far from the camera. */
+const RELATED_DEPTH = 220;
 const DISTANCE_LIMITS = [120, 2600] as const;
 const MAX_PITCH = 1.4;
 /** World distance at which folders beside the selected one are faded. */
@@ -75,6 +90,19 @@ const move = (a: Vector, direction: Vector, length: number): Vector => [
   a[1] + direction[1] * length,
   a[2] + direction[2] * length,
 ];
+
+/** Turns a point into the view of the camera: to the right, up and away. */
+function turn([x, y, z]: Vector, yaw: number, pitch: number): Vector {
+  const across = x * Math.cos(yaw) - z * Math.sin(yaw);
+  const away = x * Math.sin(yaw) + z * Math.cos(yaw);
+  return [
+    across,
+    y * Math.cos(pitch) - away * Math.sin(pitch),
+    y * Math.sin(pitch) + away * Math.cos(pitch),
+  ];
+}
+
+const zoomOf = (width: number, height: number) => Math.min(height, width * 0.85);
 
 /** Spreads `count` points evenly over a sphere. */
 function direction(index: number, count: number): Vector {
@@ -95,7 +123,7 @@ function noise(text: string): number {
 function layout(folders: GraphFolder[]): GraphNode[] {
   const home: GraphNode = {
     label: HOME,
-    color: HUB_COLOR,
+    tone: "hub",
     radius: 24,
     position: [0, 0, 0],
     parent: null,
@@ -122,7 +150,7 @@ function layout(folders: GraphFolder[]): GraphNode[] {
       const distance = size * (0.72 + 0.5 * noise(`${folder.name}/${place}`));
       nodes.push({
         label: folder.name,
-        color: COLORS[folder.kind],
+        tone: folder.kind,
         radius: folder.kind === "leftover" ? 12 : 6.5,
         position: move(hub.position, direction(position, members.length), distance),
         parent: hub,
@@ -167,7 +195,10 @@ export class Graph {
   private readonly context: CanvasRenderingContext2D;
   private nodes: GraphNode[] = [];
   private projected: Projected[] = [];
+  private colors = readColors();
   private selected: GraphNode | null = null;
+  /** The folders that match the search. Null without a search. */
+  private found: ReadonlySet<number> | null = null;
   private hovered: GraphNode | null = null;
   private camera: Camera = { ...OVERVIEW, yaw: 0.5 };
   private goal: Camera = { ...this.camera };
@@ -197,17 +228,21 @@ export class Graph {
     };
     canvas.onpointercancel = () => (this.drag = null);
     canvas.onpointerleave = () => this.hover(null);
+    canvas.onkeydown = (event) => this.key(event);
     canvas.addEventListener(
       "wheel",
       (event) => {
         event.preventDefault();
-        this.turnUntil = 0;
-        const factor = Math.exp(clamp(event.deltaY, -120, 120) * 0.0018);
-        this.goal.distance = clamp(this.goal.distance * factor, ...DISTANCE_LIMITS);
-        this.request();
+        this.zoom(Math.exp(clamp(event.deltaY, -120, 120) * 0.0018));
       },
       { passive: false },
     );
+  }
+
+  /** Call this after the theme of the page has changed. */
+  updateColors(): void {
+    this.colors = readColors();
+    this.request();
   }
 
   setFolders(folders: GraphFolder[]): void {
@@ -219,29 +254,99 @@ export class Graph {
     this.request();
   }
 
+  /** Fades all folders except these. Null ends the search. */
+  highlight(found: ReadonlySet<number> | null): void {
+    this.found = found;
+    this.request();
+  }
+
   /** Centers a folder and fades what is far from it. Null shows everything. */
   select(index: number | null): void {
     const node = this.nodes.find((candidate) => index !== null && candidate.index === index) ?? null;
     if (node === this.selected) return;
     this.selected = node;
     this.turnUntil = 0;
-    if (node?.parent) {
-      // Look from outside, so that no other folder is in front, but from the
-      // side, so that the place is not hidden behind the folder.
-      const [x, y, z] = difference(node.position, node.parent.position);
-      const yaw = Math.atan2(-x, -z) + 0.95;
-      const turn = 2 * Math.PI;
-      this.goal = {
-        target: node.position,
-        yaw: yaw + turn * Math.round((this.camera.yaw - yaw) / turn),
-        pitch: clamp(Math.atan2(-y, Math.hypot(x, z)) + 0.2, -MAX_PITCH, MAX_PITCH),
-        distance: CLOSE_DISTANCE,
-        focus: 1,
-      };
-    } else {
-      this.goal = { ...OVERVIEW, yaw: this.camera.yaw };
-    }
+    if (node) this.goal = this.viewOf(node);
+    else this.showAll();
     this.request();
+  }
+
+  private showAll(): void {
+    this.goal = { ...OVERVIEW, yaw: this.camera.yaw };
+    this.request();
+  }
+
+  /**
+   * Finds a good direction to look at a folder from: the folders of the same
+   * program fit in the picture, and nothing hides the folder or its place.
+   */
+  private viewOf(node: GraphNode): Camera {
+    const width = this.canvas.clientWidth || 1;
+    const height = this.canvas.clientHeight || 1;
+    const zoom = zoomOf(width, height);
+    const others = this.nodes
+      .filter((other) => other !== node)
+      .map((other) => ({ offset: difference(other.position, node.position), related: this.isRelated(other), node: other }));
+    let best = { score: Infinity, yaw: 0, pitch: 0, distance: CLOSE_DISTANCE };
+    for (const pitch of [0.15, 0.4, -0.15, 0.7, -0.45]) {
+      for (let step = 0; step < 36; step += 1) {
+        const yaw = (step * Math.PI) / 18;
+        let distance = CLOSE_DISTANCE;
+        let hidden = 0;
+        for (const { offset, related, node: other } of others) {
+          const [across, up, away] = turn(offset, yaw, pitch);
+          if (related) {
+            const depth = Math.max(Math.abs(across) / (width * 0.4), Math.abs(up) / (height * 0.38)) * zoom;
+            distance = Math.max(distance, Math.max(depth, RELATED_DEPTH) - away);
+          }
+          const beside = Math.hypot(across, up);
+          if (other === node.parent && beside < 45) hidden += 4;
+          // Farther folders come closer to the middle of the picture.
+          else if (related && (beside / Math.max(away + CLOSE_DISTANCE, RELATED_DEPTH)) * zoom < 60) hidden += 4;
+          else if (away < 0 && beside < other.radius + 14) hidden += 1;
+        }
+        const score = distance + 70 * hidden + 60 * Math.abs(pitch);
+        if (score < best.score) best = { score, yaw, pitch, distance };
+      }
+    }
+    return {
+      target: node.position,
+      // The shortest way round.
+      yaw: best.yaw + 2 * Math.PI * Math.round((this.camera.yaw - best.yaw) / (2 * Math.PI)),
+      pitch: best.pitch,
+      distance: Math.min(best.distance, RELATED_DISTANCE),
+      focus: 1,
+    };
+  }
+
+  private turnBy(yaw: number, pitch: number): void {
+    this.turnUntil = 0;
+    this.goal.yaw += yaw;
+    this.goal.pitch = clamp(this.goal.pitch + pitch, -MAX_PITCH, MAX_PITCH);
+    this.request();
+  }
+
+  private zoom(factor: number): void {
+    this.turnUntil = 0;
+    this.goal.distance = clamp(this.goal.distance * factor, ...DISTANCE_LIMITS);
+    this.request();
+  }
+
+  private key(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    const actions: Record<string, () => void> = {
+      ArrowLeft: () => this.turnBy(-0.15, 0),
+      ArrowRight: () => this.turnBy(0.15, 0),
+      ArrowUp: () => this.turnBy(0, 0.12),
+      ArrowDown: () => this.turnBy(0, -0.12),
+      "+": () => this.zoom(0.85),
+      "=": () => this.zoom(0.85),
+      "-": () => this.zoom(1 / 0.85),
+    };
+    const action = actions[event.key];
+    if (!action) return;
+    event.preventDefault();
+    action();
   }
 
   private pointerMove(event: PointerEvent): void {
@@ -253,9 +358,7 @@ export class Graph {
     const y = event.clientY - this.drag.y;
     if (!this.drag.moved && Math.hypot(x, y) < 4) return;
     this.drag = { x: event.clientX, y: event.clientY, moved: true };
-    this.goal.yaw -= x * 0.006;
-    this.goal.pitch = clamp(this.goal.pitch - y * 0.006, -MAX_PITCH, MAX_PITCH);
-    this.request();
+    this.turnBy(-x * 0.006, -y * 0.006);
   }
 
   private hover(node: GraphNode | null): void {
@@ -269,6 +372,7 @@ export class Graph {
     const node = this.nodeAt(event);
     // A place is not a folder that can be chosen, so nothing happens there.
     if (node && node.index === null && node.parent) return;
+    if (node?.index == null && !this.selected) this.showAll();
     this.choose(node?.index ?? null);
   }
 
@@ -277,7 +381,10 @@ export class Graph {
     const x = event.clientX - left;
     const y = event.clientY - top;
     const hits = this.projected.filter(
-      (item) => Math.hypot(item.x - x, item.y - y) < Math.max(9, item.node.radius * item.scale + 3),
+      (item) =>
+        // What is almost invisible counts as empty space.
+        item.alpha > 0.12 &&
+        Math.hypot(item.x - x, item.y - y) < Math.max(9, item.node.radius * item.scale + 3),
     );
     // The nearest one is last.
     return hits.at(-1)?.node ?? null;
@@ -329,12 +436,9 @@ export class Graph {
 
   private project(position: Vector, width: number, height: number): Omit<Projected, "node" | "alpha"> {
     const { target, yaw, pitch, distance } = this.camera;
-    const [x, y, z] = difference(position, target);
-    const across = x * Math.cos(yaw) - z * Math.sin(yaw);
-    const away = x * Math.sin(yaw) + z * Math.cos(yaw);
-    const up = y * Math.cos(pitch) - away * Math.sin(pitch);
-    const depth = y * Math.sin(pitch) + away * Math.cos(pitch) + distance;
-    const scale = Math.min(height, width * 0.85) / Math.max(depth, NEAR_PLANE);
+    const [across, up, away] = turn(difference(position, target), yaw, pitch);
+    const depth = away + distance;
+    const scale = zoomOf(width, height) / Math.max(depth, NEAR_PLANE);
     return { x: width / 2 + across * scale, y: height / 2 - up * scale, depth, scale };
   }
 
@@ -344,7 +448,18 @@ export class Graph {
     return node === selected || node === selected.parent || (node.group !== null && node.group === selected.group);
   }
 
+  private isFound(node: GraphNode): boolean {
+    return this.found !== null && node.index !== null && this.found.has(node.index);
+  }
+
   private alphaOf(node: GraphNode, depth: number): number {
+    const alpha = this.selectionAlpha(node, depth);
+    if (!this.found || this.isRelated(node)) return alpha;
+    if (this.isFound(node)) return Math.max(alpha, this.selected ? 0.6 : 0.85);
+    return node.index === null ? alpha : alpha * 0.14;
+  }
+
+  private selectionAlpha(node: GraphNode, depth: number): number {
     const { distance, focus } = this.camera;
     const far = clamp((depth - distance + WORLD_RADIUS) / (2 * WORLD_RADIUS), 0, 1);
     const overview = mix(1, 0.22, far);
@@ -389,7 +504,7 @@ export class Graph {
     const hub = item.node.index === null;
     const strong = item.node === this.selected;
     context.globalAlpha = Math.min(item.alpha, parent.alpha + 0.1) * (hub ? 0.5 : strong ? 0.9 : 0.3);
-    context.strokeStyle = hub ? HUB_COLOR : strong ? SELECTED_COLOR : item.node.color;
+    context.strokeStyle = strong ? this.colors.strong : this.colors[item.node.tone];
     context.lineWidth = clamp((hub ? 3 : strong ? 2.6 : 1.3) * item.scale, 0.5, 4);
     context.beginPath();
     context.moveTo(parent.x, parent.y);
@@ -414,7 +529,7 @@ export class Graph {
       if (Math.min(from.depth, to.depth, bend.depth) <= NEAR_PLANE) continue;
       const strong = this.isRelated(node);
       context.globalAlpha = strong ? 0.85 : Math.min(from.alpha, to.alpha) * 0.28;
-      context.strokeStyle = strong ? SELECTED_COLOR : node.color;
+      context.strokeStyle = strong ? this.colors.strong : this.colors[node.tone];
       context.lineWidth = strong ? 2 : 1;
       context.beginPath();
       context.moveTo(from.x, from.y);
@@ -426,14 +541,14 @@ export class Graph {
   private drawBall({ node, x, y, scale, alpha }: Projected): void {
     const { context } = this;
     const selected = node === this.selected;
-    const radius = Math.max(1.6, node.radius * scale * (selected ? 1.7 : node === this.hovered ? 1.25 : 1));
+    const radius = Math.max(this.isRelated(node) ? 4 : 1.6, node.radius * scale * (selected ? 1.7 : node === this.hovered ? 1.25 : 1));
     context.globalAlpha = alpha;
     const blur = clamp(Math.round((1 - alpha) * 3.4), 0, 3);
     const size = radius * (1 + blur * 0.22);
-    context.drawImage(sprite(node.color, blur), x - size, y - size, 2 * size, 2 * size);
-    if (!selected && node.color !== COLORS.leftover) return;
+    context.drawImage(sprite(this.colors[node.tone], blur), x - size, y - size, 2 * size, 2 * size);
+    if (!selected && node.tone !== "leftover") return;
     context.globalAlpha = alpha * (selected ? 1 : 0.45);
-    context.strokeStyle = selected ? SELECTED_COLOR : node.color;
+    context.strokeStyle = selected ? this.colors.strong : this.colors[node.tone];
     context.lineWidth = selected ? 3 : 2;
     context.beginPath();
     context.arc(x, y, radius + 5, 0, 2 * Math.PI);
@@ -446,8 +561,10 @@ export class Graph {
     const rank = ({ node, scale, alpha }: Projected): number => {
       if (node === this.selected || node === this.hovered) return 4;
       if (this.isRelated(node)) return 3;
+      if (this.isFound(node)) return 2.5;
+      if (this.found && node.index !== null) return 0;
       if (node.index === null) return this.selected ? alpha : 2;
-      if (node.color === COLORS.leftover) return this.selected ? alpha : 1.5;
+      if (node.tone === "leftover") return this.selected ? alpha : 1.5;
       return alpha > 0.35 && scale > 0.62 ? alpha : 0;
     };
     const items = this.projected
@@ -456,29 +573,41 @@ export class Graph {
       .sort((a, b) => b.rank - a.rank || a.item.depth - b.item.depth)
       .slice(0, 2 * MAX_LABELS);
     const taken: [number, number, number, number][] = [];
+    const chosen = this.projected.find((item) => item.node === this.selected);
+    if (chosen) {
+      // No other name covers the selected folder.
+      const half = chosen.node.radius * chosen.scale * 1.7 + 6;
+      taken.push([chosen.x - half, chosen.y - half, chosen.x + half, chosen.y + half]);
+    }
     context.textAlign = "center";
     context.textBaseline = "top";
     for (const { item, rank } of items) {
       if (taken.length >= MAX_LABELS) break;
       const strong = rank >= 1.5;
       const size = item.node === this.selected ? 16 : strong ? 13.5 : 12;
+      // The folders of one program often share a name, so the place matters.
+      const related = item.node.index !== null && item.node !== this.selected && this.isRelated(item.node);
+      const label = related ? `${item.node.parent?.label}/${item.node.label}` : item.node.label;
       context.font = `${strong ? 600 : 400} ${size}px system-ui, sans-serif`;
-      const half = context.measureText(item.node.label).width / 2 + 3;
+      const half = context.measureText(label).width / 2 + 3;
       const x = clamp(item.x, half, Math.max(half, width - half));
       const grown = item.node === this.selected ? 1.7 : 1;
-      const y = item.y + item.node.radius * item.scale * grown + (strong ? 9 : 4);
-      const box: [number, number, number, number] = [x - half, y, x + half, y + size + 3];
-      const covered = taken.some((b) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3]);
-      if (covered && rank < 4) continue;
-      taken.push(box);
+      const gap = item.node.radius * item.scale * grown + (strong ? 9 : 4);
+      const isFree = (y: number) =>
+        !taken.some((b) => x - half < b[2] && b[0] < x + half && y < b[3] && b[1] < y + size + 3);
+      // Below the ball, or above it if another name is there.
+      const free = [item.y + gap, item.y - gap - size].find(isFree);
+      if (free === undefined && rank < 4) continue;
+      const y = free ?? item.y + gap;
+      taken.push([x - half, y, x + half, y + size + 3]);
       context.globalAlpha = strong ? 1 : clamp(item.alpha + 0.15, 0.4, 0.9);
-      // A white edge keeps names readable on top of lines.
+      // An edge in the color of the background keeps names readable on top of lines.
       context.lineWidth = 4;
       context.lineJoin = "round";
-      context.strokeStyle = "rgba(255, 255, 255, 0.9)";
-      context.strokeText(item.node.label, x, y);
-      context.fillStyle = `rgb(${TEXT})`;
-      context.fillText(item.node.label, x, y);
+      context.strokeStyle = this.colors.halo;
+      context.strokeText(label, x, y);
+      context.fillStyle = this.colors.text;
+      context.fillText(label, x, y);
     }
     context.globalAlpha = 1;
   }

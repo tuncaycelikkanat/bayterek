@@ -48,6 +48,7 @@ impl Home {
             provided: BTreeSet::new(),
             programs: Programs::default(),
             files: KnownFiles::default(),
+            available: BTreeSet::new(),
         }
     }
 
@@ -316,4 +317,23 @@ fn package_files_and_shortcuts_explain_folders_but_change_no_leftover() {
     );
     assert_eq!(origin("My Tool"), Origin::Shortcut);
     assert_eq!(origin("other"), Origin::Unknown);
+}
+
+#[test]
+fn a_package_in_the_repositories_is_only_a_hint() {
+    let home = Home::new("available");
+    for file in [".config/Foo/x", ".config/foo-extra/x", ".config/zip/x"] {
+        home.write(file);
+    }
+    let mut state = home.state(&["zip"]);
+    state.available = BTreeSet::from(["foo".to_owned(), "zip".to_owned()]);
+    let result = home.scan(&state);
+    assert_eq!(result.leftovers.len(), 1);
+    assert!(result.leftovers[0].path.ends_with("zip"));
+    let origins: Vec<_> = result.folders.iter().map(|folder| &folder.origin).collect();
+    let available = Origin::Available {
+        package: "foo".to_owned(),
+    };
+    assert_eq!(origins[..2], [&available, &Origin::Unknown]);
+    assert!(matches!(origins[2], Origin::Removed { .. }));
 }

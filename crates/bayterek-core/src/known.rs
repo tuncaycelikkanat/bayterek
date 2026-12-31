@@ -40,7 +40,7 @@ const SHARED: [(&str, &[&str]); 3] = [
 /// not installed as a package. Add a name only if the source or the documentation
 /// of the program shows it, and note where.
 #[rustfmt::skip]
-const PROGRAMS: [(&str, &str, &str); 65] = [
+const PROGRAMS: [(&str, &str, &str); 66] = [
     // java-native-access/jna: Native.java
     (".cache", "JNA", "Java Native Access"),
     // ChromeDevTools/chrome-devtools-mcp: docs/configuration.md
@@ -71,6 +71,8 @@ const PROGRAMS: [(&str, &str, &str); 65] = [
     (".cache", "sessions", "Xfce"),
     // umu-launcher: umu_consts.py
     (".cache", "umu", "umu-launcher"),
+    // electron: application_info_linux.cc, for apps without a name
+    (".config", "Electron", "Electron"),
     // gimp: meson.build
     (".config", "GIMP", "GIMP"),
     // CMake: CMakeSetup.cxx

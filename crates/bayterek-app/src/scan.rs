@@ -90,6 +90,8 @@ fn pacman(
         removed_at: removed.removed_at,
         provided: removed.provided,
         files: KnownFiles::find(home, files),
+        // Only a hint, so the scan is complete without it.
+        available: Pacman.available().unwrap_or_default(),
     };
     Ok(scan_pacman(home, &state))
 }

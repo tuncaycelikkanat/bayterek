@@ -334,7 +334,7 @@ function folderDetail(folder: api.Folder): Child[] {
   if (folder.skipped && !["app", "plasma"].includes(folder.origin)) {
     rows.push(["detail.notLeftover", tCode("skip", folder.skipped)]);
   }
-  const byName = folder.origin.startsWith("installed") || ["shortcut", "program", "removed", "known"].includes(folder.origin);
+  const byName = folder.origin.startsWith("installed") || ["shortcut", "program", "removed", "known", "available"].includes(folder.origin);
   return [
     definitions(rows),
     ...(byName ? [el("p", "muted note", t("info.name"))] : []),

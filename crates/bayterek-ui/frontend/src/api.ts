@@ -39,6 +39,7 @@ export type Origin =
   | "not-installed"
   | "plasma"
   | "known"
+  | "available"
   | "shared"
   | "bayterek"
   | "unknown";

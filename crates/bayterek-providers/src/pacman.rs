@@ -51,6 +51,13 @@ impl Pacman {
         Ok(parse_owned(&text, directories))
     }
 
+    /// Packages in the repositories. A system without synchronized repositories
+    /// has none.
+    pub fn available(&self) -> Result<BTreeSet<String>, ProviderError> {
+        let output = command::run(COMMAND, &["-Slq"])?;
+        parse_list(&command::output_text(COMMAND, &output)?)
+    }
+
     /// The log can be short or rotated, so packages may be missing here.
     pub fn removed(&self, installed: &BTreeSet<String>) -> Result<RemovedPackages, ProviderError> {
         let output = command::run(CONFIG_COMMAND, &["LogFile"])?;

@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use bayterek_core::{Entry, Leftover, ReadError, ScanError};
-use bayterek_safety::{Action, Change, Failure, Seen, Store, check_path};
+use bayterek_safety::{Action, Change, ChangeKind, Failure, Seen, Store, check_path};
 
 pub use open::OpenError;
 pub use privilege::{PrivilegeError, refuse_root};
@@ -103,7 +103,7 @@ impl App {
     }
 
     pub fn rename(&self, folder: &[OsString], entry: &Entry, name: &str) -> Result<i64, AppError> {
-        Ok(Store::open(&self.home)?.rename(seen(folder, entry)?, name)?)
+        Ok(Store::open(&self.home)?.rename(seen(folder, entry), name)?)
     }
 
     /// Moves a listed entry into another folder.
@@ -113,19 +113,23 @@ impl App {
         entry: &Entry,
         to: &[OsString],
     ) -> Result<i64, AppError> {
-        Ok(Store::open(&self.home)?.move_into(seen(folder, entry)?, to)?)
+        Ok(Store::open(&self.home)?.move_into(seen(folder, entry), to)?)
     }
 
     /// Moves a listed entry to the trash.
     pub fn discard(&self, folder: &[OsString], entry: &Entry) -> Result<i64, AppError> {
         check_trash_location(&self.home)?;
-        Ok(Store::open(&self.home)?.discard(seen(folder, entry)?)?)
+        Ok(Store::open(&self.home)?.discard(seen(folder, entry))?)
     }
 
     /// Takes back a change of the file browser.
     pub fn undo(&self, id: i64) -> Result<Change, AppError> {
-        check_trash_location(&self.home)?;
         let store = Store::open(&self.home)?;
+        let needs_trash =
+            |change: &Change| change.id == id && !matches!(change.kind, ChangeKind::Move(_));
+        if store.changes()?.iter().any(needs_trash) {
+            check_trash_location(&self.home)?;
+        }
         let undo = store.undo(id)?;
         let change = store
             .changes()?
@@ -193,14 +197,12 @@ impl App {
     }
 }
 
-fn seen<'a>(folder: &'a [OsString], entry: &'a Entry) -> Result<Seen<'a>, AppError> {
-    // Another disk starts there, so nobody looked at it.
-    let identity = entry.identity.as_ref().ok_or(Failure::Mounted)?;
-    Ok(Seen {
+fn seen<'a>(folder: &'a [OsString], entry: &'a Entry) -> Seen<'a> {
+    Seen {
         folder,
         name: &entry.name,
-        identity,
-    })
+        identity: entry.identity.as_ref(),
+    }
 }
 
 /// File managers look for the trash in `XDG_DATA_HOME`. We support only the

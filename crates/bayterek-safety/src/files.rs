@@ -5,18 +5,18 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bayterek_core::Identity;
 use rustix::fs::{Dir, Mode};
 use rustix::io::Errno;
 
 use crate::changes::{Change, ChangeKind, Changes};
-use crate::directory::{identify, identify_entry, open_below};
+use crate::directory::{Mark, identify_entry, mark, open_below};
 use crate::failure::Failure;
 use crate::journal::ActionState;
 use crate::place::{Place, Rules, check_name};
-use crate::store::{Record, Store, move_checked};
+use crate::store::{Record, Store, Trash, move_checked};
 
 /// An entry as the user saw it. `folder` has the names that lead to it from the
 /// home directory.
@@ -24,7 +24,44 @@ use crate::store::{Record, Store, move_checked};
 pub struct Seen<'a> {
     pub folder: &'a [OsString],
     pub name: &'a OsStr,
-    pub identity: &'a Identity,
+    /// `None` if another filesystem starts there, so that nobody looked at it.
+    pub identity: Option<&'a Identity>,
+}
+
+/// How to recognize an entry right before it moves.
+#[derive(Clone, Copy)]
+enum Expected<'a> {
+    /// Nothing about it may have changed since the user saw it.
+    Same(&'a Identity),
+    /// It is the one that an earlier change moved. Its contents may differ.
+    Marked(Mark),
+}
+
+impl Expected<'_> {
+    fn check(&self, parent: &OwnedFd, name: &OsStr) -> Result<(), Failure> {
+        let is_same = match self {
+            Self::Same(identity) => identify_entry(parent, name).map(|found| found == **identity),
+            Self::Marked(expected) => mark(parent, name).map(|found| found == *expected),
+        };
+        match is_same {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Failure::Changed),
+            Err(error) => Err(gone(error)),
+        }
+    }
+}
+
+const UNKNOWN: Mark = Mark {
+    inode: 0,
+    kind: 0,
+    born: 0,
+};
+
+/// What happened to a change that has no result.
+enum Outcome {
+    Done,
+    NotDone,
+    Unclear,
 }
 
 impl Store {
@@ -35,12 +72,16 @@ impl Store {
 
     /// Makes an empty folder. Returns the ID of the change.
     pub fn create_folder(&self, folder: &[OsString], name: &str) -> Result<i64, Failure> {
-        let place = Place::new(folder, check_name(name)?)?;
-        let path = place.path(&self.home_path);
+        let place = check_name(name).and_then(|name| Ok(Place::new(folder, name)?));
+        // A bad name makes no path, so the record has the folder.
+        let path = match &place {
+            Ok(place) => place.path(&self.home_path),
+            Err(_) => self.home_path.join(folder.iter().collect::<PathBuf>()),
+        };
         let change = self
             .log()
-            .begin(&ChangeKind::Create, &path, 0, None, None)?;
-        let result = self.create(&change, &place);
+            .begin(&ChangeKind::Create, &path, UNKNOWN, None, None)?;
+        let result = place.and_then(|place| self.create(&change, &place));
         self.settle(&change, result)
     }
 
@@ -53,54 +94,88 @@ impl Store {
                 error => error.into(),
             }
         })?;
-        let created = identify(&parent, &place.name)?;
-        self.log().set_inode(change.id, created.inode)?;
+        // From here on the folder exists, whatever fails.
+        mark(&parent, &place.name)
+            .map_err(Failure::from)
+            .and_then(|mark| self.log().set_mark(change.id, mark))
+            .map_err(|error| Failure::NotRecorded(error.detail().to_owned()))?;
         let _ = rustix::fs::fsync(&parent);
         Ok(())
     }
 
     /// Gives an entry another name in the same folder.
     pub fn rename(&self, seen: Seen<'_>, name: &str) -> Result<i64, Failure> {
-        let to = Place::new(seen.folder, check_name(name)?)?;
+        let to = check_name(name).and_then(|name| Ok(Place::new(seen.folder, name)?));
         self.move_from(seen, to, || ())
     }
 
     /// Moves an entry into another folder of the same filesystem.
     pub fn move_into(&self, seen: Seen<'_>, folder: &[OsString]) -> Result<i64, Failure> {
-        let to = Place::new(folder, seen.name)?;
+        let to = Place::new(folder, seen.name).map_err(Failure::from);
         self.move_from(seen, to, || ())
     }
 
-    /// `before_move` runs between the last check and the move, for tests.
+    /// `before_check` runs right before the last check, for tests.
     fn move_from(
         &self,
         seen: Seen<'_>,
-        to: Place,
-        before_move: impl FnOnce(),
+        to: Result<Place, Failure>,
+        before_check: impl FnOnce(),
     ) -> Result<i64, Failure> {
         let from = Place::new(seen.folder, seen.name)?;
-        let kind = ChangeKind::Move(to.path(&self.home_path));
         let path = from.path(&self.home_path);
-        let inode = seen.identity.inode;
-        let change = self.log().begin(&kind, &path, inode, None, None)?;
-        let result = self
-            .open_same(&from, seen.identity)
-            .and_then(|parent| self.relocate(&parent, &from, &to, inode, before_move));
+        // With a bad name, it stays where it is.
+        let destination = to.as_ref().unwrap_or(&from).path(&self.home_path);
+        let (change, ready) = self.begin(ChangeKind::Move(destination), &path, &from, seen)?;
+        let result = ready.and_then(|()| {
+            let expected = Expected::Same(seen.identity.ok_or(Failure::Mounted)?);
+            self.relocate(&from, &to?, change.mark.inode, expected, before_check)
+        });
         self.settle(&change, result)
     }
 
     /// Moves an entry to the trash.
     pub fn discard(&self, seen: Seen<'_>) -> Result<i64, Failure> {
+        self.discard_with(seen, || ())
+    }
+
+    /// `before_check` runs right before the last check, for tests.
+    fn discard_with(&self, seen: Seen<'_>, before_check: impl FnOnce()) -> Result<i64, Failure> {
         let from = Place::new(seen.folder, seen.name)?;
         let path = from.path(&self.home_path);
-        let inode = seen.identity.inode;
-        let change = self
-            .log()
-            .begin(&ChangeKind::Trash, &path, inode, None, None)?;
-        let result = self
-            .open_same(&from, seen.identity)
-            .and_then(|parent| self.put_in_trash(&change, &parent, &from));
+        let (change, ready) = self.begin(ChangeKind::Trash, &path, &from, seen)?;
+        let result = ready.and_then(|()| {
+            let expected = Expected::Same(seen.identity.ok_or(Failure::Mounted)?);
+            Rules::load(&self.home_path)?.check_entry(&from)?;
+            self.put_in_trash(&change, &from, expected, before_check)
+        });
         self.settle(&change, result)
+    }
+
+    /// Records a change of an entry that the user saw. Also returns why it
+    /// cannot start, because that must be recorded, too.
+    fn begin(
+        &self,
+        kind: ChangeKind,
+        path: &Path,
+        from: &Place,
+        seen: Seen<'_>,
+    ) -> Result<(Change, Result<(), Failure>), Failure> {
+        let look = || {
+            let identity = seen.identity.ok_or(Failure::Mounted)?;
+            if Rules::load(&self.home_path)?.is_mounted(&from.folder) {
+                return Err(Failure::Mounted);
+            }
+            let parent = open_below(&self.home, &from.folder, false).map_err(gone)?;
+            let mark = mark(&parent, &from.name).map_err(gone)?;
+            // Checked after the mark, so the mark belongs to the entry they saw.
+            Expected::Same(identity).check(&parent, &from.name)?;
+            Ok(mark)
+        };
+        let seen = look();
+        let mark = *seen.as_ref().unwrap_or(&UNKNOWN);
+        let change = self.log().begin(&kind, path, mark, None, None)?;
+        Ok((change, seen.map(|_| ())))
     }
 
     /// Takes back a change, as a new change. A new folder must still be empty
@@ -114,19 +189,22 @@ impl Store {
         if done.undone {
             return Err(Failure::AlreadyRestored);
         }
-        let (home, inode) = (&self.home_path, done.inode);
-        let begin = |kind, path: &Path, name| log.begin(&kind, path, inode, name, Some(id));
+        let (home, expected) = (&self.home_path, Expected::Marked(done.mark));
+        let begin = |kind, path: &Path, name| log.begin(&kind, path, done.mark, name, Some(id));
         let (change, result) = match &done.kind {
             ChangeKind::Create => {
                 let change = begin(ChangeKind::Trash, &done.path, None)?;
                 let result = Place::from_path(home, &done.path)
                     .map_err(Failure::from)
                     .and_then(|place| {
-                        let parent = self.open_inode(&place, inode)?;
+                        // Some folders must stay, but not an empty new one.
+                        Rules::load(home)?.check_new(&place)?;
+                        let parent = open_below(&self.home, &place.folder, false).map_err(gone)?;
+                        expected.check(&parent, &place.name)?;
                         if !is_empty(&parent, &place.name)? {
                             return Err(Failure::NotEmpty);
                         }
-                        self.put_in_trash(&change, &parent, &place)
+                        self.put_in_trash(&change, &place, expected, || ())
                     });
                 (change, result)
             }
@@ -136,8 +214,7 @@ impl Store {
                     .and_then(|from| Ok((from, Place::from_path(home, &done.path)?)))
                     .map_err(Failure::from)
                     .and_then(|(from, to)| {
-                        let parent = self.open_inode(&from, inode)?;
-                        self.relocate(&parent, &from, &to, inode, || ())
+                        self.relocate(&from, &to, done.mark.inode, expected, || ())
                     });
                 (change, result)
             }
@@ -156,34 +233,13 @@ impl Store {
         Changes(self.journal.connection())
     }
 
-    /// Opens the folder of an entry that did not change since it was shown.
-    fn open_same(&self, place: &Place, expected: &Identity) -> Result<OwnedFd, Failure> {
-        let parent = open_below(&self.home, &place.folder, false).map_err(gone)?;
-        match identify_entry(&parent, &place.name) {
-            Ok(identity) if identity == *expected => Ok(parent),
-            Ok(_) => Err(Failure::Changed),
-            Err(error) => Err(gone(error)),
-        }
-    }
-
-    /// Opens the folder of an entry that Bayterek moved. Its contents may be
-    /// different by now.
-    fn open_inode(&self, place: &Place, inode: u64) -> Result<OwnedFd, Failure> {
-        let parent = open_below(&self.home, &place.folder, false).map_err(gone)?;
-        match identify_entry(&parent, &place.name) {
-            Ok(identity) if identity.inode == inode => Ok(parent),
-            Ok(_) => Err(Failure::Changed),
-            Err(error) => Err(gone(error)),
-        }
-    }
-
     fn relocate(
         &self,
-        parent: &OwnedFd,
         from: &Place,
         to: &Place,
         inode: u64,
-        before_move: impl FnOnce(),
+        expected: Expected<'_>,
+        before_check: impl FnOnce(),
     ) -> Result<(), Failure> {
         let rules = Rules::load(&self.home_path)?;
         rules.check_entry(from)?;
@@ -193,29 +249,53 @@ impl Store {
         if from.contains(&to.folder) {
             return Err(Failure::IntoItself);
         }
+        let parent = open_below(&self.home, &from.folder, false).map_err(gone)?;
         let target = open_below(&self.home, &to.folder, false).map_err(gone)?;
-        before_move();
-        move_checked(parent, &from.name, &target, &to.name, inode, identify_entry)
+        before_check();
+        expected.check(&parent, &from.name)?;
+        move_checked(
+            &parent,
+            &from.name,
+            &target,
+            &to.name,
+            inode,
+            identify_entry,
+        )
     }
 
-    fn put_in_trash(&self, change: &Change, parent: &OwnedFd, from: &Place) -> Result<(), Failure> {
-        Rules::load(&self.home_path)?.check_entry(from)?;
+    /// The caller checks the rules.
+    fn put_in_trash(
+        &self,
+        change: &Change,
+        from: &Place,
+        expected: Expected<'_>,
+        before_check: impl FnOnce(),
+    ) -> Result<(), Failure> {
+        let parent = open_below(&self.home, &from.folder, false).map_err(gone)?;
         let trash = self.open_trash(true)?;
         let device = |file: &OwnedFd| rustix::fs::fstat(file).map(|stat| stat.st_dev);
-        if device(&trash.files)? != device(parent)? {
+        if device(&trash.files)? != device(&parent)? {
             return Err(Failure::OtherFilesystem);
         }
         let name = trash.reserve(&from.name, &record(change).text())?;
-        let result = self.log().set_trash_name(change.id, &name).and_then(|()| {
-            move_checked(
-                parent,
-                &from.name,
-                &trash.files,
-                &name,
-                change.inode,
-                identify_entry,
-            )
-        });
+        let result = self
+            .log()
+            .set_trash_name(change.id, &name)
+            .and_then(|()| {
+                before_check();
+                // Writing the records took a while.
+                expected.check(&parent, &from.name)
+            })
+            .and_then(|()| {
+                move_checked(
+                    &parent,
+                    &from.name,
+                    &trash.files,
+                    &name,
+                    change.mark.inode,
+                    identify_entry,
+                )
+            });
         // The wrong entry is still in the trash, so its record must stay.
         if result.is_err() && result != Err(Failure::MovedWrongDirectory) {
             let _ = trash.release(&name);
@@ -225,20 +305,19 @@ impl Store {
 
     fn out_of_trash(&self, trashed: &Change) -> Result<(), Failure> {
         let to = Place::from_path(&self.home_path, &trashed.path)?;
-        let rules = Rules::load(&self.home_path)?;
-        rules.check_folder(&to.folder)?;
+        Rules::load(&self.home_path)?.check_folder(&to.folder)?;
         let name = trashed.trash_name.as_deref().ok_or(Failure::NotInTrash)?;
         let trash = self.open_trash(false)?;
-        if !trash.holds(name, &record(trashed), identify_entry)? {
+        let target = open_below(&self.home, &to.folder, false).map_err(gone)?;
+        if !is_in_trash(&trash, name, trashed)? {
             return Err(Failure::NotInTrash);
         }
-        let target = open_below(&self.home, &to.folder, false).map_err(gone)?;
         move_checked(
             &trash.files,
             name,
             &target,
             &to.name,
-            trashed.inode,
+            trashed.mark.inode,
             identify_entry,
         )?;
         // It is back. A stale record in the trash harms nothing.
@@ -247,6 +326,10 @@ impl Store {
     }
 
     fn settle(&self, change: &Change, result: Result<(), Failure>) -> Result<i64, Failure> {
+        // It happened, but not all of it is written. The next start settles it.
+        if let Err(failure @ Failure::NotRecorded(_)) = result {
+            return Err(failure);
+        }
         let recorded = self.log().finish(change.id, result.as_ref().copied());
         match (result, recorded) {
             (Ok(()), Err(error)) => Err(Failure::NotRecorded(error.detail().to_owned())),
@@ -259,59 +342,100 @@ impl Store {
     /// wrong with one of them, the others and the cleanup still work.
     pub(crate) fn recover_changes(&self) -> Result<(), Failure> {
         let log = self.log();
-        for change in log.pending()? {
-            let result = match self.find_result(&change) {
-                Some(true) => Ok(()),
-                Some(false) => Err(Failure::Interrupted),
-                None => Err(Failure::Unclear),
+        let pending = log.pending()?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let Ok(rules) = Rules::load(&self.home_path) else {
+            return Ok(());
+        };
+        for change in pending {
+            let result = match self.outcome(&rules, &change) {
+                Ok(Outcome::Done) => Ok(()),
+                Ok(Outcome::NotDone) => Err(Failure::Interrupted),
+                Ok(Outcome::Unclear) => Err(Failure::Unclear),
+                // Something cannot be read now, so ask again next time.
+                Err(_) => continue,
             };
             log.finish(change.id, result.as_ref().copied())?;
         }
         Ok(())
     }
 
-    /// Whether the change happened, or `None` if nobody can tell.
-    fn find_result(&self, change: &Change) -> Option<bool> {
-        let is_at = |path: &Path| {
-            change.inode != 0
-                && Place::from_path(&self.home_path, path)
-                    .is_ok_and(|place| self.open_inode(&place, change.inode).is_ok())
+    fn outcome(&self, rules: &Rules, change: &Change) -> Result<Outcome, Failure> {
+        let is_at = |path: &Path| -> Result<bool, Failure> {
+            let Ok(place) = Place::from_path(&self.home_path, path) else {
+                return Ok(false);
+            };
+            if change.mark.inode == 0 {
+                return Ok(false);
+            }
+            if rules.is_mounted(&place.folder) {
+                return Err(Failure::Mounted);
+            }
+            let found = open_below(&self.home, &place.folder, false)
+                .and_then(|parent| mark(&parent, &place.name));
+            match found.map_err(gone) {
+                Ok(found) => Ok(found == change.mark),
+                Err(Failure::Changed) => Ok(false),
+                Err(error) => Err(error),
+            }
         };
-        match &change.kind {
-            ChangeKind::Create => is_at(&change.path).then_some(true),
-            ChangeKind::Move(to) if is_at(to) => Some(true),
-            ChangeKind::Restore if is_at(&change.path) => Some(true),
+        let trash = || match self.open_trash(false) {
+            Ok(trash) => Ok(Some(trash)),
+            Err(Failure::NotInTrash) => Ok(None),
+            Err(error) => Err(error),
+        };
+        let is_at_start = is_at(&change.path)?;
+        let or_unclear = |known, outcome| if known { outcome } else { Outcome::Unclear };
+        Ok(match &change.kind {
+            ChangeKind::Create => or_unclear(is_at_start, Outcome::Done),
+            // A file can have two names, so the old one must be gone.
+            ChangeKind::Move(to) if !is_at_start => or_unclear(is_at(to)?, Outcome::Done),
+            ChangeKind::Move(_) => Outcome::NotDone,
+            ChangeKind::Restore if is_at_start => Outcome::Done,
             ChangeKind::Restore => {
-                let trashed = self.log().get(change.undoes?).ok()??;
-                let name = trashed.trash_name.as_deref()?;
-                let trash = self.open_trash(false).ok()?;
-                let is_there = trash.holds(name, &record(&trashed), identify_entry);
-                is_there.ok()?.then_some(false)
+                let trashed = match change.undoes {
+                    Some(id) => self.log().get(id)?,
+                    None => None,
+                };
+                let is_there = match (trash()?, &trashed) {
+                    (Some(trash), Some(trashed)) => match trashed.trash_name.as_deref() {
+                        Some(name) => is_in_trash(&trash, name, trashed)?,
+                        None => false,
+                    },
+                    _ => false,
+                };
+                or_unclear(is_there, Outcome::NotDone)
             }
             ChangeKind::Trash => {
-                let Some(name) = change.trash_name.as_deref() else {
-                    return is_at(&change.path).then_some(false);
-                };
-                let trash = self.open_trash(false).ok()?;
-                if trash.holds(name, &record(change), identify_entry).ok()? {
-                    return Some(true);
+                if let (Some(trash), Some(name)) = (trash()?, change.trash_name.as_deref()) {
+                    if is_in_trash(&trash, name, change)? {
+                        return Ok(Outcome::Done);
+                    }
+                    if is_at_start {
+                        trash.forget(name, &record(change));
+                    }
                 }
-                if !is_at(&change.path) {
-                    return None;
-                }
-                trash.forget(name, &record(change));
-                Some(false)
+                or_unclear(is_at_start, Outcome::NotDone)
             }
-            ChangeKind::Move(_) => is_at(&change.path).then_some(false),
-        }
+        })
     }
+}
+
+/// Whether the trash still has exactly the entry of this change.
+fn is_in_trash(trash: &Trash, name: &OsStr, change: &Change) -> Result<bool, Failure> {
+    if !trash.holds(name, &record(change), identify_entry)? {
+        return Ok(false);
+    }
+    Ok(mark(&trash.files, name)? == change.mark)
 }
 
 fn record(change: &Change) -> Record<'_> {
     Record {
         path: &change.path,
         time: &change.time,
-        inode: change.inode,
+        inode: change.mark.inode,
     }
 }
 
@@ -331,4 +455,69 @@ fn is_empty(parent: &OwnedFd, name: &OsStr) -> Result<bool, Failure> {
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    /// A home directory with a file `note` and a directory `b`.
+    fn in_home(test: &str, work: impl FnOnce(&Path, &Store, Seen<'_>)) {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .canonicalize()
+            .unwrap()
+            .join(format!("safety-files-{test}-{}", std::process::id()));
+        fs::create_dir_all(home.join("b")).unwrap();
+        fs::write(home.join("note"), "text").unwrap();
+        let store = Store::open(&home).unwrap();
+        let identity = identify_entry(&store.home, OsStr::new("note")).unwrap();
+        let seen = Seen {
+            folder: &[],
+            name: OsStr::new("note"),
+            identity: Some(&identity),
+        };
+        work(&home, &store, seen);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_change_right_before_the_move_is_noticed() {
+        for change in [
+            (|home| fs::write(home.join("note"), "longer text").unwrap()) as fn(&Path),
+            |home| {
+                fs::rename(home.join("note"), home.join("old")).unwrap();
+                fs::write(home.join("note"), "new").unwrap();
+            },
+        ] {
+            in_home("late", |home, store, seen| {
+                let result = store.discard_with(seen, || change(home));
+                assert_eq!(result, Err(Failure::Changed));
+                assert!(home.join("note").exists());
+                let info = fs::read_dir(home.join(".local/share/Trash/info")).unwrap();
+                assert_eq!(info.count(), 0);
+            });
+            in_home("late-move", |home, store, seen| {
+                let to = Place::new(&["b".into()], OsStr::new("note")).unwrap();
+                let result = store.move_from(seen, Ok(to), || change(home));
+                assert_eq!(result, Err(Failure::Changed));
+                assert!(home.join("note").exists() && !home.join("b/note").exists());
+            });
+        }
+    }
+
+    #[test]
+    fn a_target_that_appears_right_before_the_move_stays() {
+        in_home("late-target", |home, store, seen| {
+            let to = Place::new(&["b".into()], OsStr::new("note")).unwrap();
+            let result = store.move_from(seen, Ok(to), || {
+                fs::write(home.join("b/note"), "other").unwrap();
+            });
+            assert_eq!(result, Err(Failure::PathTaken));
+            assert_eq!(fs::read(home.join("b/note")).unwrap(), b"other");
+            assert_eq!(fs::read(home.join("note")).unwrap(), b"text");
+        });
+    }
 }

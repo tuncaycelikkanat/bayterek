@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use crate::directory::Mark;
 use crate::failure::Failure;
 use crate::journal::ActionState;
 
@@ -20,6 +21,8 @@ CREATE TABLE IF NOT EXISTS changes (
     path BLOB NOT NULL,
     destination BLOB,
     inode INTEGER NOT NULL,
+    type INTEGER NOT NULL,
+    born INTEGER NOT NULL,
     trash_name BLOB,
     source INTEGER REFERENCES changes (id),
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'failed')),
@@ -29,7 +32,8 @@ CREATE TABLE IF NOT EXISTS changes (
 ) STRICT;
 ";
 const COLUMNS: &str = "id, time, kind, path, destination, inode, trash_name, source, state, code, \
-    detail, EXISTS (SELECT 1 FROM changes u WHERE u.source = c.id AND u.state = 'done')";
+    detail, EXISTS (SELECT 1 FROM changes u WHERE u.source = c.id AND u.state = 'done'), \
+    type, born";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeKind {
@@ -56,8 +60,8 @@ pub struct Change {
     /// True if a later change took this one back.
     pub undone: bool,
     pub state: ActionState,
-    /// 0 if it is not known yet.
-    pub(crate) inode: u64,
+    /// Its inode is 0 if it is not known yet.
+    pub(crate) mark: Mark,
     pub(crate) trash_name: Option<OsString>,
 }
 
@@ -74,7 +78,7 @@ impl Changes<'_> {
         &self,
         kind: &ChangeKind,
         path: &Path,
-        inode: u64,
+        mark: Mark,
         trash_name: Option<&OsStr>,
         undoes: Option<i64>,
     ) -> Result<Change, Failure> {
@@ -85,13 +89,15 @@ impl Changes<'_> {
             ChangeKind::Restore => ("restore", None),
         };
         self.0.execute(
-            "INSERT INTO changes (kind, path, destination, inode, trash_name, source) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO changes (kind, path, destination, inode, type, born, trash_name, source) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 kind,
                 path.as_os_str().as_bytes(),
                 destination,
-                inode.cast_signed(),
+                mark.inode.cast_signed(),
+                mark.kind,
+                mark.born,
                 trash_name.map(OsStr::as_bytes),
                 undoes
             ],
@@ -100,9 +106,11 @@ impl Changes<'_> {
             .ok_or_else(|| Failure::Journal("the new record is missing".to_owned()))
     }
 
-    pub(crate) fn set_inode(&self, id: i64, inode: u64) -> Result<(), Failure> {
-        let sql = "UPDATE changes SET inode = ? WHERE id = ?";
-        self.0.execute(sql, params![inode.cast_signed(), id])?;
+    pub(crate) fn set_mark(&self, id: i64, mark: Mark) -> Result<(), Failure> {
+        let sql = "UPDATE changes SET inode = ?, type = ?, born = ? WHERE id = ?";
+        let inode = mark.inode.cast_signed();
+        self.0
+            .execute(sql, params![inode, mark.kind, mark.born, id])?;
         Ok(())
     }
 
@@ -165,7 +173,11 @@ fn read_change(row: &Row<'_>) -> rusqlite::Result<Change> {
             kind => return Err(invalid(2, kind)),
         },
         path: path(row.get(3)?),
-        inode: row.get::<_, i64>(5)?.cast_unsigned(),
+        mark: Mark {
+            inode: row.get::<_, i64>(5)?.cast_unsigned(),
+            kind: row.get(12)?,
+            born: row.get(13)?,
+        },
         trash_name: row.get::<_, Option<Vec<u8>>>(6)?.map(OsString::from_vec),
         undoes: row.get(7)?,
         state: match state.as_str() {

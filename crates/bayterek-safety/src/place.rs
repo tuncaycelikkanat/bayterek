@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 
 use crate::failure::Failure;
@@ -15,7 +15,7 @@ use crate::protected::PathError;
 
 /// Nothing in these changes: they hold keys, the trash, installed apps or
 /// Bayterek's own files. Compared without case.
-const CLOSED: [&str; 17] = [
+const CLOSED: [&str; 18] = [
     ".cache/bayterek",
     ".config/bayterek",
     ".config/dconf",
@@ -23,6 +23,7 @@ const CLOSED: [&str; 17] = [
     ".gnupg",
     ".local/share/bayterek",
     ".local/share/containers",
+    ".local/share/docker",
     ".local/share/flatpak",
     ".local/share/gnupg",
     ".local/share/io.github.tuncaycelikkanat.bayterek",
@@ -38,18 +39,29 @@ const CLOSED: [&str; 17] = [
 const KEYS: &str = ".ssh";
 
 /// Many programs expect these at their place. Their contents may change.
-const FIXED: [&str; 12] = [
+const FIXED: [&str; 23] = [
+    ".aws",
     ".cache",
     ".config/autostart",
     ".config/environment.d",
+    ".config/plasma-workspace",
     ".config/systemd",
+    ".config/user-dirs.dirs",
+    ".fonts",
+    ".icons",
+    ".kube",
     ".local/bin",
     ".local/share/applications",
+    ".local/share/dbus-1",
+    ".local/share/desktop-directories",
     ".local/share/fonts",
     ".local/share/icons",
     ".local/share/mime",
     ".local/share/systemd",
     ".local/share/themes",
+    ".mozilla",
+    ".themes",
+    ".thunderbird",
     ".var/app",
 ];
 
@@ -133,11 +145,22 @@ impl Rules {
     pub(crate) fn load(home: &Path) -> Result<Self, Failure> {
         let mounts = bayterek_core::read_mount_points()?;
         let user_dirs = match fs::read(home.join(USER_DIRS[0]).join(USER_DIRS[1])) {
-            Ok(text) => user_dirs(&text),
+            Ok(text) => user_dirs(home, &text),
             Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error.into()),
         };
-        Ok(Self::new(home, &mounts, &user_dirs))
+        let mut rules = Self::new(home, &mounts, &user_dirs);
+        // Any of them can be a link, for example into a folder for dotfiles.
+        let real = |path: &PathBuf| {
+            let real = home.join(path).canonicalize().ok()?;
+            let real = real.strip_prefix(home).ok()?;
+            (!real.as_os_str().is_empty()).then(|| lowercase(real))
+        };
+        let fixed: Vec<_> = FIXED.iter().map(PathBuf::from).chain(user_dirs).collect();
+        rules.fixed.extend(fixed.iter().filter_map(real));
+        let closed: Vec<_> = rules.closed.iter().filter_map(real).collect();
+        rules.closed.extend(closed);
+        Ok(rules)
     }
 
     fn new(home: &Path, mounts: &BTreeSet<PathBuf>, user_dirs: &[PathBuf]) -> Self {
@@ -165,6 +188,13 @@ impl Rules {
     /// Whether something new may be made here.
     pub(crate) fn check_new(&self, place: &Place) -> Result<(), Failure> {
         self.check_inside(&place.relative())
+    }
+
+    /// Whether another filesystem is on the way to this folder. Looking at it
+    /// could wait forever.
+    pub(crate) fn is_mounted(&self, folder: &[OsString]) -> bool {
+        let folder: PathBuf = folder.iter().collect();
+        self.mounts.iter().any(|mount| folder.starts_with(mount))
     }
 
     /// Whether this entry may leave its place, with everything in it.
@@ -199,9 +229,9 @@ fn lowercase(path: &Path) -> PathBuf {
     path.to_string_lossy().to_lowercase().into()
 }
 
-/// Reads lines like `XDG_MUSIC_DIR="$HOME/Music"`. The home directory itself
+/// Reads lines like `XDG_MUSIC_DIR="$HOME/Music"`, or with the full path. The home directory itself
 /// means that there is no such folder.
-fn user_dirs(text: &[u8]) -> Vec<PathBuf> {
+fn user_dirs(home: &Path, text: &[u8]) -> Vec<PathBuf> {
     text.split(|&byte| byte == b'\n')
         .filter_map(|line| {
             let line = line.trim_ascii();
@@ -209,21 +239,26 @@ fn user_dirs(text: &[u8]) -> Vec<PathBuf> {
             if !name.starts_with(b"XDG_") {
                 return None;
             }
-            let value = value.strip_prefix(b"=\"$HOME/")?.strip_suffix(b"\"")?;
+            let value = value.strip_prefix(b"=\"")?.strip_suffix(b"\"")?;
             let mut path = Vec::new();
             let mut bytes = value.iter();
             while let Some(&byte) = bytes.next() {
                 path.push(if byte == b'\\' { *bytes.next()? } else { byte });
             }
-            Some(PathBuf::from(OsString::from_vec(path)))
+            let path = PathBuf::from(OsString::from_vec(path));
+            let relative = path
+                .strip_prefix("$HOME")
+                .or_else(|_| path.strip_prefix(home));
+            Some(relative.ok()?.components().collect::<PathBuf>())
         })
-        .filter(|path| !path.as_os_str().as_bytes().iter().all(|&byte| byte == b'/'))
+        .filter(|path| !path.as_os_str().is_empty())
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protected::ROOTS;
 
     const HOME: &str = "/home/user";
 
@@ -236,10 +271,12 @@ mod tests {
             "/home/user2/x",
         ];
         let dirs = user_dirs(
+            Path::new(HOME),
             b"# comment\nXDG_MUSIC_DIR=\"$HOME/M\xc3\xbczik\"\nXDG_DESKTOP_DIR=\"$HOME/\"\n\
-              XDG_PICTURES_DIR=\"$HOME/Media/a \\\"b\\\"\"\nXDG_X_DIR=\"/data\"\nbroken",
+              XDG_PICTURES_DIR=\"$HOME/Media/a \\\"b\\\"\"\nXDG_X_DIR=\"/data\"\n\
+              XDG_Y_DIR=\"/home/user/Docs/\"\nbroken",
         );
-        assert_eq!(dirs, [Path::new("Müzik"), Path::new("Media/a \"b\"")]);
+        assert_eq!(dirs, ["Müzik", "Media/a \"b\"", "Docs"].map(PathBuf::from));
         Rules::new(Path::new(HOME), &mounts.map(PathBuf::from).into(), &dirs)
     }
 
@@ -297,6 +334,9 @@ mod tests {
             ".var/app",
             ".cache",
             "Müzik",
+            "Docs",
+            ".config/user-dirs.dirs",
+            ".local/share/dbus-1",
             "müzik",
             "Media",
             "Media/a \"b\"",
@@ -367,6 +407,16 @@ mod tests {
         assert!(!place.contains(&names("a/bc")));
         for name in ["a/", "a/b", "..", ".", ""] {
             assert!(Place::new(&[], OsStr::new(name)).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn protects_everything_that_the_cleanup_protects() {
+        for (root, names) in ROOTS {
+            for name in names {
+                let path = root.iter().chain([name]).collect::<PathBuf>();
+                assert!(entry(path.to_str().unwrap()).is_err(), "{path:?}");
+            }
         }
     }
 

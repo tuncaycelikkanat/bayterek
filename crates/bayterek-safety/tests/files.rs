@@ -128,7 +128,7 @@ fn seen<T>(path: &str, identity: &Identity, work: impl FnOnce(Seen<'_>) -> T) ->
     work(Seen {
         folder,
         name,
-        identity,
+        identity: Some(identity),
     })
 }
 
@@ -163,6 +163,9 @@ fn a_new_folder_replaces_nothing() {
     }
     assert_eq!(home.last().state, ActionState::Failed(Failure::PathTaken));
     assert_eq!(home.create("", "x/y"), Err(Failure::BadName));
+    assert_eq!(home.last().state, ActionState::Failed(Failure::BadName));
+    assert_eq!(home.rename("note", "x/y"), Err(Failure::BadName));
+    assert_eq!(home.last().state, ActionState::Failed(Failure::BadName));
     assert_eq!(home.create("missing", "x"), Err(Failure::Changed));
     assert_eq!(home.create("note", "x"), Err(Failure::Changed));
     let protected = Err(Failure::Path(PathError::Protected));
@@ -286,7 +289,7 @@ fn long_and_odd_names_reach_the_trash() {
             let seen = Seen {
                 folder: &[],
                 name,
-                identity: &identity,
+                identity: Some(&identity),
             };
             home.store().discard(seen).unwrap();
         }
@@ -443,8 +446,8 @@ fn interrupted_undo_is_settled() {
 
     let id = home.discard("note").unwrap();
     home.sql(&format!(
-        "INSERT INTO changes (kind, path, inode, source) \
-         SELECT 'restore', path, inode, id FROM changes WHERE id = {id}"
+        "INSERT INTO changes (kind, path, inode, type, born, source) \
+         SELECT 'restore', path, inode, type, born, id FROM changes WHERE id = {id}"
     ));
     assert_eq!(home.last().state, ActionState::Failed(Failure::Interrupted));
     home.store().undo(id).unwrap();
@@ -456,9 +459,9 @@ fn an_unusable_pending_change_does_not_stop_the_cleanup() {
     let home = Home::new("unusable");
     drop(home.store());
     home.sql(
-        "INSERT INTO changes (kind, path, destination, inode) VALUES
-            ('trash', X'2F657463', NULL, 1), ('move', X'2F', X'2F657463', 2),
-            ('restore', X'', NULL, 3), ('create', X'2F2E2E', NULL, 0)",
+        "INSERT INTO changes (kind, path, destination, inode, type, born) VALUES
+            ('trash', X'2F657463', NULL, 1, 0, 0), ('move', X'2F', X'2F657463', 2, 0, 0),
+            ('restore', X'', NULL, 3, 0, 0), ('create', X'2F2E2E', NULL, 0, 0, 0)",
     );
     let store = home.store();
     for change in store.changes().unwrap() {
@@ -476,4 +479,78 @@ fn an_older_journal_gets_the_new_table() {
     let id = home.rename("note", "x").unwrap();
     home.store().undo(id).unwrap();
     assert_eq!(bayterek_safety::history(&home.0).unwrap().len(), 1);
+}
+
+#[test]
+fn undo_moves_only_the_entry_that_it_knows() {
+    let home = Home::new("same-inode");
+    let id = home.rename("note", "x").unwrap();
+    let trashed = home.discard("a").unwrap();
+    // As if the disk had given the inode number to a newer file.
+    home.sql("UPDATE changes SET born = born - 1");
+    assert_eq!(home.store().undo(id), Err(Failure::Changed));
+    assert_eq!(home.store().undo(trashed), Err(Failure::NotInTrash));
+    home.sql("UPDATE changes SET state = 'pending'");
+    let changes = home.store().changes().unwrap();
+    let unclear = |change: &Change| change.state == ActionState::Failed(Failure::Unclear);
+    assert!(changes.iter().all(unclear), "{changes:?}");
+    assert!(home.at("x").exists());
+}
+
+#[test]
+fn an_unreadable_trash_does_not_settle_anything() {
+    let home = Home::new("unreadable-trash");
+    let id = home.discard("note").unwrap();
+    home.sql("UPDATE changes SET state = 'pending'");
+    let trash = home.at(".local/share/Trash/files");
+    fs::set_permissions(&trash, fs::Permissions::from_mode(0o000)).unwrap();
+    let state = home.last().state;
+    fs::set_permissions(&trash, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(state, ActionState::Pending);
+    home.store().undo(id).unwrap();
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn a_second_name_of_a_file_is_not_a_finished_move() {
+    let home = Home::new("hard-link");
+    home.rename("note", "x").unwrap();
+    fs::hard_link(home.at("x"), home.at("note")).unwrap();
+    home.sql("UPDATE changes SET state = 'pending'");
+    assert_eq!(home.last().state, ActionState::Failed(Failure::Interrupted));
+}
+
+#[test]
+fn protected_folders_can_be_links() {
+    let home = Home::new("protected-link");
+    fs::create_dir_all(home.at("dotfiles/ssh")).unwrap();
+    fs::write(home.at("dotfiles/ssh/id"), "key").unwrap();
+    fs::write(home.at("dotfiles/other"), "").unwrap();
+    symlink("dotfiles/ssh", home.at(".ssh")).unwrap();
+    let protected = Err(Failure::Path(PathError::Protected));
+    for path in ["dotfiles", "dotfiles/ssh", "dotfiles/ssh/id", ".ssh"] {
+        assert_eq!(home.discard(path), protected, "{path}");
+    }
+    assert_eq!(home.move_into("note", "dotfiles/ssh"), protected);
+    home.discard("dotfiles/other").unwrap();
+}
+
+#[test]
+fn a_missing_shared_folder_can_be_made_and_undone() {
+    let home = Home::new("shared");
+    let id = home.create("", ".cache").unwrap();
+    home.store().undo(id).unwrap();
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn another_filesystem_is_refused_and_recorded() {
+    let home = Home::new("mounted");
+    let seen = Seen {
+        folder: &[],
+        name: OsStr::new("a"),
+        identity: None,
+    };
+    assert_eq!(home.store().discard(seen), Err(Failure::Mounted));
+    assert_eq!(home.last().state, ActionState::Failed(Failure::Mounted));
 }

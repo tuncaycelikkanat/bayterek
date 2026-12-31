@@ -2,6 +2,7 @@
 //!
 //! This crate only reads. It returns data, not user-facing text.
 
+mod browse;
 mod contents;
 mod directory;
 mod files;
@@ -11,6 +12,7 @@ mod model;
 mod pacman;
 mod programs;
 
+pub use browse::{Entry, EntryKind, list_folder};
 pub use files::{KnownFiles, PackageFile};
 pub use flatpak::scan_flatpak;
 pub use model::{

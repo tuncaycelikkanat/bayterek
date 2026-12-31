@@ -5,9 +5,10 @@
 mod privilege;
 mod scan;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use bayterek_core::Leftover;
+use bayterek_core::{Entry, Leftover, ScanError};
 use bayterek_safety::{Action, Failure, Store, check_path};
 
 pub use privilege::{PrivilegeError, refuse_root};
@@ -23,6 +24,8 @@ pub enum AppError {
     NotListed(Vec<(Source, Problem)>),
     /// A part of the contents could not be checked.
     Incomplete,
+    /// A folder cannot be listed.
+    Folder(ScanError),
     Failure(Failure),
 }
 
@@ -54,6 +57,12 @@ impl App {
 
     pub fn scan(&self) -> Scan {
         scan::run(&self.home)
+    }
+
+    /// Lists a folder for the file browser. `folder` has the names that lead to
+    /// it from the home directory.
+    pub fn list_folder(&self, folder: &[OsString]) -> Result<Vec<Entry>, AppError> {
+        bayterek_core::list_folder(&self.home, folder).map_err(AppError::Folder)
     }
 
     /// Finds the leftover at `path` and checks that it may be moved. Interfaces

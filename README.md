@@ -8,6 +8,7 @@ It aims to answer one question, with evidence: *where did this file come from, a
 > `bayterek trash` moves one of them to the trash after you confirm, and
 > `bayterek restore` moves it back.
 > The desktop interface can do the same.
+> It can also search all application folders and show which program each may belong to.
 
 ## Desktop interface
 

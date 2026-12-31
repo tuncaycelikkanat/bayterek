@@ -1,4 +1,5 @@
 import * as api from "./api.js";
+import { diagram } from "./diagram.js";
 import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
 
 type Child = Node | string;
@@ -264,10 +265,60 @@ function originText(folder: api.Folder): string {
 function renderDetail(scan: api.Scan): Child[] {
   const folder = state.selected === null ? undefined : scan.folders[state.selected];
   if (!folder) return scan.folders.length > 0 ? [el("p", "muted", t("detail.empty"))] : [];
-  const head = [el("h2", "", visible(folder.name)), el("p", "path", visible(folder.path))];
+  const title = el("h2", "", visible(folder.name));
+  title.tabIndex = -1;
+  const head = [title, el("p", "path", visible(folder.path))];
   const leftover = folder.leftover === null ? undefined : scan.leftovers[folder.leftover];
-  if (folder.leftover === null || !leftover) return [...head, ...folderDetail(folder)];
-  return [...head, ...leftoverDetail(scan.scan, folder.leftover, leftover)];
+  if (folder.leftover === null || !leftover) return [...head, ...folderDetail(folder), ...relations(scan, folder)];
+  return [...head, ...leftoverDetail(scan.scan, folder.leftover, leftover), ...relations(scan, folder)];
+}
+
+/** The program that the origin of a folder names. */
+function programOf(folder: api.Folder): { title: string; notes: string[] } {
+  if (folder.origin === "unknown") return { title: t("relations.unknown"), notes: [] };
+  if (folder.origin === "plasma") return { title: t("relations.kde"), notes: [] };
+  const notes = [tCode("status", folder.origin)];
+  if (folder.removedAt !== null) {
+    const date = new Date(folder.removedAt * 1000).toLocaleDateString(language());
+    notes.push(t("relations.removed", { date }));
+  }
+  return { title: visible(folder.package ?? folder.group), notes };
+}
+
+/** Shows the program of a folder and the other folders with the same name. */
+function relations(scan: api.Scan, folder: api.Folder): Child[] {
+  const group = scan.folders
+    .map((other, index) => ({ other, index }))
+    .filter(({ other }) => other.group === folder.group);
+  const open = (index: number) => {
+    select(index);
+    // The old detail is gone, so the focus goes to the new one.
+    ui.detail.querySelector<HTMLElement>("h2")?.focus();
+  };
+  const program = programOf(folder);
+  const others = group.filter(({ other }) => other !== folder);
+  const links = others.map(({ other, index }) => {
+    const button = el("button", "", `${visible(other.place)}/${visible(other.name)}`);
+    button.type = "button";
+    button.onclick = () => open(index);
+    return el("li", "", button, ` ${tCode("status", statusOf(other))}`);
+  });
+  return [
+    el("h3", "", t("relations")),
+    el("p", "", [program.title, ...program.notes].join(" · ")),
+    links.length > 0 ? el("ul", "links", ...links) : el("p", "muted", t("relations.none")),
+    diagram(
+      program,
+      group.map(({ other, index }) => ({
+        title: visible(other.name),
+        note: visible(other.place),
+        sure: other.sameName && other.package === folder.package,
+        selected: other === folder,
+        open: () => open(index),
+      })),
+    ),
+    el("p", "muted legend", el("span", "", `━ ${t("relations.sure")}`), el("span", "", `┅ ${t("relations.unsure")}`)),
+  ];
 }
 
 function folderDetail(folder: api.Folder): Child[] {

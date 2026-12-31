@@ -18,6 +18,9 @@ use browser::{Browser, Purpose, Step};
 use session::Session;
 use view::{ActionView, ChangeView, ChangedView, ErrorView, ListingView, ScanView};
 
+const WIDTH: f64 = 1280.0;
+const HEIGHT: f64 = 800.0;
+
 // `async` runs the commands outside the main thread, so the window stays
 // responsive.
 
@@ -283,9 +286,16 @@ fn main() -> ExitCode {
             changes
         ])
         .setup(|app| {
+            // On a small screen, a part of the window would be out of reach.
+            // Wayland does not tell which screen is the main one.
+            let is_small = app.available_monitors()?.iter().any(|monitor| {
+                let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+                size.width < WIDTH || size.height < HEIGHT + 60.0
+            });
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Bayterek")
-                .inner_size(1280.0, 800.0)
+                .inner_size(WIDTH, HEIGHT)
+                .maximized(is_small)
                 .min_inner_size(640.0, 420.0)
                 // The page never leaves the files inside the program.
                 .on_navigation(|url| url.scheme() == "tauri")

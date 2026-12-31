@@ -150,11 +150,11 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 
 **Aşama 3**
 
-- [ ] Ortak `app` katmanı
-- [ ] Tauri iskeleti: root engeli; sayfanın dosya sistemine, kabuğa ve internete erişimi yok
-- [ ] Liste ve ayrıntı paneli
-- [ ] Onay ekranı, geri alma ve geçmiş
-- [ ] Türkçe ve İngilizce metinler, klavyeyle kullanım
+- [x] Ortak `app` katmanı
+- [x] Tauri iskeleti: root engeli; sayfanın dosya sistemine, kabuğa ve internete erişimi yok
+- [x] Liste ve ayrıntı paneli
+- [x] Onay ekranı, geri alma ve geçmiş
+- [x] Türkçe ve İngilizce metinler, klavyeyle kullanım
 - [ ] Arayüzden çöpe gönderme ve geri alma denemesi
 
 Aşama 4'ün görevleri, sırası gelince yazılır.

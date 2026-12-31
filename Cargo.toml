@@ -1,6 +1,15 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The desktop interface needs WebKitGTK and a frontend build, so it is built
+# only when asked for: cargo build -p bayterek-ui
+default-members = [
+    "crates/bayterek-app",
+    "crates/bayterek-cli",
+    "crates/bayterek-core",
+    "crates/bayterek-providers",
+    "crates/bayterek-safety",
+]
 
 [workspace.package]
 version = "0.1.0"

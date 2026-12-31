@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The page may only call Bayterek's own commands.",
+  "windows": ["main"],
+  "permissions": []
+}

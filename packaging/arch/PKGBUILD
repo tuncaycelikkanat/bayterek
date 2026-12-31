@@ -18,6 +18,15 @@ sha256sums=('SKIP')
 
 _id=io.github.tuncaycelikkanat.bayterek
 
+_environment() {
+    export CARGO_TARGET_DIR=target
+    # Without this, the programs contain the home directory of the builder.
+    RUSTFLAGS+=" --remap-path-prefix=$srcdir=/build"
+    RUSTFLAGS+=" --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+    RUSTFLAGS+=" --remap-path-prefix=$(rustc --print sysroot)=/rust"
+    export RUSTFLAGS
+}
+
 prepare() {
     cd "$pkgname"
     cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
@@ -26,7 +35,7 @@ prepare() {
 
 build() {
     cd "$pkgname"
-    export CARGO_TARGET_DIR=target
+    _environment
     npm run build --prefix crates/bayterek-ui/frontend
     cargo build --frozen --release -p bayterek-cli -p bayterek-ui
     node packaging/third-party-licenses.mjs >THIRD-PARTY-LICENSES
@@ -34,7 +43,7 @@ build() {
 
 check() {
     cd "$pkgname"
-    export CARGO_TARGET_DIR=target
+    _environment
     cargo test --frozen --release --workspace
 }
 

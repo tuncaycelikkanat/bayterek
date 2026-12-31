@@ -1,7 +1,7 @@
 //! Runs the commands with a fake home directory and fake package managers.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -60,6 +60,11 @@ impl Home {
 
     /// Runs `bayterek trash` in a pseudo terminal and types `answer`.
     fn trash(&self, path: &Path, answer: &str) -> Output {
+        self.trash_after(path, answer, || ())
+    }
+
+    /// Calls `before_answer` while the question is open.
+    fn trash_after(&self, path: &Path, answer: &str, before_answer: impl FnOnce()) -> Output {
         let mut child = self
             .command("script", FAKE_PATH)
             .args(["--quiet", "--return", "--command"])
@@ -76,9 +81,20 @@ impl Home {
             .spawn()
             .unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        writeln!(stdin, "{answer}").unwrap();
-        let output = child.wait_with_output().unwrap();
+        // Read up to the question, or to the end if there is none.
+        let mut stdout = child.stdout.take().unwrap();
+        let mut text = Vec::new();
+        let mut byte = [0];
+        while !text.ends_with(b"to the trash: ") && stdout.read(&mut byte).unwrap() == 1 {
+            text.push(byte[0]);
+        }
+        before_answer();
+        // Without a question the command may have ended already.
+        let _ = writeln!(stdin, "{answer}");
+        stdout.read_to_end(&mut text).unwrap();
+        let mut output = child.wait_with_output().unwrap();
         drop(stdin);
+        output.stdout = text;
         output
     }
 }
@@ -142,7 +158,7 @@ fn lists_nothing_when_an_installation_cannot_be_read() {
     let home = Home::new("installations");
     home.launch("org.example.Hidden");
     home.installed("");
-    let user = home.0.join(".local/share/keyrings");
+    let user = home.0.join(".local/share/flatpak");
     fs::create_dir_all(user.join("repo")).unwrap();
     assert!(home.scan(FAKE_PATH).status.success());
 
@@ -305,4 +321,33 @@ fn trash_refuses_to_run_without_a_terminal() {
     assert_eq!(output.status.code(), Some(1));
     assert!(text(&output).contains("needs a terminal"), "{output:?}");
     assert!(path.exists());
+}
+
+#[test]
+fn change_during_the_question_is_refused_and_recorded() {
+    let home = Home::new("trash-changed");
+    home.installed("");
+    // A change deep inside, and an app that was installed again.
+    for (id, change) in [("org.example.Used", "data/new"), ("org.example.Back", "")] {
+        home.launch(id);
+        let path = home.0.join(".var/app").join(id);
+        let output = home.trash_after(&path, "yes", || {
+            if change.is_empty() {
+                home.installed(&format!("{id}\n"));
+            } else {
+                fs::write(path.join(change), "x").unwrap();
+            }
+        });
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            text(&output).contains("changed since it was checked"),
+            "{output:?}"
+        );
+        assert!(path.join("data").exists());
+        let history = text(&home.run(&["history"]));
+        assert!(
+            history.contains(&format!("{id}\n    failed: the directory changed")),
+            "{history}"
+        );
+    }
 }

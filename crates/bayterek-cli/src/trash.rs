@@ -28,12 +28,15 @@ pub fn trash(path: &Path) -> Result<String, String> {
         return Ok("Nothing was moved.\n".to_owned());
     }
 
+    // From here on every result is recorded.
+    let store = Store::open(&home).map_err(|error| describe(&error))?;
     // Time has passed, so the scan must still say exactly the same.
-    if find_leftover(&home, &path)? != leftover {
-        return Err(describe(&Failure::Changed));
+    if find_leftover(&home, &path).as_ref() != Ok(&leftover) {
+        let failure = store.refuse(&path, &leftover.identity, Failure::Changed);
+        return Err(describe(&failure));
     }
-    Store::open(&home)
-        .and_then(|store| store.trash(&path, &leftover.identity))
+    store
+        .trash(&path, &leftover.identity)
         .map(report::trashed)
         .map_err(|error| describe(&error))
 }

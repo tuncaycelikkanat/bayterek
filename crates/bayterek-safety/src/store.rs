@@ -91,6 +91,16 @@ impl Store {
         self.trash_with(path, expected, || ())
     }
 
+    /// Records that an action the user asked for was refused before it reached
+    /// [`Self::trash`]. Returns the reason, or why it could not be recorded.
+    pub fn refuse(&self, path: &Path, expected: &Identity, reason: Failure) -> Failure {
+        self.journal
+            .begin(ActionKind::Trash, path, expected.inode)
+            .and_then(|action| self.finish(&action, Err(reason)))
+            .err()
+            .unwrap_or(Failure::Changed)
+    }
+
     /// `before_move` runs between the last check and the move, for tests.
     fn trash_with(
         &self,

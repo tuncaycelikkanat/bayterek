@@ -46,6 +46,8 @@ list. In the graph, the arrow keys turn it, `+` and `-` zoom, and `Esc` shows al
 
 ### The file browser
 
+![The file browser: places and a list on the left, a folder as drops of water in the middle, details on the right](docs/files.png)
+
 The *Files* tab shows a folder as a drop of water, with its contents as smaller drops around
 it. The same entries are in a list on the left. It works like other file managers:
 

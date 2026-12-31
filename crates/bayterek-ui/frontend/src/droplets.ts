@@ -1004,7 +1004,7 @@ export class Droplets {
       const half = context.measureText(label).width / 2 + 5;
       const x = clamp(item.x, half, Math.max(half, width - half));
       const below = Math.min(item.y + radius + (this.isChosen(node) ? 11 : 7), height - size - 4);
-      const above = item.y - radius - size - 7;
+      const above = item.y - radius - size - (this.isChosen(node) ? 12 : 7);
       const fits = (y: number) =>
         y > 4 &&
         !taken.some((b) => x - half < b[2] && b[0] < x + half && y < b[3] && b[1] < y + size + 2) &&

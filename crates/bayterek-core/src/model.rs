@@ -12,16 +12,23 @@ pub enum Confidence {
     Guess,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Evidence {
     /// The app was launched in the past and is in no Flatpak installation.
     FlatpakLaunchedButNotInstalled,
+    /// The directory has the name of a package that pacman removed.
+    PacmanRemovedSameName { package: String },
+    /// The names differ only in letter case or in a suffix such as `-bin`.
+    PacmanRemovedSimilarName { package: String },
 }
 
 impl Evidence {
-    pub fn confidence(self) -> Confidence {
+    pub fn confidence(&self) -> Confidence {
         match self {
-            Self::FlatpakLaunchedButNotInstalled => Confidence::High,
+            Self::FlatpakLaunchedButNotInstalled | Self::PacmanRemovedSameName { .. } => {
+                Confidence::High
+            }
+            Self::PacmanRemovedSimilarName { .. } => Confidence::Guess,
         }
     }
 }
@@ -70,11 +77,18 @@ pub enum SkipReason {
     CreatedBy(KnownWriter),
     /// Nothing shows that the item belongs to a removed program.
     NoEvidence,
+    /// Another variant of the removed package, or a replacement, is installed.
+    VariantInstalled,
+    /// A program with the same name exists outside of pacman.
+    ProgramExists,
+    /// Something wrote to the directory after the package was removed.
+    ModifiedAfterRemoval,
     Unreadable,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Skipped {
+    /// Path relative to the scanned directory.
     pub name: OsString,
     pub reason: SkipReason,
 }

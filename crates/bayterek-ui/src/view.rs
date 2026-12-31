@@ -164,6 +164,7 @@ impl LeftoverView {
 
 impl FolderView {
     fn new(source: &'static str, home: &Path, folder: &Folder, leftover: Option<usize>) -> Self {
+        let known;
         let (origin, package, same_name, removed_at) = match &folder.origin {
             Origin::Installed { package, same_name } => {
                 let code = if source == "flatpak" {
@@ -191,6 +192,10 @@ impl FolderView {
             Origin::NotInstalled { app } => ("not-installed", Some(app), true, None),
             Origin::CreatedBy(KnownWriter::PlasmaBrowserIntegration) => {
                 ("plasma", None, false, None)
+            }
+            Origin::KnownProgram { program } => {
+                known = (*program).to_owned();
+                ("known", Some(&known), false, None)
             }
             Origin::Shared => ("shared", None, true, None),
             Origin::Bayterek => ("bayterek", None, true, None),
@@ -410,6 +415,7 @@ mod tests {
             "origin.removed",
             "origin.not-installed",
             "origin.plasma",
+            "origin.known",
             "origin.shared",
             "origin.bayterek",
             "origin.unknown",

@@ -159,6 +159,11 @@ pub enum Origin {
     },
     /// Another program creates such directories.
     CreatedBy(KnownWriter),
+    /// This program is known to use such a directory. Nothing shows whether it
+    /// is or was installed.
+    KnownProgram {
+        program: &'static str,
+    },
     /// Many programs use the directory together.
     Shared,
     /// The data of Bayterek itself.

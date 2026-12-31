@@ -1,0 +1,137 @@
+# Bayterek
+
+Linux için açık kaynak, güvenilir bir temizlik aracı. Şu soruya gerekçeli cevap verir: **"Bu dosya nereden geldi, silebilir miyim?"**
+
+- Ana ad ve paket/depo adı: `bayterek`. "Baiterek" ikinci yazımdır, README'de bir kez anılır.
+- Öncelik doğruluk ve güvendir. Yanlış bir kalıntı önerisi, kaçırılmış bir kalıntıdan daha kötüdür.
+
+## Çalışma biçimi
+
+- Proje sahibiyle Türkçe konuş. Kod, yorumlar ve commit mesajları İngilizce olsun.
+- Kararları proje sahibi verir. Kodlamadan önce kısa plan sun ve onay al.
+- Aşamalar sırayla yapılır, biri bitmeden diğerine geçilmez.
+- Emin olmadığın yerde varsayma, sor.
+- Her görev ayrı bir commit veya PR olur. Görev sonunda neyi değiştirdiğini ve nasıl deneneceğini Türkçe anlat.
+- Yeni bağımlılık eklemeden önce gerekçesini söyle.
+- Dosya silen veya taşıyan değişiklikleri ayrıca işaretle.
+- Arayüz metinleri çeviriye hazır olsun (Türkçe ve İngilizce).
+
+## İlk sürümün kapsamı
+
+**Var**
+
+- Kullanıcının ev dizini
+- Paket kaynakları: pacman ve Flatpak
+- Gerekçesi ve güven düzeyiyle kalıntı listesi
+- Çöpe gönderme, geri alma, işlem günlüğü
+- Önce komut satırı, sonra masaüstü arayüzü
+
+**Yok (sonraya bırakıldı)**
+
+- 3D graph (ilişki graph'ı Aşama 4'te değerlendirilir)
+- Kalıcı silme
+- Ev dizini dışındaki dosyalar ve root yetkisi
+- dpkg, rpm, Snap
+- fanotify ile izleme
+
+Bu listedeki bir özelliği proje sahibi istemeden ekleme.
+
+## Teknoloji
+
+- Rust: tarama, kanıt toplama, çöp işlemleri, komut satırı
+- SQLite: işlem günlüğü; gerekirse indeks
+- Tauri 2 ve TypeScript: yalnızca Aşama 3'ten itibaren
+
+## Lisans
+
+- Proje `GPL-3.0-or-later` ile lisanslanır. Proje sahibi son kararı depo yayımlanmadan önce gözden geçirir.
+- İleride ticari lisans da verilebilsin diye GPL, LGPL veya AGPL kütüphaneleri koda bağlanmaz (örneğin `libalpm` yerine `pacman` komutunun çıktısı okunur). `cargo deny check` bunu denetler.
+- Katkı sözleşmesi (CLA) hazır olana kadar dış kod katkısı kabul edilmez.
+
+## Mimari
+
+Paketler `crates/` altında `bayterek-` ön ekiyle durur ve ihtiyaç duyulan aşamada eklenir.
+
+- `core`: tarayıcı, kalıntı kuralları, güven hesabı
+- `providers`: paket kaynakları için ortak arayüz; önce pacman ve Flatpak
+- `safety`: korumalı yollar ve çöp kuralları. Dosya taşıyan her işlem buradan geçer
+- `cli`: `bayterek` komutu
+- `ui`: Aşama 3'te eklenir, dosya sistemine doğrudan erişmez
+
+## Değişmez güvenlik kuralları
+
+1. Hiçbir şey otomatik silinmez ve hiçbir öğe önceden işaretli gelmez.
+2. Uygulama root olarak çalışmaz; root ile başlatılırsa durur.
+3. Dosya taşıyan kod testsiz birleştirilmez.
+4. Testler gerçek kullanıcı dosyalarına dokunmaz; geçici dizin veya konteyner kullanır.
+5. Sembolik bağlar takip edilmez, ne taramada ne çöpe göndermede.
+6. Çöpe göndermeden hemen önce öğenin aygıt numarası, inode'u ve değiştirilme zamanı yeniden kontrol edilir. Değiştiyse işlem yapılmaz.
+7. Pakete ait dosyalar kalıntı olarak önerilmez.
+8. Paket veritabanı veya Flatpak listesi okunamazsa "kurulu değil" sayılmaz; o kaynağa dayanan sonuç üretilmez.
+9. Her işlem, başarısız olanlar dahil, nedeniyle günlüğe yazılır.
+10. Hiçbir veri bilgisayardan dışarı gönderilmez.
+
+Çöp, FreeDesktop Trash belirtimine uyar. Öğe çöpe taşınamıyorsa işlem başarısız sayılır; kalıcı silmeye geçilmez.
+
+## Kalıntı tespit kuralları
+
+| Kanıt | Güven |
+| --- | --- |
+| `~/.var/app/<id>` var, uygulama hiçbir Flatpak kurulumunda (sistem veya kullanıcı) yok | Yüksek |
+| Klasör adı, `pacman.log`'da kaldırıldığı görülen ve şu an kurulu olmayan paketin adıyla birebir eşleşiyor | Yüksek |
+| Kaldırılmış bir paketle yalnızca ad benzerliği var | Tahmin |
+| Kaldırıldığına dair kanıt yok | Listelenmez |
+
+- Paketi olmayan dosya kendiliğinden kalıntı değildir. Program AppImage, pip, cargo, npm veya elle kurulmuş olabilir.
+- Aynı uygulama başka bir yoldan (pacman, Flatpak, AppImage, `~/.local/bin`) hâlâ kuruluysa güven düşürülür veya öğe listelenmez.
+- Paket sonradan yeniden kurulmuş, yeniden adlandırılmış veya başka paketle değiştirilmiş olabilir. Yalnızca günlükteki kaldırma satırına değil, şu anki duruma da bak.
+- `pacman.log` kısa olabilir veya eksik kalabilir. Günlükte görünmeyen paket için kaldırılma iddiasında bulunma.
+- Pacman araması ilk aşamada `~/.config`, `~/.cache`, `~/.local/share` ve `~/.local/state` altındaki uygulama klasörleriyle sınırlıdır.
+- Kullanıcının belgeleri, fotoğrafları ve projeleri listeye girmez.
+
+Her öğede yol, kapladığı alan, kanıt, güven düzeyi ve içerik türü gösterilir:
+
+| İçerik türü | Anlamı |
+| --- | --- |
+| Önbellek | Genelde yeniden oluşturulabilir |
+| Ayar | Program yeniden kurulursa işe yarayabilir |
+| Kullanıcı verisi | Oyun kaydı, profil veya anahtar olabilir; ayrıca uyarılır |
+
+Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir programa ait olduğunu anlatır. İçerik türü bilinmiyorsa kullanıcı verisi gibi davranılır.
+
+## Aşamalar
+
+| Aşama | İş | Bitti sayılması için |
+| --- | --- | --- |
+| 0 | Rust workspace, testler, CI | Testler geçer |
+| 1 | Salt okunur `bayterek scan` | Proje sahibinin sisteminde kalıntılar gerekçesiyle listelenir ve sonuçlar elle kontrol edilir |
+| 2 | Çöpe gönderme, geri alma, günlük | Koruma testleri geçici dizinlerde geçer |
+| 3 | Tauri arayüzü: liste, ayrıntı paneli, onay ekranı | Tüm akış arayüzden tamamlanır |
+| 4 | Arama ve ilişki graph'ı | Seçili öğenin bağlantıları görünür |
+
+Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düzeltilir.
+
+## Görevler
+
+**Aşama 0**
+
+- [x] Lisans seçimi: GPL-3.0-or-later
+- [ ] Git deposu ve Cargo workspace iskeleti
+- [ ] CI: biçim, lint, test
+
+**Aşama 1**
+
+- [ ] Ortak sağlayıcı arayüzü
+- [ ] Flatpak sağlayıcısı ve `~/.var/app` kuralı
+- [ ] pacman sağlayıcısı: kurulu paketler ve `pacman.log` geçmişi
+- [ ] Kanıt, güven ve içerik türü kuralları
+- [ ] `bayterek scan` çıktısı
+- [ ] Sonuçların gerçek sistemde elle doğrulanması
+
+**Aşama 2**
+
+- [ ] Korumalı yollar ve testleri
+- [ ] Çöpe gönderme ve son kontrol
+- [ ] Geri alma ve işlem günlüğü
+
+Aşama 3 ve 4'ün görevleri, sıraları gelince yazılır.

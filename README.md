@@ -1,0 +1,22 @@
+# Bayterek
+
+Bayterek (also spelled Baiterek) is a trustworthy leftover file cleaner for Linux.
+It aims to answer one question, with evidence: *where did this file come from, and can I delete it?*
+
+> **Status:** early development. It does not scan or clean anything yet.
+
+The first version will cover the home directory on systems using pacman and Flatpak.
+It will never delete anything automatically: you choose what goes to the trash.
+
+## Contributing
+
+Bug reports and ideas are welcome. Code contributions are not accepted yet;
+a contributor license agreement (CLA) will be prepared first.
+
+## License
+
+Copyright (C) 2026 Tuncay Çelikkanat
+
+Bayterek is free software, licensed under the GNU General Public License,
+version 3 or (at your option) any later version. See [LICENSE](LICENSE).
+SPDX identifier: `GPL-3.0-or-later`.

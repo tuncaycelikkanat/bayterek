@@ -7,7 +7,7 @@ mod view;
 
 use std::process::ExitCode;
 
-use tauri::{State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
 use session::Session;
 use view::{ActionView, ErrorView, ScanView};
@@ -55,12 +55,21 @@ fn main() -> ExitCode {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!());
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
+        .build(tauri::generate_context!());
+    let app = match result {
+        Ok(app) => app,
         Err(error) => {
             eprintln!("bayterek-ui: {error}");
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
         }
-    }
+    };
+    let code = app.run_return(|app, event| {
+        // GTK runs one instance. When the user starts Bayterek again, the
+        // running one is ready once more, so its window comes to the front.
+        if let (RunEvent::Ready, Some(window)) = (event, app.get_webview_window("main")) {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    });
+    u8::try_from(code).map_or(ExitCode::FAILURE, ExitCode::from)
 }

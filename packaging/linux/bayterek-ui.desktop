@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Bayterek
+GenericName=Leftover File Cleaner
+GenericName[tr]=Kalıntı Dosya Temizleyici
+Comment=Find out where a folder came from and whether you can delete it
+Comment[tr]=Bir klasörün nereden geldiğini ve silinip silinemeyeceğini öğren
+Exec=bayterek-ui
+Icon=io.github.tuncaycelikkanat.bayterek
+Terminal=false
+StartupWMClass=bayterek-ui
+Categories=Utility;FileTools;
+Keywords=clean;cleaner;leftover;trash;flatpak;pacman;
+Keywords[tr]=temizlik;temizleyici;kalıntı;çöp;flatpak;pacman;

@@ -131,6 +131,7 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 | 3 | Tauri arayüzü: liste, ayrıntı paneli, onay ekranı | Tüm akış arayüzden tamamlanır |
 | 4 | Arama ve ilişki graph'ı | Seçili öğenin bağlantıları görünür |
 | 5 | 3D graph arayüzü: solda arama, ortada graph, sağda özellikler | Tüm akış yeni arayüzden tamamlanır |
+| 6 | 0.1.0 yayını: Arch paketi, belgeler, lisans bildirimleri | Paket temiz bir sistemde derlenir, kurulur ve çalışır |
 
 Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düzeltilir.
 
@@ -183,3 +184,12 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Seçim, kamera ve arama sonucunu vurgulama
 - [x] Hareketi azaltma ve çöp akışının gerçek pencerede denenmesi
 - [x] Klavyenin gerçek pencerede denenmesi
+
+**Aşama 6**
+
+- [x] Menü kaydı, simge, uygulama bilgisi ve kılavuz sayfası
+- [x] Üçüncü taraf lisans metinleri (`packaging/third-party-licenses.mjs`)
+- [x] Arch paketi (`packaging/arch/PKGBUILD`) ve CI'da kurulum denemesi
+- [x] README ve değişiklik günlüğü
+- [ ] Proje sahibi lisansı gözden geçirir, depoyu herkese açar
+- [ ] `v0.1.0` etiketi ve GitHub yayını

@@ -1,0 +1,50 @@
+# Maintainer: Tuncay Çelikkanat
+
+pkgname=bayterek
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Finds leftovers of removed programs, with evidence'
+arch=('x86_64')
+url='https://github.com/tuncaycelikkanat/bayterek'
+license=('GPL-3.0-or-later')
+depends=('cairo' 'gdk-pixbuf2' 'glib2' 'glibc' 'gtk3' 'hicolor-icon-theme' 'libgcc' 'libsoup3' 'pacman' 'webkit2gtk-4.1')
+makedepends=('cargo' 'git' 'nodejs' 'npm')
+checkdepends=('util-linux')
+optdepends=('flatpak: find leftovers of Flatpak apps')
+# Link time optimization of C code breaks the bundled SQLite.
+options=('!lto')
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+_id=io.github.tuncaycelikkanat.bayterek
+
+prepare() {
+    cd "$pkgname"
+    cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+    npm ci --ignore-scripts --prefix crates/bayterek-ui/frontend
+}
+
+build() {
+    cd "$pkgname"
+    export CARGO_TARGET_DIR=target
+    npm run build --prefix crates/bayterek-ui/frontend
+    cargo build --frozen --release -p bayterek-cli -p bayterek-ui
+    node packaging/third-party-licenses.mjs >THIRD-PARTY-LICENSES
+}
+
+check() {
+    cd "$pkgname"
+    export CARGO_TARGET_DIR=target
+    cargo test --frozen --release --workspace
+}
+
+package() {
+    cd "$pkgname"
+    install -Dm755 -t "$pkgdir/usr/bin" target/release/bayterek target/release/bayterek-ui
+    install -Dm644 -t "$pkgdir/usr/share/applications" packaging/linux/bayterek-ui.desktop
+    install -Dm644 -t "$pkgdir/usr/share/metainfo" "packaging/linux/$_id.metainfo.xml"
+    install -Dm644 -t "$pkgdir/usr/share/man/man1" packaging/linux/bayterek.1
+    install -Dm644 crates/bayterek-ui/icons/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$_id.svg"
+    install -Dm644 crates/bayterek-ui/icons/icon.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/$_id.png"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" THIRD-PARTY-LICENSES
+}

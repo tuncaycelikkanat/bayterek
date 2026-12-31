@@ -73,9 +73,12 @@ in vec2 a_corner;
 in vec4 a_ends;
 in vec4 a_shape;
 in vec4 a_color;
+in vec4 a_start;
 out vec2 v_point;
 flat out vec4 v_shape;
 flat out vec4 v_color;
+flat out vec3 v_start;
+flat out float v_light;
 void main() {
   vec2 way = a_ends.zw - a_ends.xy;
   float size = max(length(way), 0.001);
@@ -84,6 +87,9 @@ void main() {
   v_point = vec2((a_corner.x * 0.5 + 0.5) * size, a_corner.y * wide);
   v_shape = vec4(a_shape.xyz, size);
   v_color = a_color;
+  v_start = a_start.rgb;
+  // The light comes from the top left. Is that the left side of the strand?
+  v_light = dot(vec2(-along.y, along.x), vec2(-0.55, -0.835));
   gl_Position = place(a_ends.xy + along * v_point.x + vec2(-along.y, along.x) * v_point.y);
 }
 `;
@@ -93,6 +99,8 @@ const STRAND_FRAGMENT = `${HEADER}
 in vec2 v_point;
 flat in vec4 v_shape;
 flat in vec4 v_color;
+flat in vec3 v_start;
+flat in float v_light;
 out vec4 color;
 void main() {
   float from = max(v_point.x - v_shape.x * 0.9, 0.0) / max(v_shape.x * 0.32, 0.01);
@@ -102,7 +110,13 @@ void main() {
   float inside = 1.0 - smoothstep(wide - 0.7, wide + 0.7, abs(v_point.y));
   // Inside the first drop, all strands together would look like a star.
   float alpha = inside * v_color.a * smoothstep(0.7, 0.95, v_point.x / max(v_shape.x, 0.01));
-  color = vec4(v_color.rgb * alpha, alpha);
+  // Round like a jet of water: dark edges and a bright line on the lit side.
+  float across = clamp(v_point.y / max(wide, 0.01), -1.0, 1.0);
+  vec3 tone = mix(v_start, v_color.rgb, smoothstep(0.0, 0.6, v_point.x / v_shape.w));
+  tone *= 1.0 - 0.28 * across * across;
+  float shine = (1.0 - smoothstep(0.0, 0.32, abs(across - 0.45 * sign(v_light)))) * smoothstep(1.0, 3.0, wide);
+  tone = mix(tone, vec3(1.0), shine * 0.7);
+  color = vec4(tone * alpha, alpha);
 }
 `;
 
@@ -135,7 +149,7 @@ flat in vec4 v_motion;
 out vec4 color;
 void main() {
   float r = length(v_point);
-  float shade = exp(-r * r * 2.6) * mix(0.34, 0.5, u_dark) * smoothstep(1.3, 0.9, r);
+  float shade = exp(-r * r * 2.6) * mix(0.34, 0.5, u_dark) * (1.0 - smoothstep(0.9, 1.3, r));
   float light = exp(-dot(v_point, v_point) * 9.0) * mix(0.55, 0.35, u_dark);
   vec3 tone = v_color.rgb * mix(0.45, 0.1, u_dark);
   float alpha = shade * v_color.a;
@@ -166,7 +180,7 @@ void main() {
   float inside = min(r, 0.995);
   float z = sqrt(1.0 - inside * inside);
   vec2 out_way = p / max(r, 0.001);
-  float ring = sin(r * 15.0 - u_time * 10.0) * v_motion.z * smoothstep(1.0, 0.5, r);
+  float ring = sin(r * 15.0 - u_time * 10.0) * v_motion.z * (1.0 - smoothstep(0.5, 1.0, r));
   vec3 n = normalize(vec3(out_way * (inside + ring * 0.22), z));
 
   // The surface is steep at the edge, so the picture bends more there.
@@ -180,7 +194,7 @@ void main() {
   // Light enters at the top left and gathers on the other side.
   float side = dot(n.xy, -LIGHT);
   body *= 1.0 - 0.3 * smoothstep(0.0, 1.0, -side) * (1.0 - 0.5 * u_dark);
-  float gather = smoothstep(0.1, 0.85, side) * smoothstep(1.0, 0.8, r);
+  float gather = smoothstep(0.1, 0.85, side) * (1.0 - smoothstep(0.8, 1.0, r));
   body = mix(body, mix(tone, vec3(1.0), 0.72), gather * mix(0.75, 0.5, u_dark));
   body = mix(body, tone * mix(0.6, 1.1, u_dark), pow(steep, 3.0) * 0.7);
 
@@ -233,7 +247,7 @@ export class Water {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     this.backdrop = this.batch(FULL_VERTEX, BACKDROP_FRAGMENT, []);
     this.copy = this.batch(FULL_VERTEX, COPY_FRAGMENT, []);
-    this.strand = this.batch(STRAND_VERTEX, STRAND_FRAGMENT, ["a_ends", "a_shape", "a_color"]);
+    this.strand = this.batch(STRAND_VERTEX, STRAND_FRAGMENT, ["a_ends", "a_shape", "a_color", "a_start"]);
     this.shadow = this.batch(DROP_VERTEX, SHADOW_FRAGMENT, ["a_place", "a_color", "a_motion"]);
     this.drop = this.batch(DROP_VERTEX, DROP_FRAGMENT, ["a_place", "a_color", "a_motion"]);
     this.picture = gl.createTexture();
@@ -305,6 +319,7 @@ export class Water {
         ...[from.x, from.y, to.x, to.y],
         ...[from.radius, to.radius, 0, 0],
         ...[...to.color, alpha],
+        ...[...from.color, 0],
       ]),
     );
 

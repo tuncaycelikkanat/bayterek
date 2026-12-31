@@ -2,10 +2,10 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use bayterek_core::{EntryKind, ScanError, list_folder};
+use bayterek_core::{EntryKind, MAX_COUNT, ScanError, list_folder};
 
 /// A fake home directory that is removed when dropped.
 struct Home(PathBuf);
@@ -45,7 +45,7 @@ fn lists_every_kind_and_hidden_entries() {
     let expected = [
         (".secret", EntryKind::File(0)),
         ("photos", EntryKind::Folder(Some(2))),
-        ("shortcut", EntryKind::Link),
+        ("shortcut", EntryKind::Link("photos".into())),
     ]
     .map(|(name, kind)| (name.to_owned(), kind));
     assert_eq!(home.list(&[]).unwrap(), expected);
@@ -81,6 +81,32 @@ fn does_not_follow_links_or_leave_the_home_directory() {
             "{components:?}: {result:?}"
         );
     }
+}
+
+#[test]
+fn counts_only_up_to_the_limit() {
+    let home = Home::new("count");
+    fs::create_dir(home.0.join("many")).unwrap();
+    for number in 0..MAX_COUNT + 5 {
+        fs::write(home.0.join(format!("many/{number}")), "").unwrap();
+    }
+    assert_eq!(
+        home.list(&[]).unwrap()[0].1,
+        EntryKind::Folder(Some(MAX_COUNT))
+    );
+}
+
+#[test]
+fn an_unreadable_folder_is_listed_without_a_count() {
+    let home = Home::new("unreadable");
+    let secret = home.0.join("secret");
+    fs::create_dir(&secret).unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    let listed = home.list(&[]).unwrap();
+    let opened = home.list(&["secret"]);
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(listed[0].1, EntryKind::Folder(None));
+    assert!(matches!(opened, Err(ScanError::Io(..))));
 }
 
 #[test]

@@ -128,9 +128,14 @@ Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir s
 - Yalnızca ev dizini gezilir. Diskler, USB ve ev dizini dışı sonraya kalır.
 - Aşama 10'a kadar hiçbir dosya değiştirilmez.
 - Sayfa yol adı gönderemez; yalnızca son listedeki bir öğenin numarasını veya üst klasörün derinliğini söyler.
-- Sembolik bağlar gösterilir ama içine girilmez.
+- Sembolik bağlar gösterilir ama içine girilmez. Klasörler adım adım, bağ takip etmeden açılır.
+- Başka bir disk veya ağ klasörü (bağlama noktası) gösterilir ama ona hiçbir şey sorulmaz, içine girilmez.
+- Klasör okunurken kilit tutulmaz ve en son istek geçerlidir; yanıt vermeyen klasör gezgini durdurmaz.
+- Tek tık seçer, çift tık veya Enter açar. Liste, damlalar ve özellikler aynı seçimi gösterir.
+- Damlaların yeri sıralamaya bağlı değildir; gizli dosyalar en sona eklenir.
+- Özelliklerde, taranan klasörlerin kaynağı "Nereden geldi?" başlığıyla gösterilir. Gezginde kalıntı rozeti veya çöp önerisi yoktur; yalnızca Temizlik sekmesine bağlantı verilir.
 - Ortadaki damla bulunulan klasördür, çevresindekiler içindekilerdir. Damlanın boyutu dosyada boyutu, klasörde öğe sayısını; rengi dosya türünü gösterir. Gizli dosyalar daha saydamdır.
-- Graph en çok 150 öğe gösterir, kalanı "+N" damlasında toplanır. Listede her zaman hepsi bulunur.
+- Graph adların okunacağı kadar, en çok 150 öğe gösterir; kalanı "+N" damlasında toplanır. Listede her zaman hepsi bulunur.
 - Çizim WebGL2 ile kütüphanesiz yapılır. WebGL2 yoksa düz canvas'a dönülür.
 - Hareket kendiliğinden durur, böylece boştayken işlemci kullanılmaz. Hareketi azaltma ayarına uyulur.
 - Dosya işlemleri için ayrı koruma kuralları ve testler yazılır; temizlik için olan çöp kuralları gevşetilmez. Var olan dosyanın üzerine yazılmaz, kalıcı silme yoktur.
@@ -219,3 +224,10 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] WebGL2 ile su damlası çizimi ve klasör geçişi
 - [x] Gerçek pencerede akıcılık ölçümü
 - [ ] Proje sahibi görünümü onaylar
+
+**Aşama 8**
+
+- [x] Güvenli klasör okuma, geri/ileri geçmişi, yenileme
+- [x] Liste, damlalar ve özellikler; arama, sıralama, gizli dosyalar
+- [x] Gezgin ile Temizlik arasında bağlantı
+- [ ] Proje sahibi gezgini kendi dosyalarında dener

@@ -12,7 +12,7 @@ mod model;
 mod pacman;
 mod programs;
 
-pub use browse::{Entry, EntryKind, list_folder};
+pub use browse::{Entry, EntryKind, MAX_COUNT, list_folder, names_below};
 pub use files::{KnownFiles, PackageFile};
 pub use flatpak::scan_flatpak;
 pub use model::{

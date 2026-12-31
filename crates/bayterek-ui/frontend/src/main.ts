@@ -277,7 +277,7 @@ function renderDetail(scan: api.Scan): Child[] {
   if (!folder) return scan.folders.length > 0 ? summary(scan) : [];
   const title = el("h2", "", visible(folder.name));
   title.tabIndex = -1;
-  const head = [title, el("p", "path", visible(folder.path))];
+  const head = [title, el("p", "path", visible(folder.path)), lookInside(scan, state.selected ?? 0)];
   const leftover = folder.leftover === null ? undefined : scan.leftovers[folder.leftover];
   if (folder.leftover === null || !leftover) return [...head, ...folderDetail(folder), ...relations(scan, folder)];
   return [...head, ...leftoverDetail(scan.scan, folder.leftover, leftover), ...relations(scan, folder)];
@@ -396,7 +396,48 @@ function renderHistory(): Child[] {
   return [el("table", "", el("thead", "", el("tr", "", ...head, el("th"))), el("tbody", "", ...rows))];
 }
 
-const files = new Files(failureText);
+/** Shows what the last scan says about a folder of the file browser. */
+function explain(names: string[]): Child[] {
+  const head = el("h3", "", t("files.origin"));
+  const { scan } = state;
+  if (!scan) return [head, el("p", "muted note", t(state.busy ? "files.origin.waiting" : "list.failed"))];
+  for (let depth = names.length; depth > 0; depth -= 1) {
+    const path = ["~", ...names.slice(0, depth)].join("/");
+    const index = scan.folders.findIndex((folder) => `${folder.place}/${folder.name}` === path);
+    const folder = scan.folders[index];
+    if (!folder) continue;
+    const button = el("button", "", t("files.showScanned"));
+    button.type = "button";
+    button.onclick = () => {
+      state.tab = "folders";
+      select(index);
+      ui.detail.querySelector<HTMLElement>("h2")?.focus();
+    };
+    return [
+      head,
+      ...(depth < names.length ? [el("p", "muted", t("files.origin.inside", { path: visible(path) }))] : []),
+      el("p", "", originText(folder)),
+      el("p", "muted note", t("info.only")),
+      button,
+    ];
+  }
+  return [head, el("p", "muted note", t("files.origin.none"))];
+}
+
+/** Opens a scanned folder in the file browser. */
+function lookInside(scan: api.Scan, index: number): HTMLElement {
+  const button = el("button", "", t("files.look"));
+  button.type = "button";
+  button.onclick = () => {
+    state.tab = "files";
+    render();
+    files.openScanned(scan.scan, index);
+    byId("files-list").focus();
+  };
+  return el("p", "look", button);
+}
+
+const files = new Files({ failureText, explain });
 const graph = new Graph(ui.graph, select);
 /** The scan that the graph shows now. */
 let drawn: api.Scan | null = null;
@@ -452,6 +493,7 @@ function render(): void {
   }
   ui.scan.textContent = t("scan");
   ui.scan.disabled = state.busy !== null;
+  ui.scan.hidden = state.tab === "files";
   ui.language.value = language();
   byId("language-label").textContent = `${t("language")} `;
   byId("theme-label").textContent = `${t("theme")} `;
@@ -537,6 +579,10 @@ ui.list.onkeydown = (event) => {
   else enterList(all[next]);
 };
 document.onkeydown = (event) => {
+  if (state.tab === "files") {
+    if (files.key(event)) event.preventDefault();
+    return;
+  }
   if (ui.confirm.open || state.tab !== "folders") return;
   if (event.ctrlKey && event.key.toLowerCase() === "f") {
     event.preventDefault();
@@ -548,6 +594,14 @@ document.onkeydown = (event) => {
     // Rendering may have removed the element that had the focus.
     if (document.activeElement === document.body) ui.graph.focus();
   }
+};
+// The side buttons of a mouse go back and forward.
+ui.views.files.onmouseup = (event) => {
+  if (event.button === 3) files.back();
+  else if (event.button === 4) files.forward();
+};
+window.onfocus = () => {
+  if (state.tab === "files") files.start();
 };
 ui.search.oninput = render;
 ui.status.onchange = render;

@@ -1,20 +1,40 @@
 //! Lists any folder of the home directory for the file browser.
+//!
+//! Every folder on the way is opened below the one before it, so a symbolic
+//! link that appears in between is not followed either.
 
-use std::ffi::OsString;
-use std::fs::{self, DirEntry};
-use std::path::{Component, Path};
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Component, Path, PathBuf};
 
-use crate::directory;
-use crate::model::ScanError;
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat};
+use rustix::io::Errno;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use crate::model::{Identity, ScanError};
+
+/// More entries are not counted. A page can show this number as "1000+".
+pub const MAX_COUNT: u64 = 1000;
+/// Counting stops after so many entries of all folders together.
+const MAX_COUNTED: u64 = 200_000;
+const FOLDER: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntryKind {
-    /// With the number of its entries, if it can be read.
+    /// With the number of its entries, at most [`MAX_COUNT`], if it is known.
     Folder(Option<u64>),
     /// With its size in bytes.
     File(u64),
-    /// A symbolic link. It is never followed.
-    Link,
+    /// A symbolic link with its target. It is never followed.
+    Link(OsString),
+    /// Another filesystem starts here. It may be a network that does not
+    /// answer, so nothing asks it for anything.
+    Mount,
     /// A socket, a pipe or a device, or something that cannot be examined.
     Other,
 }
@@ -23,42 +43,228 @@ pub enum EntryKind {
 pub struct Entry {
     pub name: OsString,
     pub kind: EntryKind,
+    /// Missing if the entry was not examined.
+    pub identity: Option<Identity>,
+    /// The permission bits.
+    pub mode: Option<u32>,
 }
 
 /// Lists the folder that `components` lead to, sorted by name. Fails if one of
-/// them is a symbolic link or not the plain name of a folder.
+/// them is a symbolic link, a mount point or not the plain name of a folder.
 pub fn list_folder(home: &Path, components: &[OsString]) -> Result<Vec<Entry>, ScanError> {
-    let mut path = home.to_owned();
-    for name in components {
-        path.push(name);
-        let mut parts = Path::new(name).components();
-        let plain = matches!(
-            (parts.next(), parts.next()),
-            (Some(Component::Normal(part)), None) if part == name
-        );
-        if !plain {
-            return Err(ScanError::NotADirectory(path));
-        }
-    }
-    // Unlike the scanned places, a folder that is gone is an error here.
-    fs::symlink_metadata(&path).map_err(|error| ScanError::Io(path, error))?;
-    let entries = directory::entries(home, components)?;
-    Ok(entries.iter().map(entry).collect())
+    let table = Path::new("/proc/self/mountinfo");
+    let text = fs::read(table).map_err(|error| ScanError::Io(table.to_owned(), error))?;
+    list_with_mounts(home, components, &mount_points(&text))
 }
 
-fn entry(entry: &DirEntry) -> Entry {
-    // This does not follow symbolic links.
-    let kind = match entry.metadata() {
-        Ok(metadata) if metadata.is_dir() => {
-            let count = fs::read_dir(entry.path()).map(|entries| entries.count() as u64);
-            EntryKind::Folder(count.ok())
+fn list_with_mounts(
+    home: &Path,
+    components: &[OsString],
+    mounts: &BTreeSet<PathBuf>,
+) -> Result<Vec<Entry>, ScanError> {
+    let (path, folder) = open_folder(home, components, mounts)?;
+    let failed = |error: Errno| ScanError::Io(path.clone(), error.into());
+    let mut names = names(&folder)
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .map_err(failed)?;
+    names.sort_unstable();
+    let mut budget = MAX_COUNTED;
+    Ok(names
+        .into_iter()
+        .map(|name| {
+            if mounts.contains(&path.join(&name)) {
+                return Entry {
+                    name,
+                    kind: EntryKind::Mount,
+                    identity: None,
+                    mode: None,
+                };
+            }
+            examine(&folder, name, &mut budget)
+        })
+        .collect())
+}
+
+fn open_folder(
+    home: &Path,
+    components: &[OsString],
+    mounts: &BTreeSet<PathBuf>,
+) -> Result<(PathBuf, OwnedFd), ScanError> {
+    let mut path = home.to_owned();
+    let mut folder = rustix::fs::open(home, FOLDER, Mode::empty())
+        .map_err(|error| ScanError::Io(path.clone(), error.into()))?;
+    for name in components {
+        path.push(name);
+        if !is_plain(name) || mounts.contains(&path) {
+            return Err(ScanError::NotADirectory(path));
         }
-        Ok(metadata) if metadata.is_file() => EntryKind::File(metadata.len()),
-        Ok(metadata) if metadata.is_symlink() => EntryKind::Link,
+        folder =
+            rustix::fs::openat(&folder, name, FOLDER, Mode::empty()).map_err(
+                |error| match error {
+                    Errno::LOOP | Errno::NOTDIR => ScanError::NotADirectory(path.clone()),
+                    error => ScanError::Io(path.clone(), error.into()),
+                },
+            )?;
+    }
+    Ok((path, folder))
+}
+
+/// Whether this is one name and not a path that leads somewhere else.
+fn is_plain(name: &OsStr) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!((parts.next(), parts.next()), (Some(Component::Normal(part)), None) if part == name)
+}
+
+fn names(folder: impl AsFd) -> Result<impl Iterator<Item = Result<OsString, Errno>>, Errno> {
+    Ok(Dir::read_from(folder)?.filter_map(|entry| match entry {
+        Ok(entry) => match entry.file_name().to_bytes() {
+            b"." | b".." => None,
+            name => Some(Ok(OsString::from_vec(name.to_owned()))),
+        },
+        Err(error) => Some(Err(error)),
+    }))
+}
+
+fn examine(folder: &OwnedFd, name: OsString, budget: &mut u64) -> Entry {
+    let Ok(stat) = rustix::fs::statat(folder, &name, AtFlags::SYMLINK_NOFOLLOW) else {
+        return Entry {
+            name,
+            kind: EntryKind::Other,
+            identity: None,
+            mode: None,
+        };
+    };
+    let kind = match FileType::from_raw_mode(stat.st_mode) {
+        FileType::Directory => EntryKind::Folder(count(folder, &name, budget)),
+        FileType::RegularFile => EntryKind::File(stat.st_size as _),
+        FileType::Symlink => rustix::fs::readlinkat(folder, &name, Vec::new())
+            .map_or(EntryKind::Other, |target| {
+                EntryKind::Link(OsString::from_vec(target.into_bytes()))
+            }),
         _ => EntryKind::Other,
     };
     Entry {
-        name: entry.file_name(),
+        name,
         kind,
+        identity: Some(identity(&stat)),
+        mode: Some(stat.st_mode & 0o7777),
+    }
+}
+
+fn identity(stat: &Stat) -> Identity {
+    Identity {
+        device: stat.st_dev as _,
+        inode: stat.st_ino as _,
+        modified: (stat.st_mtime as _, stat.st_mtime_nsec as _),
+    }
+}
+
+fn count(parent: &OwnedFd, name: &OsStr, budget: &mut u64) -> Option<u64> {
+    if *budget == 0 {
+        return None;
+    }
+    let folder = rustix::fs::openat(parent, name, FOLDER, Mode::empty()).ok()?;
+    let mut count = 0;
+    for entry in names(&folder).ok()? {
+        entry.ok()?;
+        count += 1;
+        *budget = budget.saturating_sub(1);
+        if count == MAX_COUNT || *budget == 0 {
+            break;
+        }
+    }
+    Some(count)
+}
+
+/// Reads the fifth field of each line of `/proc/self/mountinfo`.
+fn mount_points(text: &[u8]) -> BTreeSet<PathBuf> {
+    text.split(|&byte| byte == b'\n')
+        .filter_map(|line| line.split(|&byte| byte == b' ').nth(4))
+        .map(|field| PathBuf::from(OsString::from_vec(unescape(field))))
+        .collect()
+}
+
+/// The kernel writes a space, a tab, a line break and a backslash as `\040`
+/// and so on.
+fn unescape(field: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(field.len());
+    let mut rest = field;
+    while let Some((&byte, after)) = rest.split_first() {
+        let code = after.first_chunk::<3>().filter(|digits| {
+            byte == b'\\' && digits.iter().all(|digit| (b'0'..=b'7').contains(digit))
+        });
+        if let Some(digits) = code {
+            let value = digits
+                .iter()
+                .fold(0, |value, digit| value * 8 + u32::from(digit - b'0'));
+            bytes.push(value as u8);
+            rest = &after[3..];
+        } else {
+            bytes.push(byte);
+            rest = after;
+        }
+    }
+    bytes
+}
+
+/// The names that lead from the home directory to `path`.
+pub fn names_below(home: &Path, path: &Path) -> Option<Vec<OsString>> {
+    let below = path.strip_prefix(home).ok()?;
+    let names: Vec<_> = below.iter().map(OsStr::to_owned).collect();
+    names
+        .iter()
+        .all(|name| is_plain(name) && !name.as_bytes().is_empty())
+        .then_some(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_mount_points() {
+        let text = b"36 35 98:0 / /home/a rw - ext4 /dev/a rw\n\
+            37 36 0:50 / /home/a/my\\040disk\\134x rw shared:1 - fuse.sshfs host: rw\n";
+        let expected = ["/home/a", "/home/a/my disk\\x"].map(PathBuf::from);
+        assert_eq!(mount_points(text), BTreeSet::from(expected));
+        assert!(mount_points(b"").is_empty());
+    }
+
+    #[test]
+    fn does_not_touch_mount_points() {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .canonicalize()
+            .unwrap()
+            .join(format!("core-mounts-{}", std::process::id()));
+        fs::create_dir_all(home.join("disk/inner")).unwrap();
+        let mounts = BTreeSet::from([home.clone(), home.join("disk")]);
+
+        let entries = list_with_mounts(&home, &[], &mounts);
+        let inside = ["disk", "disk/inner"].map(|path| {
+            let names = names_below(&home, &home.join(path)).unwrap();
+            list_with_mounts(&home, &names, &mounts)
+        });
+        fs::remove_dir_all(&home).unwrap();
+
+        let entries = entries.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].kind, EntryKind::Mount);
+        assert_eq!(entries[0].identity, None);
+        for result in inside {
+            assert!(
+                matches!(result, Err(ScanError::NotADirectory(_))),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_stay_below_home() {
+        let below = |path| names_below(Path::new("/home/a"), Path::new(path));
+        assert_eq!(below("/home/a"), Some(Vec::new()));
+        assert_eq!(below("/home/a/b/c"), Some(vec!["b".into(), "c".into()]));
+        assert_eq!(below("/home/a/../b"), None);
+        assert_eq!(below("/home/ab"), None);
     }
 }

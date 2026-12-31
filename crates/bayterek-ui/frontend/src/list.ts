@@ -1,0 +1,137 @@
+// A list that can have many thousands of rows. Only the visible ones exist.
+
+import { el } from "./dom.js";
+
+export interface Row {
+  /** Position in the listing. */
+  index: number;
+  /** Builds the contents when the row becomes visible. */
+  fill: () => Node[];
+  className: string;
+}
+
+export interface ListActions {
+  select(index: number): void;
+  open(index: number): void;
+  /** The pointer is over this row. */
+  touch(index: number): void;
+}
+
+const ROW_HEIGHT = 34;
+const EXTRA_ROWS = 6;
+const DOUBLE_CLICK = 450;
+
+export class List {
+  private rows: Row[] = [];
+  private selected: number | null = null;
+  private clicked: { index: number; time: number } | null = null;
+  private readonly space = el("div", "space");
+
+  constructor(
+    private readonly element: HTMLElement,
+    private readonly actions: ListActions,
+  ) {
+    this.space.setAttribute("role", "presentation");
+    element.append(this.space);
+    element.onscroll = () => this.render();
+    new ResizeObserver(() => this.render()).observe(element);
+    const rowOf = (event: Event) => {
+      const row = (event.target as Element).closest<HTMLElement>("[data-index]");
+      return row ? Number(row.dataset.index) : null;
+    };
+    element.onclick = (event) => {
+      const index = rowOf(event);
+      if (index === null) return;
+      // Selecting draws the rows again, so the page sees no double click.
+      const twice = this.clicked?.index === index && event.timeStamp - this.clicked.time < DOUBLE_CLICK;
+      this.clicked = twice ? null : { index, time: event.timeStamp };
+      if (twice) actions.open(index);
+      else actions.select(index);
+    };
+    element.onpointerover = (event) => {
+      const index = rowOf(event);
+      if (index !== null) actions.touch(index);
+    };
+    element.onkeydown = (event) => this.key(event);
+  }
+
+  set(rows: Row[]): void {
+    this.rows = rows;
+    this.clicked = null;
+    this.space.style.height = `${rows.length * ROW_HEIGHT}px`;
+    this.render();
+  }
+
+  /** Marks a row and scrolls to it if it is not visible. */
+  select(index: number | null): void {
+    this.selected = index;
+    const position = this.position();
+    if (position >= 0) {
+      const top = position * ROW_HEIGHT;
+      const { scrollTop, clientHeight } = this.element;
+      if (top < scrollTop) this.element.scrollTop = top;
+      else if (top + ROW_HEIGHT > scrollTop + clientHeight) this.element.scrollTop = top + ROW_HEIGHT - clientHeight;
+    }
+    this.render();
+  }
+
+  scrollToTop(): void {
+    this.element.scrollTop = 0;
+  }
+
+  focus(): void {
+    this.element.focus();
+    if (this.position() < 0 && this.rows[0]) this.actions.select(this.rows[0].index);
+  }
+
+  private position(): number {
+    return this.rows.findIndex((row) => row.index === this.selected);
+  }
+
+  private render(): void {
+    const { scrollTop, clientHeight } = this.element;
+    const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - EXTRA_ROWS);
+    const last = Math.min(this.rows.length, Math.ceil((scrollTop + clientHeight) / ROW_HEIGHT) + EXTRA_ROWS);
+    this.space.replaceChildren(
+      ...this.rows.slice(first, last).map((row, offset) => {
+        const position = first + offset;
+        const element = el("div", `row ${row.className}`, ...row.fill());
+        element.id = `row-${row.index}`;
+        element.dataset.index = String(row.index);
+        element.setAttribute("role", "option");
+        element.setAttribute("aria-selected", String(row.index === this.selected));
+        element.setAttribute("aria-setsize", String(this.rows.length));
+        element.setAttribute("aria-posinset", String(position + 1));
+        element.style.top = `${position * ROW_HEIGHT}px`;
+        return element;
+      }),
+    );
+    // Screen readers read this row while the list itself has the focus.
+    if (this.position() >= 0) this.element.setAttribute("aria-activedescendant", `row-${this.selected}`);
+    else this.element.removeAttribute("aria-activedescendant");
+  }
+
+  private key(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    const at = this.position();
+    if (event.key === "Enter" && this.selected !== null && at >= 0) {
+      event.preventDefault();
+      this.actions.open(this.selected);
+      return;
+    }
+    const page = Math.max(1, Math.floor(this.element.clientHeight / ROW_HEIGHT) - 1);
+    const end = this.rows.length - 1;
+    const next = {
+      ArrowDown: at + 1,
+      ArrowUp: at < 0 ? end : at - 1,
+      PageDown: at + page,
+      PageUp: at - page,
+      Home: 0,
+      End: end,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const row = this.rows[Math.min(end, Math.max(0, next))];
+    if (row) this.actions.select(row.index);
+  }
+}

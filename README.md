@@ -7,6 +7,7 @@ It aims to answer one question, with evidence: *where did this file come from, a
 > and pacman packages.
 > `bayterek trash` moves one of them to the trash after you confirm, and
 > `bayterek restore` moves it back.
+> The desktop interface can do the same.
 
 ## Desktop interface
 

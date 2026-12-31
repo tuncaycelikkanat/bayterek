@@ -142,6 +142,6 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Korumalı yollar ve testleri
 - [x] Çöpe gönderme ve son kontrol
 - [x] Geri alma ve işlem günlüğü
-- [ ] Gerçek bir kalıntıyı çöpe gönderip geri alma denemesi
+- [x] Gerçek bir kalıntıyı çöpe gönderip geri alma denemesi
 
 Aşama 3 ve 4'ün görevleri, sıraları gelince yazılır.

@@ -55,10 +55,9 @@ it. The same entries are in a list on the left. It works like other file manager
 | --- | --- |
 | Double click, `Enter` | Opens a folder, or a file with its usual program |
 | `Ctrl` or `Shift` and a click, `Ctrl+A` | Selects several entries |
-| Drag a drop or a row onto a folder | Moves it there. Places and the path at the top work, too |
+| Drag a drop or a row onto a folder | Moves it there, or copies it with `Ctrl`. Places and the path at the top work, too |
 | `Space` | Shows a picture large |
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Copies or moves |
-| Drag onto a folder, with `Ctrl` | Moves, or copies |
 | `F2`, `Ctrl+Shift+N`, `Delete` | Renames, makes a folder, moves to the trash |
 | `Ctrl+Z` | Takes the last action back |
 | `Alt+Left`, `Alt+Right`, `Alt+Up` | Back, forward, one folder up |

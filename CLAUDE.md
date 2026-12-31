@@ -116,8 +116,8 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 **Aşama 0**
 
 - [x] Lisans seçimi: GPL-3.0-or-later
-- [ ] Git deposu ve Cargo workspace iskeleti
-- [ ] CI: biçim, lint, test
+- [x] Git deposu ve Cargo workspace iskeleti
+- [ ] CI: biçim, lint, test, lisans (dosya hazır, GitHub'da henüz çalıştırılmadı)
 
 **Aşama 1**
 

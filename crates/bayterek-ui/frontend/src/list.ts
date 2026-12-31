@@ -10,8 +10,14 @@ export interface Row {
   className: string;
 }
 
+/** What a click or a key does with the entries that were chosen before. */
+export type SelectMode = "only" | "add" | "range";
+
+export const modeOf = (event: MouseEvent | KeyboardEvent): SelectMode =>
+  event.shiftKey ? "range" : event.ctrlKey ? "add" : "only";
+
 export interface ListActions {
-  select(index: number): void;
+  select(index: number, mode?: SelectMode): void;
   open(index: number): void;
   /** The right button, on a row or below them. */
   menu(index: number | null, x: number, y: number): void;
@@ -25,6 +31,7 @@ const DOUBLE_CLICK = 450;
 
 export class List {
   private rows: Row[] = [];
+  private chosen: ReadonlySet<number> = new Set();
   private selected: number | null = null;
   private clicked: { index: number; time: number } | null = null;
   private readonly space = el("div", "space");
@@ -34,6 +41,7 @@ export class List {
     private readonly actions: ListActions,
   ) {
     this.space.setAttribute("role", "presentation");
+    element.setAttribute("aria-multiselectable", "true");
     element.append(this.space);
     element.onscroll = () => this.render();
     new ResizeObserver(() => this.render()).observe(element);
@@ -45,10 +53,11 @@ export class List {
       const index = rowOf(event);
       if (index === null) return;
       // Selecting draws the rows again, so the page sees no double click.
-      const twice = this.clicked?.index === index && event.timeStamp - this.clicked.time < DOUBLE_CLICK;
+      const mode = modeOf(event);
+      const twice = mode === "only" && this.clicked?.index === index && event.timeStamp - this.clicked.time < DOUBLE_CLICK;
       this.clicked = twice ? null : { index, time: event.timeStamp };
       if (twice) actions.open(index);
-      else actions.select(index);
+      else actions.select(index, mode);
     };
     element.oncontextmenu = (event) => {
       event.preventDefault();
@@ -68,9 +77,10 @@ export class List {
     this.render();
   }
 
-  /** Marks a row and scrolls to it if it is not visible. */
-  select(index: number | null): void {
-    this.selected = index;
+  /** Marks the chosen rows and scrolls to the selected one. */
+  select(chosen: ReadonlySet<number>, selected: number | null): void {
+    this.chosen = chosen;
+    this.selected = selected;
     const position = this.position();
     if (position >= 0) {
       const top = position * ROW_HEIGHT;
@@ -83,7 +93,7 @@ export class List {
 
   /** Where a menu for the selected row belongs. */
   menuPlace(): { x: number; y: number } {
-    const row = this.space.querySelector('[aria-selected="true"]') ?? this.element;
+    const row = this.space.querySelector(`#row-${this.selected}`) ?? this.element;
     const { left, top } = row.getBoundingClientRect();
     return { x: left + 40, y: top + ROW_HEIGHT };
   }
@@ -112,7 +122,7 @@ export class List {
         element.id = `row-${row.index}`;
         element.dataset.index = String(row.index);
         element.setAttribute("role", "option");
-        element.setAttribute("aria-selected", String(row.index === this.selected));
+        element.setAttribute("aria-selected", String(this.chosen.has(row.index)));
         element.setAttribute("aria-setsize", String(this.rows.length));
         element.setAttribute("aria-posinset", String(position + 1));
         element.style.top = `${position * ROW_HEIGHT}px`;
@@ -126,6 +136,7 @@ export class List {
 
   private key(event: KeyboardEvent): void {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
+    const mode = modeOf(event);
     const at = this.position();
     if (event.key === "Enter" && this.selected !== null && at >= 0) {
       event.preventDefault();
@@ -145,6 +156,6 @@ export class List {
     if (next === undefined) return;
     event.preventDefault();
     const row = this.rows[Math.min(end, Math.max(0, next))];
-    if (row) this.actions.select(row.index);
+    if (row) this.actions.select(row.index, mode);
   }
 }

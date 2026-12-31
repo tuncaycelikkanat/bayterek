@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -144,11 +144,7 @@ pub(crate) struct Rules {
 impl Rules {
     pub(crate) fn load(home: &Path) -> Result<Self, Failure> {
         let mounts = bayterek_core::read_mount_points()?;
-        let user_dirs = match fs::read(home.join(USER_DIRS[0]).join(USER_DIRS[1])) {
-            Ok(text) => user_dirs(home, &text),
-            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error.into()),
-        };
+        let user_dirs = user_folders(home)?;
         let mut rules = Self::new(home, &mounts, &user_dirs);
         // Any of them can be a link, for example into a folder for dotfiles.
         let real = |path: &PathBuf| {
@@ -183,6 +179,32 @@ impl Rules {
     /// Whether entries may come into this folder or leave it.
     pub(crate) fn check_folder(&self, folder: &[OsString]) -> Result<(), Failure> {
         self.check_inside(&folder.iter().collect::<PathBuf>())
+    }
+
+    /// Tells for each entry of a folder whether it must stay.
+    pub(crate) fn locked<'a>(
+        &self,
+        folder: &[OsString],
+        names: impl Iterator<Item = &'a OsStr>,
+    ) -> Vec<bool> {
+        let is_closed = self.check_folder(folder).is_err();
+        let folder: PathBuf = folder.iter().collect();
+        let below = |path: &Path, folder: &Path| {
+            let rest = path.strip_prefix(folder).ok()?;
+            rest.iter().next().map(OsStr::to_owned)
+        };
+        let small = lowercase(&folder);
+        let fixed = self.fixed.iter().chain(&self.closed);
+        let fixed: BTreeSet<_> = fixed.filter_map(|path| below(path, &small)).collect();
+        let mounts = self.mounts.iter();
+        let mounts: BTreeSet<_> = mounts.filter_map(|path| below(path, &folder)).collect();
+        names
+            .map(|name| {
+                is_closed
+                    || mounts.contains(name)
+                    || fixed.contains(lowercase(Path::new(name)).as_os_str())
+            })
+            .collect()
     }
 
     /// Whether something new may be made here.
@@ -221,6 +243,16 @@ impl Rules {
             return Err(PathError::Protected.into());
         }
         Ok(())
+    }
+}
+
+/// The folders of the user, like the one for downloads, relative to the home
+/// directory. They are in the order of `user-dirs.dirs`, and may not exist.
+pub fn user_folders(home: &Path) -> io::Result<Vec<PathBuf>> {
+    match fs::read(home.join(USER_DIRS[0]).join(USER_DIRS[1])) {
+        Ok(text) => Ok(user_dirs(home, &text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
     }
 }
 
@@ -349,6 +381,40 @@ mod tests {
         for path in ["", "../user2/x", "Documents/../.ssh"] {
             let result = entry(path);
             assert_eq!(result, Err(Failure::Path(PathError::NotAllowed)), "{path}");
+        }
+    }
+
+    #[test]
+    fn tells_which_entries_must_stay() {
+        for folder in ["", ".config", ".local/share", ".ssh", "Media", "Disks", "a"] {
+            let folder: Vec<_> = Path::new(folder).iter().map(OsStr::to_owned).collect();
+            let names = [
+                "a",
+                "a \"b\"",
+                ".SSH",
+                ".config",
+                "Müzik",
+                "Disks",
+                "usb",
+                "keyrings",
+                "dconf",
+                "Autostart",
+                "x.txt",
+            ]
+            .map(OsStr::new);
+            let expected: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    rules()
+                        .check_entry(&Place::new(&folder, name).unwrap())
+                        .is_err()
+                })
+                .collect();
+            assert_eq!(
+                rules().locked(&folder, names.into_iter()),
+                expected,
+                "{folder:?}"
+            );
         }
     }
 

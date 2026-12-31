@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bayterek_app::{App, AppError, OpenError, Problem, Scan, Source};
 use bayterek_core::{
     Confidence, Entry, EntryKind, Evidence, FileEvidence, Folder, KnownWriter, Leftover, Origin,
-    ScanError, SkipReason, Usage,
+    ScanError, SkipReason, Usage, names_below,
 };
 use bayterek_providers::ProviderError;
 use bayterek_safety::{Action, ActionKind, ActionState, Change, ChangeKind, Failure};
@@ -106,6 +106,8 @@ pub struct EntryView {
     mode: Option<u32>,
     /// Where a symbolic link leads to.
     target: Option<String>,
+    /// It must stay where it is.
+    locked: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -135,6 +137,8 @@ pub struct ChangedView {
     pub id: i64,
     /// The name of the entry after the change.
     name: String,
+    /// The names that lead to its folder, if the page cannot know them.
+    folder: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -390,7 +394,7 @@ impl From<AppError> for ErrorView {
 
 /// Shows bytes that are not text as `\xFF`, so that two names never look the
 /// same because of them.
-fn text(name: &OsStr) -> String {
+pub fn text(name: &OsStr) -> String {
     let mut text = String::new();
     for chunk in name.as_bytes().utf8_chunks() {
         text.push_str(chunk.valid());
@@ -402,11 +406,15 @@ fn text(name: &OsStr) -> String {
 }
 
 impl ListingView {
-    pub fn new(listing: u32, folder: &[OsString], entries: &[Entry]) -> Self {
+    pub fn new(listing: u32, folder: &[OsString], entries: &[Entry], locked: &[bool]) -> Self {
         Self {
             listing,
             folder: folder.iter().map(|name| text(name)).collect(),
-            entries: entries.iter().map(EntryView::new).collect(),
+            entries: entries
+                .iter()
+                .zip(locked)
+                .map(|(entry, &locked)| EntryView::new(entry, locked))
+                .collect(),
             can_back: false,
             can_forward: false,
         }
@@ -414,7 +422,7 @@ impl ListingView {
 }
 
 impl EntryView {
-    fn new(entry: &Entry) -> Self {
+    fn new(entry: &Entry, locked: bool) -> Self {
         let mut target = None;
         let (kind, size) = match &entry.kind {
             EntryKind::Folder(count) => ("folder", *count),
@@ -433,6 +441,7 @@ impl EntryView {
             modified: entry.identity.map(|identity| identity.modified.0),
             mode: entry.mode,
             target,
+            locked,
         }
     }
 }
@@ -442,21 +451,29 @@ impl ChangedView {
         Self {
             id,
             name: text(name.as_ref()),
+            folder: None,
         }
     }
 
-    pub fn of(change: &Change) -> Self {
+    pub fn of(home: &Path, change: &Change) -> Self {
         let path = match &change.kind {
             ChangeKind::Move(destination) => destination,
             _ => &change.path,
         };
-        Self::new(change.id, path.file_name().unwrap_or_default())
+        let folder = path.parent().and_then(|folder| names_below(home, folder));
+        Self {
+            folder: folder.map(|names| names.iter().map(|name| text(name)).collect()),
+            ..Self::new(change.id, path.file_name().unwrap_or_default())
+        }
     }
 }
 
 impl ChangeView {
-    pub fn new(change: &Change) -> Self {
-        let path = |path: &Path| text(path.as_os_str());
+    pub fn new(home: &Path, change: &Change) -> Self {
+        let path = |path: &Path| match path.strip_prefix(home) {
+            Ok(relative) => format!("~/{}", text(relative.as_os_str())),
+            Err(_) => text(path.as_os_str()),
+        };
         let (state, code, detail) = state_text(&change.state);
         let (kind, destination) = match &change.kind {
             ChangeKind::Create => ("create", None),

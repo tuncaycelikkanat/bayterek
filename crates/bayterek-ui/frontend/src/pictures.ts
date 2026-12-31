@@ -14,7 +14,9 @@ const TYPES: Record<string, string> = {
 /** A small file can hold a picture that needs gigabytes. */
 const MAX_PIXELS = 60_000_000;
 const MAX_BYTES = 24 * 1024 * 1024;
-const MAX_KEPT = 300;
+/** How many are kept. */
+const MAX_SMALL = 400;
+const MAX_LARGE = 12;
 /** Pixels on each side. */
 export const SMALL = 128;
 const LARGE = 520;
@@ -24,7 +26,8 @@ const typeOf = (entry: api.Entry) => TYPES[/\.([^.]+)$/.exec(entry.name)?.[1]?.t
 export const hasPicture = (entry: api.Entry) =>
   entry.kind === "file" && typeOf(entry) !== undefined && entry.size !== null && entry.size > 0 && entry.size <= MAX_BYTES;
 
-const kept = new Map<string, HTMLCanvasElement | null>();
+const keptSmall = new Map<string, HTMLCanvasElement | null>();
+const keptLarge = new Map<string, HTMLCanvasElement | null>();
 let last: Promise<unknown> = Promise.resolve();
 
 /** Reads the number of pixels from the start of the file. Null if unknown. */
@@ -59,8 +62,7 @@ function pixelsOf(bytes: ArrayBuffer): number | null {
   return null;
 }
 
-async function decode(listing: number, index: number, entry: api.Entry, large: boolean): Promise<HTMLCanvasElement> {
-  const bytes = await api.picture(listing, index);
+async function decode(bytes: ArrayBuffer, entry: api.Entry, large: boolean): Promise<HTMLCanvasElement> {
   const pixels = pixelsOf(bytes);
   if (pixels === null || pixels > MAX_PIXELS) throw new Error("no usable size");
   const picture = await createImageBitmap(new Blob([bytes], { type: typeOf(entry)! }));
@@ -86,27 +88,29 @@ async function decode(listing: number, index: number, entry: api.Entry, large: b
  */
 export function loadPicture(
   folder: string,
-  listing: number,
-  index: number,
   entry: api.Entry,
   large: boolean,
   wanted: () => boolean,
+  read: () => Promise<ArrayBuffer>,
 ): Promise<HTMLCanvasElement | null> {
-  const key = `${large}/${folder}/${entry.name}/${entry.modified}/${entry.size}`;
+  const kept = large ? keptLarge : keptSmall;
+  const limit = large ? MAX_LARGE : MAX_SMALL;
+  const key = `${folder}/${entry.name}/${entry.modified}/${entry.size}`;
   const known = kept.get(key);
   if (known !== undefined) return Promise.resolve(known);
   const work = last.then(async () => {
-    if (!wanted()) return null;
+    const known = kept.get(key);
+    if (known !== undefined || !wanted()) return known ?? null;
     let picture: HTMLCanvasElement | null = null;
     try {
-      picture = await decode(listing, index, entry, large);
+      picture = await decode(await read(), entry, large);
     } catch (error) {
       // An old listing says nothing about the file itself.
       if ((error as Partial<api.Failure>).code === "stale-listing") return null;
     }
     kept.set(key, picture);
     const oldest = kept.keys().next();
-    if (kept.size > MAX_KEPT && !oldest.done) kept.delete(oldest.value);
+    if (kept.size > limit && !oldest.done) kept.delete(oldest.value);
     return picture;
   });
   last = work;

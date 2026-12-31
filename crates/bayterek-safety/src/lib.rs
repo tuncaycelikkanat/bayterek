@@ -14,7 +14,8 @@ mod store;
 
 pub use changes::{Change, ChangeKind};
 pub use failure::Failure;
-pub use files::Seen;
+pub use files::{Seen, locked};
 pub use journal::{Action, ActionKind, ActionState};
+pub use place::user_folders;
 pub use protected::{PathError, Target, check_path};
 pub use store::{Store, changes, history};

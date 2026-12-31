@@ -50,14 +50,15 @@
     </main>
     <main id="files" hidden>
       <div id="files-bar">
-        <button id="files-back" type="button">←</button>
-        <button id="files-forward" type="button">→</button>
-        <button id="files-up" type="button">↑</button>
+        <button id="files-back" type="button"></button>
+        <button id="files-forward" type="button"></button>
+        <button id="files-up" type="button"></button>
         <nav id="files-path" class="card"></nav>
         <input id="files-search" type="search" autocomplete="off" spellcheck="false" />
-        <label><input id="files-hidden" type="checkbox" /> <span id="files-hidden-label"></span></label>
+        <button id="files-hidden" type="button" aria-pressed="false"></button>
       </div>
       <div id="files-side" class="card">
+        <nav id="files-places"></nav>
         <div id="files-order">
           <label><span id="files-sort-label"></span> <select id="files-sort"></select></label>
           <button id="files-direction" type="button"></button>
@@ -72,6 +73,7 @@
       <section id="files-detail" class="card"></section>
       <div id="files-notes">
         <p id="files-note" role="status"></p>
+        <p id="files-spoken" class="spoken" aria-live="polite"></p>
         <ul id="files-legend"></ul>
       </div>
     </main>

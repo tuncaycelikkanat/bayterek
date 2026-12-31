@@ -28,6 +28,15 @@ pub struct Seen<'a> {
     pub identity: Option<&'a Identity>,
 }
 
+/// Tells for each entry of a folder whether [`Store`] would refuse to move it.
+pub fn locked<'a>(
+    home: &Path,
+    folder: &[OsString],
+    names: impl Iterator<Item = &'a OsStr>,
+) -> Result<Vec<bool>, Failure> {
+    Ok(Rules::load(home)?.locked(folder, names))
+}
+
 /// How to recognize an entry right before it moves.
 #[derive(Clone, Copy)]
 enum Expected<'a> {

@@ -28,6 +28,8 @@ export interface Strand {
   from: Drop;
   to: Drop;
   alpha: number;
+  /** Mostly only the part near the second drop shows. */
+  quiet: boolean;
 }
 
 export interface Backdrop {
@@ -118,6 +120,8 @@ void main() {
   float inside = 1.0 - smoothstep(wide - 0.7, wide + 0.7, abs(v_point.y));
   // Inside the first drop, all strands together would look like a star.
   float alpha = inside * v_color.a * smoothstep(0.7, 0.95, v_point.x / max(v_shape.x, 0.01));
+  float gap = v_shape.w - v_point.x - v_shape.y;
+  alpha *= mix(1.0, max(0.3, 1.0 - smoothstep(0.4, 1.5, gap / v_shape.y)), v_shape.z);
   // Round like a jet of water: dark edges and a bright line on the lit side.
   float across = clamp(v_point.y / max(wide, 0.01), -1.0, 1.0);
   vec3 tone = mix(v_start, v_color.rgb, smoothstep(0.0, 0.6, v_point.x / v_shape.w));
@@ -355,9 +359,9 @@ export class Water {
     use(this.strand);
     instances(
       this.strand,
-      strands.flatMap(({ from, to, alpha }) => [
+      strands.flatMap(({ from, to, alpha, quiet }) => [
         ...[from.x, from.y, to.x, to.y],
-        ...[from.radius, to.radius, 0, 0],
+        ...[from.radius, to.radius, Number(quiet), 0],
         ...[...to.color, alpha],
         ...[...from.color, 0],
       ]),

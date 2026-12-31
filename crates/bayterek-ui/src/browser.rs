@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use bayterek_app::App;
 use bayterek_core::{Entry, EntryKind, names_below};
 
-use crate::view::{ChangedView, ErrorView, ListingView};
+use crate::view::{ChangedView, ErrorView, ListingView, text};
 
 const MAX_VISITS: usize = 200;
 const MAX_PICTURE: u64 = 24 * 1024 * 1024;
@@ -23,11 +23,13 @@ struct State {
     /// Grows with every request. The page uses it to name a listing.
     number: u32,
     shown: Shown,
+    /// What [`Browser::places`] returned.
+    places: Vec<Folder>,
     /// Visited folders, and the position of the one that is shown.
     visits: Vec<Folder>,
     position: usize,
-    /// An entry that should move, with its folder.
-    cut: Option<(Folder, Entry)>,
+    /// Entries that should move, with their folder.
+    cut: Vec<Option<(Folder, Entry)>>,
 }
 
 /// The names that lead from the home directory to a folder.
@@ -97,6 +99,25 @@ impl Browser {
     pub fn open_path(&self, path: &Path) -> Result<ListingView, ErrorView> {
         let app = App::from_env()?;
         let folder = names_below(app.home(), path).ok_or_else(|| ErrorView::new("not-a-folder"))?;
+        self.visit(folder)
+    }
+
+    /// The names of the folders for downloads, pictures and so on.
+    pub fn places(&self) -> Result<Vec<String>, ErrorView> {
+        let places = App::from_env()?.places();
+        let names = places.iter().filter_map(|place| place.last());
+        let names = names.map(|name| text(name)).collect();
+        self.lock().places = places;
+        Ok(names)
+    }
+
+    /// Opens the folder with this position in [`Self::places`].
+    pub fn open_place(&self, place: usize) -> Result<ListingView, ErrorView> {
+        let folder = self.lock().places.get(place).cloned();
+        self.visit(folder.ok_or_else(|| ErrorView::new("not-a-folder"))?)
+    }
+
+    fn visit(&self, folder: Folder) -> Result<ListingView, ErrorView> {
         let state = self.lock();
         let position = if state.visits.is_empty() {
             0
@@ -153,20 +174,24 @@ impl Browser {
         Ok(ChangedView::new(id, name))
     }
 
-    /// Remembers an entry for [`Self::paste`]. Nothing moves yet.
-    pub fn cut(&self, listing: u32, item: usize) -> Result<(), ErrorView> {
-        let cut = self.entry(listing, item)?;
-        self.lock().cut = Some(cut);
+    /// Remembers entries for [`Self::paste`]. Nothing moves yet.
+    pub fn cut(&self, listing: u32, items: &[usize]) -> Result<(), ErrorView> {
+        let cut = items.iter().map(|&item| self.entry(listing, item));
+        let cut = cut.collect::<Result<Vec<_>, _>>()?;
+        self.lock().cut = cut.into_iter().map(Some).collect();
         Ok(())
     }
 
-    /// Moves the entry of the last [`Self::cut`] into the shown folder.
-    pub fn paste(&self, listing: u32) -> Result<ChangedView, ErrorView> {
+    /// Moves the entry with this position in the last [`Self::cut`] into the
+    /// shown folder. That works once.
+    pub fn paste(&self, listing: u32, position: usize) -> Result<ChangedView, ErrorView> {
         let (to, _) = self.optional_entry(listing, None)?;
-        let cut = self.lock().cut.clone();
+        let cut = self.lock().cut.get(position).cloned().flatten();
         let (folder, entry) = cut.ok_or_else(|| ErrorView::new("nothing-cut"))?;
         let id = App::from_env()?.move_entry(&folder, &entry, &to)?;
-        self.lock().cut = None;
+        if let Some(cut) = self.lock().cut.get_mut(position) {
+            *cut = None;
+        }
         Ok(ChangedView::new(id, &entry.name))
     }
 
@@ -229,14 +254,18 @@ impl Browser {
             state.number = state.number.wrapping_add(1);
             state.number
         };
-        let result = App::from_env()?.list_folder(&folder);
+        let app = App::from_env()?;
+        let result = app.list_folder(&folder).map(|entries| {
+            let locked = app.locked(&folder, &entries);
+            (entries, locked)
+        });
         let mut state = self.lock();
         if state.number != request {
             // The user went somewhere else in the meantime.
             return Err(ErrorView::new("superseded"));
         }
-        let entries = match result {
-            Ok(entries) => entries,
+        let (entries, locked) = match result {
+            Ok(result) => result,
             Err(error) => {
                 // Going back must not fail at the same folder again and again.
                 if keep && position != state.position && position < state.visits.len() {
@@ -262,7 +291,7 @@ impl Browser {
             number: request,
             entries,
         };
-        let mut view = ListingView::new(request, &folder, &state.shown.entries);
+        let mut view = ListingView::new(request, &folder, &state.shown.entries, &locked);
         view.can_back = state.position > 0;
         view.can_forward = state.position + 1 < state.visits.len();
         Ok(view)
@@ -446,7 +475,7 @@ mod tests {
         let folder = look("folder").1;
         assert_eq!(code(browser.discard(listing, note)), Some("stale-listing"));
         let (listing, _) = look("note");
-        assert_eq!(code(browser.paste(listing)), Some("nothing-cut"));
+        assert_eq!(code(browser.paste(listing, 0)), Some("nothing-cut"));
         assert_eq!(
             code(browser.put_into(listing, note, note)),
             Some("not-a-folder")
@@ -473,13 +502,13 @@ mod tests {
         let renamed = browser.rename(listing, note, "yazı").unwrap();
         undo(renamed.id);
         let (listing, note) = look("note");
-        browser.cut(listing, note).unwrap();
+        browser.cut(listing, &[note]).unwrap();
         browser.create_folder(listing, "new").unwrap();
         let (listing, new) = look("new");
         let inside = browser.go(Step::Into { listing, item: new }).unwrap();
-        browser.paste(inside.listing).unwrap();
+        browser.paste(inside.listing, 0).unwrap();
         assert_eq!(fs::read(home.join("new/note")).unwrap(), b"text");
-        assert_eq!(code(browser.paste(inside.listing)), Some("nothing-cut"));
+        assert_eq!(code(browser.paste(inside.listing, 0)), Some("nothing-cut"));
 
         browser.go(Step::Up { depth: 0 }).unwrap();
         let (listing, new) = look("new");

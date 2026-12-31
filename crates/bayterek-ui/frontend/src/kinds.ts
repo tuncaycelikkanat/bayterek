@@ -41,15 +41,34 @@ export const ICONS = Object.fromEntries(
   KINDS.map((kind) => [kind, new Path2D(OUTLINES[kind])]),
 ) as Record<EntryKind, Path2D>;
 
+/** Icons for buttons. */
+const SIGNS = {
+  back: "M15 5l-7 7 7 7",
+  forward: "M9 5l7 7-7 7",
+  up: "M5 13l7-7 7 7M12 6.5v12.5",
+  eye: "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  home: "M4 11.5l8-7 8 7M6 10v9h12v-9",
+};
+
+export function sign(name: keyof typeof SIGNS): SVGElement {
+  return outline(SIGNS[name]);
+}
+
 /** The same icon for the page. */
 export function icon(kind: EntryKind): SVGElement {
+  const svg = outline(OUTLINES[kind]);
+  svg.classList.add(kind);
+  return svg;
+}
+
+function outline(way: string): SVGElement {
   const space = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(space, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
-  svg.classList.add("icon", kind);
+  svg.classList.add("icon");
   const path = document.createElementNS(space, "path");
-  path.setAttribute("d", OUTLINES[kind]);
+  path.setAttribute("d", way);
   svg.append(path);
   return svg;
 }

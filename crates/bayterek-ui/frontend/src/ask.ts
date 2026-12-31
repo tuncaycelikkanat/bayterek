@@ -40,6 +40,8 @@ export function ask(question: Question): Promise<string | null> {
     input.setAttribute("aria-labelledby", "ask-title");
     form.append(input, problem);
   }
+  // The field may have dropped characters, which is no wish of the user.
+  const start = input.value;
   form.append(el("div", "actions", no, yes));
   const check = () => {
     const text = question.value === undefined ? null : (question.check?.(input.value) ?? null);
@@ -55,7 +57,7 @@ export function ask(question: Question): Promise<string | null> {
     form.onsubmit = (event) => {
       event.preventDefault();
       if (yes.disabled) return;
-      answer = input.value;
+      answer = question.value && input.value === start ? null : input.value;
       dialog.close();
     };
     no.onclick = () => dialog.close();

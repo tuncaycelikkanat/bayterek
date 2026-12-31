@@ -104,6 +104,8 @@ export interface Entry {
   mode: number | null;
   /** Where a symbolic link leads to. */
   target: string | null;
+  /** It must stay where it is. */
+  locked: boolean;
 }
 
 export interface Listing {
@@ -117,6 +119,9 @@ export interface Listing {
 
 export const openFolder = (listing: number, item: number) => invoke<Listing>("open_folder", { listing, item });
 export const openParent = (depth: number) => invoke<Listing>("open_parent", { depth });
+/** The names of the folders for downloads, pictures and so on. */
+export const places = () => invoke<string[]>("places");
+export const openPlace = (place: number) => invoke<Listing>("open_place", { place });
 export const goBack = () => invoke<Listing>("go_back");
 export const goForward = () => invoke<Listing>("go_forward");
 export const refresh = () => invoke<Listing>("refresh");
@@ -132,6 +137,8 @@ export interface Changed {
   id: number;
   /** The name of the entry now. */
   name: string;
+  /** The names that lead to its folder. Only an undo tells them. */
+  folder: string[] | null;
 }
 
 export interface Change {
@@ -151,8 +158,8 @@ export interface Change {
 export const createFolder = (listing: number, name: string) => invoke<Changed>("create_folder", { listing, name });
 export const rename = (listing: number, item: number, name: string) =>
   invoke<Changed>("rename", { listing, item, name });
-export const cut = (listing: number, item: number) => invoke<null>("cut", { listing, item });
-export const paste = (listing: number) => invoke<Changed>("paste", { listing });
+export const cut = (listing: number, items: number[]) => invoke<null>("cut", { listing, items });
+export const paste = (listing: number, position: number) => invoke<Changed>("paste", { listing, position });
 export const putInto = (listing: number, item: number, into: number) =>
   invoke<Changed>("put_into", { listing, item, into });
 export const discard = (listing: number, item: number) => invoke<Changed>("discard", { listing, item });

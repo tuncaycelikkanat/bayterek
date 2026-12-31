@@ -44,7 +44,7 @@ const state = {
 };
 
 function failureText(error: unknown): string {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
+  if (typeof error !== "object" || error === null || typeof (error as Partial<api.Failure>).code !== "string") {
     return `${t("error.unknown")} ${visible(String(error))}`;
   }
   const { code, detail } = error as api.Failure;
@@ -468,7 +468,7 @@ function explain(names: string[]): Child[] {
       button,
     ];
   }
-  return [head, el("p", "muted note", t("files.origin.none"))];
+  return [];
 }
 
 /** Opens a scanned folder in the file browser. */

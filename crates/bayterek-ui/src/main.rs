@@ -65,6 +65,19 @@ async fn open_folder(
 }
 
 #[tauri::command]
+async fn places(browser: State<'_, Arc<Browser>>) -> Result<Vec<String>, ErrorView> {
+    browse(&browser, |browser| browser.places()).await
+}
+
+#[tauri::command]
+async fn open_place(
+    browser: State<'_, Arc<Browser>>,
+    place: usize,
+) -> Result<ListingView, ErrorView> {
+    browse(&browser, move |browser| browser.open_place(place)).await
+}
+
+#[tauri::command]
 async fn open_parent(
     browser: State<'_, Arc<Browser>>,
     depth: usize,
@@ -150,13 +163,21 @@ async fn rename(
 }
 
 #[tauri::command]
-async fn cut(browser: State<'_, Arc<Browser>>, listing: u32, item: usize) -> Result<(), ErrorView> {
-    browse(&browser, move |browser| browser.cut(listing, item)).await
+async fn cut(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    items: Vec<usize>,
+) -> Result<(), ErrorView> {
+    browse(&browser, move |browser| browser.cut(listing, &items)).await
 }
 
 #[tauri::command]
-async fn paste(browser: State<'_, Arc<Browser>>, listing: u32) -> Result<ChangedView, ErrorView> {
-    browse(&browser, move |browser| browser.paste(listing)).await
+async fn paste(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    position: usize,
+) -> Result<ChangedView, ErrorView> {
+    browse(&browser, move |browser| browser.paste(listing, position)).await
 }
 
 #[tauri::command]
@@ -183,14 +204,17 @@ async fn discard(
 
 #[tauri::command(async)]
 fn undo(id: i64) -> Result<ChangedView, ErrorView> {
-    let change = App::from_env()?.undo(id)?;
-    Ok(ChangedView::of(&change))
+    let app = App::from_env()?;
+    let change = app.undo(id)?;
+    Ok(ChangedView::of(app.home(), &change))
 }
 
 #[tauri::command(async)]
 fn changes() -> Result<Vec<ChangeView>, ErrorView> {
-    let changes = App::from_env()?.changes()?;
-    Ok(changes.iter().map(ChangeView::new).collect())
+    let app = App::from_env()?;
+    let changes = app.changes()?;
+    let view = |change| ChangeView::new(app.home(), change);
+    Ok(changes.iter().map(view).collect())
 }
 
 /// Opens a folder of the last scan in the file browser.
@@ -222,6 +246,8 @@ fn main() -> ExitCode {
             restore,
             open_folder,
             open_parent,
+            places,
+            open_place,
             go_back,
             go_forward,
             refresh,

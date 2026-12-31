@@ -9,7 +9,7 @@ mod scan;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use bayterek_core::{Entry, Leftover, ReadError, ScanError};
+use bayterek_core::{Entry, Leftover, ReadError, ScanError, names_below};
 use bayterek_safety::{Action, Change, ChangeKind, Failure, Seen, Store, check_path};
 
 pub use open::OpenError;
@@ -63,6 +63,31 @@ impl App {
     /// it from the home directory.
     pub fn list_folder(&self, folder: &[OsString]) -> Result<Vec<Entry>, ScanError> {
         bayterek_core::list_folder(&self.home, folder)
+    }
+
+    /// The folders of the user that exist, like the one for downloads. Links
+    /// are left out, because they cannot be opened.
+    pub fn places(&self) -> Vec<Vec<OsString>> {
+        let mut places = Vec::new();
+        for path in bayterek_safety::user_folders(&self.home).unwrap_or_default() {
+            let metadata = self.home.join(&path).symlink_metadata();
+            let place = names_below(&self.home, &self.home.join(&path));
+            if let Some(place) = place
+                && metadata.is_ok_and(|metadata| metadata.is_dir())
+                && !places.contains(&place)
+            {
+                places.push(place);
+            }
+        }
+        places
+    }
+
+    /// Tells for each listed entry whether it must stay where it is.
+    pub fn locked(&self, folder: &[OsString], entries: &[Entry]) -> Vec<bool> {
+        let names = entries.iter().map(|entry| entry.name.as_os_str());
+        // If the rules cannot be read, every change fails anyway.
+        bayterek_safety::locked(&self.home, folder, names)
+            .unwrap_or_else(|_| vec![true; entries.len()])
     }
 
     /// Opens a listed file with the default program. Refuses programs.

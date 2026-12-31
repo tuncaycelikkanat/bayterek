@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use bayterek_core::{
-    Evidence, Origin, PackageState, Programs, ScanError, ScanResult, SkipReason, scan_pacman,
+    Evidence, FileEvidence, KnownFiles, Origin, PackageFile, PackageState, Programs, ScanError,
+    ScanResult, SkipReason, scan_pacman,
 };
 
 /// A fake home directory that is removed when dropped.
@@ -46,6 +47,7 @@ impl Home {
                 .collect::<BTreeMap<_, _>>(),
             provided: BTreeSet::new(),
             programs: Programs::default(),
+            files: KnownFiles::default(),
         }
     }
 
@@ -263,4 +265,53 @@ fn every_directory_has_an_origin_but_only_leftovers_are_listed() {
     );
     assert_eq!(result.leftovers.len(), 1);
     assert!(result.skipped.is_empty());
+}
+
+#[test]
+fn package_files_and_shortcuts_explain_folders_but_change_no_leftover() {
+    let home = Home::new("files");
+    for file in [
+        ".config/Zip/x",
+        ".config/vlc/x",
+        ".config/My Tool/x",
+        ".config/other/x",
+    ] {
+        home.write(file);
+    }
+    let menu = home.0.join(".local/share/applications");
+    fs::create_dir_all(&menu).unwrap();
+    fs::write(menu.join("a.desktop"), "[Desktop Entry]\nName=My Tool\n").unwrap();
+    fs::write(home.0.join("entry"), "[Desktop Entry]\nName=other\n").unwrap();
+    symlink(home.0.join("entry"), menu.join("b.desktop")).unwrap();
+
+    let mut state = home.state(&["zip"]);
+    let before = home.scan(&state);
+    let data = |package: &str, name: &str| PackageFile {
+        package: package.to_owned(),
+        path: Path::new("/usr/share").join(name),
+        directory: true,
+    };
+    // The second one must not hide the removed package.
+    let files = vec![data("libvlc", "vlc"), data("libzip", "zip")];
+    state.files = KnownFiles::find(&home.0, files);
+    let after = home.scan(&state);
+
+    assert_eq!(after.leftovers.len(), 1);
+    assert_eq!(after.leftovers, before.leftovers);
+    assert_eq!(after.skipped, before.skipped);
+    let origin = |name: &str| {
+        let path = home.0.join(".config").join(name);
+        let folder = after.folders.iter().find(|folder| folder.path == path);
+        folder.unwrap().origin.clone()
+    };
+    assert!(matches!(origin("Zip"), Origin::Removed { .. }));
+    assert_eq!(
+        origin("vlc"),
+        Origin::InstalledFile {
+            package: "libvlc".to_owned(),
+            evidence: FileEvidence::Data,
+        }
+    );
+    assert_eq!(origin("My Tool"), Origin::Shortcut);
+    assert_eq!(origin("other"), Origin::Unknown);
 }

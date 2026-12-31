@@ -4,6 +4,11 @@
 # installed package replaces the names in $HOME/pacman-replaced.
 case "$1" in
 -Qq) exec cat "$HOME/pacman-list" ;;
+-Ql)
+    while read -r name; do
+        echo "$name /usr/share/$name/"
+    done <"$HOME/pacman-list"
+    ;;
 -Qi)
     replaced=None
     [ ! -f "$HOME/pacman-replaced" ] || replaced=$(cat "$HOME/pacman-replaced")

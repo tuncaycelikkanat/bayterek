@@ -29,6 +29,10 @@ export interface Leftover {
 
 export type Origin =
   | "installed"
+  | "installed-menu"
+  | "installed-program"
+  | "installed-data"
+  | "shortcut"
   | "app"
   | "program"
   | "removed"

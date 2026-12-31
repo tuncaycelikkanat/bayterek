@@ -7,6 +7,7 @@ use std::time::SystemTime;
 
 use crate::contents::{ContentKind, read_tree};
 use crate::directory;
+use crate::files::KnownFiles;
 use crate::known;
 use crate::model::{
     Evidence, Folder, Leftover, Origin, ScanError, ScanResult, SkipReason, Skipped,
@@ -32,6 +33,8 @@ pub struct PackageState {
     /// Removed packages that another installed package provides.
     pub provided: BTreeSet<String>,
     pub programs: Programs,
+    /// Used only for [`Folder::origin`], never for leftovers.
+    pub files: KnownFiles,
 }
 
 /// Scans the application directories under `home`. Only directories whose name
@@ -171,7 +174,9 @@ impl<'a> Rules<'a> {
                 same_name: package == name,
                 time,
             },
-            None => known::origin(place, name).unwrap_or(Origin::Unknown),
+            None => known::origin(place, name)
+                .or_else(|| self.state.files.origin(name))
+                .unwrap_or(Origin::Unknown),
         }
     }
 

@@ -155,6 +155,6 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Liste ve ayrıntı paneli
 - [x] Onay ekranı, geri alma ve geçmiş
 - [x] Türkçe ve İngilizce metinler, klavyeyle kullanım
-- [ ] Arayüzden çöpe gönderme ve geri alma denemesi
+- [x] Arayüzden çöpe gönderme ve geri alma denemesi
 
 Aşama 4'ün görevleri, sırası gelince yazılır.

@@ -17,3 +17,7 @@ version = "0.1.0"
 [[package]]
 name = "bayterek-providers"
 version = "0.1.0"
+
+[[package]]
+name = "bayterek-safety"
+version = "0.1.0"

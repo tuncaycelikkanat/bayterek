@@ -45,7 +45,10 @@ Bu listedeki bir özelliği proje sahibi istemeden ekleme.
 ## Lisans
 
 - Proje `GPL-3.0-or-later` ile lisanslanır. Proje sahibi son kararı depo yayımlanmadan önce gözden geçirir.
-- İleride ticari lisans da verilebilsin diye GPL, LGPL veya AGPL kütüphaneleri koda bağlanmaz (örneğin `libalpm` yerine `pacman` komutunun çıktısı okunur). `cargo deny check` bunu denetler.
+- İleride ticari lisans da verilebilsin diye GPL veya AGPL kütüphaneleri koda bağlanmaz (örneğin `libalpm` yerine `pacman` komutunun çıktısı okunur). `cargo deny check` Rust bağımlılıklarını denetler.
+- LGPL yalnızca sistemde kurulu olup dinamik bağlanan kütüphanelerde (WebKitGTK, GTK, libsoup) serbesttir; programın içine gömülmez.
+- MPL-2.0 bağımlılıkları değiştirilmeden kullanılır.
+- İlk ticari satıştan önce bu istisnalar bir avukata sorulur.
 - Katkı sözleşmesi (CLA) hazır olana kadar dış kod katkısı kabul edilmez.
 
 ## Mimari
@@ -55,6 +58,7 @@ Paketler `crates/` altında `bayterek-` ön ekiyle durur ve ihtiyaç duyulan aş
 - `core`: tarayıcı, kalıntı kuralları, güven hesabı
 - `providers`: paket kaynakları için ortak arayüz; önce pacman ve Flatpak
 - `safety`: korumalı yollar ve çöp kuralları. Dosya taşıyan her işlem buradan geçer
+- `app`: tarama, onay sonrası kontrol ve çöp akışı. Komut satırı ve arayüz aynı kontrolleri buradan kullanır
 - `cli`: `bayterek` komutu
 - `ui`: Aşama 3'te eklenir, dosya sistemine doğrudan erişmez
 
@@ -144,4 +148,13 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Geri alma ve işlem günlüğü
 - [x] Gerçek bir kalıntıyı çöpe gönderip geri alma denemesi
 
-Aşama 3 ve 4'ün görevleri, sıraları gelince yazılır.
+**Aşama 3**
+
+- [x] Ortak `app` katmanı
+- [x] Tauri iskeleti: root engeli; sayfanın dosya sistemine, kabuğa ve internete erişimi yok
+- [x] Liste ve ayrıntı paneli
+- [x] Onay ekranı, geri alma ve geçmiş
+- [x] Türkçe ve İngilizce metinler, klavyeyle kullanım
+- [x] Arayüzden çöpe gönderme ve geri alma denemesi
+
+Aşama 4'ün görevleri, sırası gelince yazılır.

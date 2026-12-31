@@ -7,6 +7,18 @@ It aims to answer one question, with evidence: *where did this file come from, a
 > and pacman packages.
 > `bayterek trash` moves one of them to the trash after you confirm, and
 > `bayterek restore` moves it back.
+> The desktop interface can do the same.
+
+## Desktop interface
+
+It needs WebKitGTK 4.1 and npm. From the project directory:
+
+```sh
+(cd crates/bayterek-ui/frontend && npm ci --ignore-scripts && npm run build)
+cargo run -p bayterek-ui
+```
+
+## Scope
 
 The first version will cover the home directory on systems using pacman and Flatpak.
 It will never delete anything automatically: you choose what goes to the trash.

@@ -1,13 +1,13 @@
 //! The `bayterek` command.
 
-mod privilege;
 mod report;
-mod scan;
 mod trash;
 
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::process::ExitCode;
+
+use bayterek_app::{App, refuse_root};
 
 const USAGE: &str = "\
 Usage: bayterek scan           List leftovers of removed programs (read-only)
@@ -18,7 +18,7 @@ Usage: bayterek scan           List leftovers of removed programs (read-only)
 const EXIT_USAGE: u8 = 2;
 
 fn main() -> ExitCode {
-    if let Err(error) = privilege::refuse_root() {
+    if let Err(error) = refuse_root() {
         eprintln!("bayterek: {error}");
         return ExitCode::FAILURE;
     }
@@ -47,12 +47,16 @@ fn main() -> ExitCode {
 
 /// Prints what is known even if a part of the scan failed.
 fn scan() -> ExitCode {
-    let (text, mut problems) = match scan::home() {
-        Ok(home) => {
-            let scan = scan::run(&home);
-            (report::scan_results(&scan.results), scan.problems)
+    let (text, mut problems) = match App::from_env() {
+        Ok(app) => {
+            let scan = app.scan();
+            let problems = scan.problems.iter();
+            (
+                report::scan_results(&scan.results),
+                problems.map(report::problem).collect(),
+            )
         }
-        Err(message) => (String::new(), vec![message]),
+        Err(error) => (String::new(), vec![report::app_error(&error)]),
     };
     problems.extend(print(&text).err());
     for problem in &problems {

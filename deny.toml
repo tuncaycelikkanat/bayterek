@@ -1,5 +1,5 @@
-# Only permissive licenses are allowed, so that Bayterek can also be offered
-# under a commercial license later.
+# Only licenses that allow Bayterek to be offered under a commercial license
+# later. MPL-2.0 crates must be used without changes.
 [licenses]
 allow = [
     "Apache-2.0",
@@ -8,6 +8,7 @@ allow = [
     "BSD-3-Clause",
     "ISC",
     "MIT",
+    "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
 ]

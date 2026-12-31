@@ -211,6 +211,7 @@ h2:focus { outline: none; }
 #files-note button, #files-stop { padding: 0 0.6rem; margin-left: 0.4rem; line-height: 1.5; }
 #files-list .cut { opacity: 0.45; font-style: italic; }
 #files-note.error { color: var(--warn); }
+#files-legend, #files-legend li, header { user-select: none; -webkit-user-select: none; }
 #files-legend { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 1rem; }
 #files-legend li::before { content: ""; display: inline-block; width: 0.7em; height: 0.7em; margin-right: 0.45em; border-radius: 50%; background: var(--dot); }
 /* Small icons need more contrast than the drops. */
@@ -246,6 +247,10 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
   #files-side { grid-row: 2 / 4; }
   #files-search { width: 8rem; }
   #files-legend { display: none; }
+}
+/* Screen readers still get the names of the two lists. */
+@media (max-width: 720px) {
+  header label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (max-height: 620px) {
   #files-places { flex: none; max-height: 4.6rem; overflow-y: auto; scrollbar-width: thin; }

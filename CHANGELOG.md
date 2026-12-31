@@ -7,7 +7,8 @@
 - Opens files with their usual program, and shows pictures inside the drops. Programs and
   scripts are not started.
 - Makes folders, and renames, moves, copies and trashes files, also several at once. Every
-  action can be taken back and is in the history. Nothing is replaced or deleted for good.
+  action is in the history and can be taken back, as long as nobody changed the files since.
+  Nothing is replaced or deleted for good.
 - Drags entries onto folders, places and the path, and collects chosen entries in a new
   folder.
 - Shows a picture large with Space, and adds up a folder on request.

@@ -38,9 +38,15 @@ export class Folder {
   private anchor: number | null = null;
   /** The rows of the list, until something that they depend on changes. */
   private sorted: { state: string; items: Item[] } | null = null;
+  /** Those of them that the search finds. */
+  private found: { query: string; sorted: object; items: Item[] } | null = null;
+  /** The words of the search, and the names in the same form. */
+  private words: { query: string; words: string[] } = { query: "", words: [] };
+  private readonly texts = new Map<Item, string>();
   /** The entries in the order of their drops. */
   private dropOrder: { state: string; items: Item[] } | null = null;
-  private collator: { language: string; compare: (a: string, b: string) => number } | null = null;
+  /** The position of each entry by name. Comparing names is slow. */
+  private ranks: { language: string; ranks: Int32Array } | null = null;
 
   /**
    * Takes new entries. `keys` are the ones to choose, and null keeps the chosen
@@ -56,7 +62,8 @@ export class Folder {
       seen.add(key);
       return { index, entry, kind: kindOf(entry), hidden: entry.name.startsWith("."), key };
     });
-    this.sorted = this.dropOrder = null;
+    this.sorted = this.found = this.dropOrder = this.ranks = null;
+    this.texts.clear();
     const found = this.items.filter((item) => wanted.has(item.key) && this.isShown(item));
     if (mustShow && !found.every((item) => this.matches(item))) this.query = "";
     const chosen = found.filter((item) => this.matches(item));
@@ -77,17 +84,22 @@ export class Folder {
 
   matches(item: Item): boolean {
     if (!this.isSearching) return true;
-    const text = fold(visible(item.entry.name));
-    return fold(this.query)
-      .split(/\s+/)
-      .every((word) => text.includes(word));
+    if (this.words.query !== this.query) this.words = { query: this.query, words: fold(this.query).trim().split(/\s+/) };
+    let text = this.texts.get(item);
+    if (text === undefined) this.texts.set(item, (text = fold(visible(item.entry.name))));
+    return this.words.words.every((word) => text.includes(word));
   }
 
   /** The rows of the list. */
   rows(): readonly Item[] {
-    const state = [this.sort, this.down, this.hiddenShown, this.query, language()].join("\n");
+    const state = [this.sort, this.down, this.hiddenShown, language()].join("\n");
     if (this.sorted?.state !== state) this.sorted = { state, items: this.sortItems() };
-    return this.sorted.items;
+    const { sorted, query } = this;
+    if (!this.isSearching) return sorted.items;
+    if (this.found?.query !== query || this.found.sorted !== sorted) {
+      this.found = { query, sorted, items: sorted.items.filter((item) => this.matches(item)) };
+    }
+    return this.found.items;
   }
 
   /** The chosen entries that the list shows. The others stay untouched. */
@@ -209,10 +221,15 @@ export class Folder {
   }
 
   private compareNames(a: Item, b: Item): number {
-    if (this.collator?.language !== language()) {
-      this.collator = { language: language(), compare: new Intl.Collator(language(), { numeric: true }).compare };
+    if (this.ranks?.language !== language()) {
+      const { compare } = new Intl.Collator(language(), { numeric: true });
+      const ranks = new Int32Array(this.items.length);
+      const byName = [...this.items].sort((a, b) => compare(a.entry.name, b.entry.name) || a.index - b.index);
+      byName.forEach((item, rank) => (ranks[item.index] = rank));
+      this.ranks = { language: language(), ranks };
     }
-    return this.collator.compare(a.entry.name, b.entry.name) || a.index - b.index;
+    const { ranks } = this.ranks;
+    return ranks[a.index]! - ranks[b.index]!;
   }
 
   private sortItems(): Item[] {
@@ -224,7 +241,7 @@ export class Folder {
       return (value(a) ?? 0) - (value(b) ?? 0);
     };
     return this.items
-      .filter((item) => this.isShown(item) && this.matches(item))
+      .filter((item) => this.isShown(item))
       .sort((a, b) => {
         // The newest is what people look for, folder or not.
         const order = sort === "modified" ? 0 : isFolder(b) - isFolder(a);

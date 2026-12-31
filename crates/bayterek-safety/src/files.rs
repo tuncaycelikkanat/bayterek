@@ -1,4 +1,4 @@
-//! What the file browser can change: new folders, moves, the trash and undo.
+//! What the file browser can change: new folders, moves, copies, the trash and undo.
 //!
 //! Nothing is ever deleted or replaced. Every step is recorded before it
 //! happens, and an entry moves only if it is still the one that was shown.
@@ -14,7 +14,7 @@ use rustix::io::Errno;
 use crate::changes::{Change, ChangeKind, Changes};
 use crate::copy::{Copier, Progress, free_name};
 use crate::directory::{Mark, identify_entry, mark, open_below};
-use crate::failure::Failure;
+use crate::failure::{Failure, gone};
 use crate::journal::ActionState;
 use crate::place::{Place, Rules, check_name};
 use crate::store::{Record, Store, Trash, move_checked};
@@ -83,6 +83,10 @@ impl Store {
     /// All changes, oldest first.
     pub fn changes(&self) -> Result<Vec<Change>, Failure> {
         self.log().all()
+    }
+
+    pub fn change(&self, id: i64) -> Result<Option<Change>, Failure> {
+        self.log().get(id)
     }
 
     /// Makes an empty folder. Returns the ID of the change.
@@ -672,14 +676,6 @@ fn record(change: &Change) -> Record<'_> {
         path: &change.path,
         time: &change.time,
         inode: change.mark.inode,
-    }
-}
-
-/// An entry or a folder on the way to it is not what it was.
-fn gone(error: Errno) -> Failure {
-    match error {
-        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => Failure::Changed,
-        error => error.into(),
     }
 }
 

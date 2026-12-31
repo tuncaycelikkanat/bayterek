@@ -140,3 +140,11 @@ impl From<std::io::Error> for Failure {
         Self::Io(error.to_string())
     }
 }
+
+/// An entry or a folder on the way to it is not what it was.
+pub(crate) fn gone(error: Errno) -> Failure {
+    match error {
+        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => Failure::Changed,
+        error => error.into(),
+    }
+}

@@ -61,13 +61,15 @@ export class Files {
   private news: (() => string) | null = null;
   /** The changes that the news are about, if they can be taken back. */
   private newsUndo: number[] | null = null;
+  /** Another file manager can do what the error is about. */
+  private refused = false;
   /** What each action since the start changed, the newest last. */
   private readonly undoable: number[][] = [];
   /** One change at a time. */
   private changing = false;
   /** The entries that wait to be moved or copied. */
   private taken: Taken | null = null;
-  private searching = 0;
+  private drawing = 0;
   /** A change did not read the folder again, because somebody left it. */
   private outdated = false;
   private waiting: "slow" | "very-slow" | null = null;
@@ -377,12 +379,12 @@ export class Files {
     else if (entry.kind === "link") this.fail({ code: "not-a-folder", detail: "" });
     else if (entry.kind === "file") {
       const name = visible(entry.name);
-      this.act(api.openFile(listing.listing, index), () => t("files.opened", { name }));
+      this.act(api.openFile(listing.listing, index), () => t("files.opened", { name }), true);
     } else this.fail({ code: "not-a-file", detail: "" });
   }
 
   /** Waits for something that does not change the folder. */
-  private act(work: Promise<unknown>, news: () => string): void {
+  private act(work: Promise<unknown>, news: () => string, opens = false): void {
     const place = this.place();
     work.then(
       () => {
@@ -390,6 +392,7 @@ export class Files {
       },
       (error: unknown) => {
         if (place !== this.place()) return;
+        this.refused = opens && ["program", "no-handler"].includes((error as Partial<api.Failure>).code ?? "");
         this.fail(error);
         if (isStale(error)) this.refresh();
       },
@@ -977,7 +980,7 @@ export class Files {
     if (item) this.remembered.set(this.place(), item.key);
     else this.remembered.delete(this.place());
     this.clearNews();
-    if (item && !this.withDrop.has(item.index)) this.drawDrops("refresh");
+    if (item && !this.withDrop.has(item.index)) this.drawSoon();
     this.droplets.select(folder.chosen, folder.selected);
     this.list.select(folder.chosen, folder.selected);
     this.details.render();
@@ -995,6 +998,7 @@ export class Files {
   private clearNews(): void {
     this.news = null;
     this.newsUndo = null;
+    this.refused = false;
     this.error = null;
   }
 
@@ -1034,17 +1038,22 @@ export class Files {
     folder.query = this.ui.search.value;
     if (folder.leaveUnseen()) this.showChoice();
     this.highlight();
-    // Redrawing for every letter would be restless.
-    clearTimeout(this.searching);
-    const { items } = folder;
-    if (items.length > this.withDrop.size) {
-      this.searching = setTimeout(() => {
-        if (folder.items === items && !this.traveling) this.drawDrops("refresh");
-      }, 180);
-    }
+    if (folder.items.length > this.withDrop.size) this.drawSoon();
     this.list.scrollTo(0);
     this.renderList();
     this.renderNote();
+  }
+
+  /** Redrawing for every letter and every row would be restless. */
+  private drawSoon(): void {
+    clearTimeout(this.drawing);
+    const { items } = this.folder;
+    this.drawing = setTimeout(() => {
+      if (this.folder.items !== items || this.traveling) return;
+      // Another picture would end the drag.
+      if (this.isDragging) this.drawSoon();
+      else this.drawDrops("refresh");
+    }, 180);
   }
 
   private clearSearch(): void {
@@ -1161,11 +1170,12 @@ export class Files {
     const undo = this.waiting ? null : this.newsUndo;
     const text = this.waiting ? t(`files.${this.waiting}`) : ([this.news?.(), this.error?.()].filter(Boolean).join(" · ") || this.counts());
     // Screen readers read it again when it is replaced.
-    const state = `${text}/${language()}/${undo?.join() ?? ""}`;
+    const state = `${text}/${language()}/${undo?.join() ?? ""}/${this.refused}`;
     if (note.dataset.state !== state) {
       note.dataset.state = state;
       note.textContent = text;
-      if (undo) this.addUndo(undo);
+      if (undo) this.addToNote(t("restore"), () => this.undo(undo), "Ctrl+Z");
+      if (this.refused && !this.waiting) this.addToNote(t("files.showOutside"), () => this.showOutside());
     }
     if (hadFocus && !note.contains(document.activeElement)) (note.querySelector("button") ?? this.ui.list).focus();
     note.classList.toggle("error", this.error !== null || this.waiting === "very-slow");
@@ -1173,11 +1183,11 @@ export class Files {
     legend.replaceChildren(...KINDS.filter((kind) => present.has(kind)).map((kind) => el("li", kind, t(`files.kind.${kind}`))));
   }
 
-  private addUndo(ids: number[]): void {
-    const button = el("button", "", t("restore"));
+  private addToNote(label: string, run: () => void, key = ""): void {
+    const button = el("button", "", label);
     button.type = "button";
-    button.title = "Ctrl+Z";
-    button.onclick = () => this.undo(ids);
+    button.title = key;
+    button.onclick = run;
     this.ui.note.append(" ", button);
   }
 

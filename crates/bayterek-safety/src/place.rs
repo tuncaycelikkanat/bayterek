@@ -18,7 +18,7 @@ use crate::protected::PathError;
 
 /// Nothing in these changes: they hold keys, the trash, installed apps or
 /// Bayterek's own files. Compared without case.
-const CLOSED: [&str; 18] = [
+const CLOSED: [&str; 19] = [
     ".cache/bayterek",
     ".config/bayterek",
     ".config/dconf",
@@ -37,9 +37,8 @@ const CLOSED: [&str; 18] = [
     ".local/state/bayterek",
     ".password-store",
     ".pki",
+    ".ssh",
 ];
-/// The same, but sorted apart because people do look for it.
-const KEYS: &str = ".ssh";
 
 /// Many programs expect these at their place. Their contents may change.
 const FIXED: [&str; 23] = [
@@ -173,7 +172,7 @@ impl Rules {
                 .map(PathBuf::from)
                 .chain(user_dirs.iter().map(|path| lowercase(path)))
                 .collect(),
-            closed: CLOSED.iter().chain([&KEYS]).map(PathBuf::from).collect(),
+            closed: CLOSED.iter().map(PathBuf::from).collect(),
             mounts: mounts
                 .iter()
                 .filter_map(|mount| mount.strip_prefix(home).ok())

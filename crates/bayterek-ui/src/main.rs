@@ -1,7 +1,8 @@
 //! Desktop interface for Bayterek.
 //!
-//! The page cannot name a path. It can only choose an item of the last scan or
-//! of the folder that the file browser shows.
+//! The page cannot name a path. It can only choose with numbers: an item of the
+//! last scan or of the shown folder, a place, a folder above, or an earlier
+//! change. The only text it sends is one new name.
 
 mod browser;
 mod session;

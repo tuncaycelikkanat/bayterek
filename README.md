@@ -9,6 +9,8 @@ It answers one question, with evidence: *where did this folder come from, and ca
   Each one comes with the reason, the size, the kind of content and how sure Bayterek is.
 - **Explains the other folders.** For information only, it shows which program each
   application folder may belong to.
+- **Browses your files.** A second tab shows any folder of your home directory as drops of
+  water, and works like a file manager.
 - **Moves to the trash, never deletes.** Nothing is selected for you, and you can restore
   what you moved until you empty the trash.
 - **Stays on your computer.** It sends no data anywhere and refuses to run as root.

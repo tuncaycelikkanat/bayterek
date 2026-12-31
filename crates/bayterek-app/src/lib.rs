@@ -1,4 +1,4 @@
-//! Scan and trash workflow shared by the Bayterek interfaces.
+//! Scan, trash and file browser workflow shared by the Bayterek interfaces.
 //!
 //! Returns data and typed errors. Each interface has its own text.
 
@@ -187,17 +187,11 @@ impl App {
     /// Takes back a change of the file browser.
     pub fn undo(&self, id: i64) -> Result<Change, AppError> {
         let store = Store::open(&self.home)?;
-        let needs_trash =
-            |change: &Change| change.id == id && !matches!(change.kind, ChangeKind::Move(_));
-        if store.changes()?.iter().any(needs_trash) {
+        let find = |id| store.change(id)?.ok_or(Failure::NothingToRestore);
+        if !matches!(find(id)?.kind, ChangeKind::Move(_)) {
             check_trash_location(&self.home)?;
         }
-        let undo = store.undo(id)?;
-        let change = store
-            .changes()?
-            .into_iter()
-            .find(|change| change.id == undo);
-        Ok(change.ok_or(Failure::NothingToRestore)?)
+        Ok(find(store.undo(id)?)?)
     }
 
     /// What the file browser changed, oldest first.

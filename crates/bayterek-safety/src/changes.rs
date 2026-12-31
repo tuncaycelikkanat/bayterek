@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS changes (
     CHECK ((kind IN ('move', 'copy')) = (destination IS NOT NULL))
 ) STRICT;
 ";
+/// Every listed change looks for the one that took it back.
+const INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS changes_source ON changes (source) WHERE source IS NOT NULL";
 const COLUMNS: &str = "id, time, kind, path, destination, inode, trash_name, source, state, code, \
     detail, EXISTS (SELECT 1 FROM changes u WHERE u.source = c.id AND u.state = 'done'), \
     type, born";
@@ -44,6 +47,7 @@ pub(crate) fn prepare(connection: &Connection) -> Result<(), Failure> {
         .optional()?;
     let Some(old) = old.filter(|sql| !sql.contains("'copy'")) else {
         connection.execute_batch(SCHEMA)?;
+        connection.execute_batch(INDEX)?;
         return Ok(());
     };
     connection.execute_batch("ALTER TABLE changes RENAME TO old_changes")?;
@@ -61,6 +65,7 @@ pub(crate) fn prepare(connection: &Connection) -> Result<(), Failure> {
          trash_name, source, state, code, detail FROM old_changes ORDER BY id; \
          DROP TABLE old_changes;"
     ))?;
+    connection.execute_batch(INDEX)?;
     Ok(())
 }
 

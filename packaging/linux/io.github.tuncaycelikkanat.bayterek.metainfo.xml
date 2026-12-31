@@ -17,6 +17,8 @@
       <li xml:lang="tr">Kaldırılmış pacman paketlerinin ve Flatpak uygulamalarının kalıntılarını gerekçesi ve güven düzeyiyle listeler</li>
       <li>Shows the application folders of your home directory as a 3D graph</li>
       <li xml:lang="tr">Ev dizinindeki uygulama klasörlerini 3D graph olarak gösterir</li>
+      <li>Browses your home directory as animated drops of water, and opens, copies, moves and renames files</li>
+      <li xml:lang="tr">Ev dizinini hareketli su damlaları olarak gezdirir; dosyaları açar, kopyalar, taşır ve yeniden adlandırır</li>
       <li>Moves a leftover to the trash only after you confirm, and can restore it</li>
       <li xml:lang="tr">Bir kalıntıyı yalnızca sen onaylayınca çöpe taşır ve geri alabilir</li>
     </ul>

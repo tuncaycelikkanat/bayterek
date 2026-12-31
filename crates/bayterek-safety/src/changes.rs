@@ -5,6 +5,7 @@
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -23,6 +24,7 @@ CREATE TABLE IF NOT EXISTS changes (
     inode INTEGER NOT NULL,
     type INTEGER NOT NULL,
     born INTEGER NOT NULL,
+    finished INTEGER NOT NULL DEFAULT 0,
     trash_name BLOB,
     source INTEGER REFERENCES changes (id),
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'failed')),
@@ -36,16 +38,17 @@ const INDEX: &str =
     "CREATE INDEX IF NOT EXISTS changes_source ON changes (source) WHERE source IS NOT NULL";
 const COLUMNS: &str = "id, time, kind, path, destination, inode, trash_name, source, state, code, \
     detail, EXISTS (SELECT 1 FROM changes u WHERE u.source = c.id AND u.state = 'done'), \
-    type, born";
+    type, born, finished";
 
 /// Makes the table if it is missing. Development versions had tables that do not
-/// know copies, or not even what identifies an entry. Those get a new one.
+/// know copies, what identifies an entry, or when a copy was complete. Those get
+/// a new one.
 pub(crate) fn prepare(connection: &Connection) -> Result<(), Failure> {
     let find = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'changes'";
     let old: Option<String> = connection
         .query_row(find, [], |row| row.get(0))
         .optional()?;
-    let Some(old) = old.filter(|sql| !sql.contains("'copy'")) else {
+    let Some(old) = old.filter(|sql| !sql.contains("finished")) else {
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch(INDEX)?;
         return Ok(());
@@ -100,6 +103,8 @@ pub struct Change {
     /// Of the entry that moved, or of the new one. Its inode is 0 if it is not
     /// known yet.
     pub(crate) mark: Mark,
+    /// When a copy was complete, in nanoseconds since 1970. 0 for all others.
+    pub(crate) finished: i64,
     pub(crate) trash_name: Option<OsString>,
 }
 
@@ -150,6 +155,14 @@ impl Changes<'_> {
         let inode = mark.inode.cast_signed();
         self.0
             .execute(sql, params![inode, mark.kind, mark.born, id])?;
+        Ok(())
+    }
+
+    pub(crate) fn set_finished(&self, id: i64) -> Result<(), Failure> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |time| i64::try_from(time.as_nanos()).unwrap_or(0));
+        let sql = "UPDATE changes SET finished = ? WHERE id = ?";
+        self.0.execute(sql, params![now, id])?;
         Ok(())
     }
 
@@ -229,6 +242,7 @@ fn read_change(row: &Row<'_>) -> rusqlite::Result<Change> {
             kind: row.get(12)?,
             born: row.get(13)?,
         },
+        finished: row.get(14)?,
         trash_name: row.get::<_, Option<Vec<u8>>>(6)?.map(OsString::from_vec),
         undoes: row.get(7)?,
         state: match state.as_str() {

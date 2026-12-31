@@ -154,7 +154,8 @@ export interface Change {
   kind: "create" | "rename" | "move" | "copy" | "discard" | "bring-back";
   path: string;
   destination: string | null;
-  isUndo: boolean;
+  /** The change that this one took back. */
+  undoes: number | null;
   state: "pending" | "done" | "failed";
   code: string;
   detail: string;
@@ -173,8 +174,8 @@ export const stopCopy = () => invoke<null>("stop_copy");
 export const paste = (listing: number, into: number | null) => invoke<Changes>("paste", { listing, into });
 /** A folder of the listing, one of `places`, or one on the way to the shown one. */
 export type Target = { item: number } | { place: number } | { depth: number };
-export const putInto = (listing: number, items: number[], into: Target) =>
-  invoke<Changes>("put_into", { listing, items, into });
+export const putInto = (listing: number, items: number[], into: Target, copy: boolean) =>
+  invoke<Changes>("put_into", { listing, items, into, copy });
 /** Makes a folder for the entries. The first change is the folder. */
 export const gather = (listing: number, items: number[], name: string) =>
   invoke<Changes>("gather", { listing, items, name });

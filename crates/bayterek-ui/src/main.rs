@@ -10,9 +10,10 @@ mod view;
 
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tauri::ipc::Response;
-use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use bayterek_app::App;
 use browser::{Browser, Purpose, Step, Target};
@@ -176,11 +177,14 @@ async fn take(
     items: Vec<usize>,
     copy: bool,
 ) -> Result<(), ErrorView> {
-    let purpose = if copy { Purpose::Copy } else { Purpose::Move };
     browse(&browser, move |browser| {
-        browser.take(listing, &items, purpose)
+        browser.take(listing, &items, purpose(copy))
     })
     .await
+}
+
+fn purpose(copy: bool) -> Purpose {
+    if copy { Purpose::Copy } else { Purpose::Move }
 }
 
 #[tauri::command]
@@ -208,9 +212,10 @@ async fn put_into(
     listing: u32,
     items: Vec<usize>,
     into: Target,
+    copy: bool,
 ) -> Result<ChangesView, ErrorView> {
     browse(&browser, move |browser| {
-        browser.put_into(listing, &items, into)
+        browser.put_into(listing, &items, into, purpose(copy))
     })
     .await
 }
@@ -353,7 +358,28 @@ fn main() -> ExitCode {
                 // The page never leaves the files inside the program.
                 .on_navigation(|url| url.scheme() == "tauri")
                 .build()?;
+            // Settles what a crash left behind, like a part of a copy.
+            tauri::async_runtime::spawn_blocking(|| {
+                let _ = App::from_env().map(|app| app.changes());
+            });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            let browser = Arc::clone(&window.state::<Arc<Browser>>());
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && browser.is_copying()
+            {
+                // The part goes to the trash first. Then nothing is left behind.
+                api.prevent_close();
+                let window = window.clone();
+                std::thread::spawn(move || {
+                    while browser.is_copying() {
+                        browser.stop_copy();
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    let _ = window.destroy();
+                });
+            }
         })
         .build(tauri::generate_context!());
     let app = match result {

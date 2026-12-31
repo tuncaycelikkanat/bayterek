@@ -19,7 +19,7 @@ const BLOCK: usize = 4096;
 /// How many bytes to write before the free space is checked again.
 const CHECK_AFTER: u64 = 32 * 1024 * 1024;
 /// Every level needs some open files, and a process cannot have many.
-const MAX_DEPTH: usize = 200;
+pub(crate) const MAX_DEPTH: usize = 200;
 /// A full disk makes other programs fail, so some space stays free.
 const RESERVE: u64 = 64 * 1024 * 1024;
 const ACCESS_LIST: &str = "system.posix_acl_access";

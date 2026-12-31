@@ -645,8 +645,9 @@ fn a_copy_has_everything_and_can_be_undone() {
     assert_eq!(home.last().path, home.at("a"));
 
     // The copy does not share its contents with the original.
-    fs::write(home.at("b/a/sub/file"), "other").unwrap();
-    assert_eq!(fs::read(home.at("a/sub/file")).unwrap(), b"content");
+    fs::write(home.at("a/sub/file"), "other").unwrap();
+    assert_eq!(fs::read(home.at("b/a/sub/file")).unwrap(), b"content");
+    fs::write(home.at("a/sub/file"), "content").unwrap();
     home.store().undo(id).unwrap();
     assert_eq!(home.tree(), before);
     assert_eq!(home.trashed(), [1, 1]);
@@ -747,6 +748,25 @@ fn holes_in_files_stay_holes() {
     // Filesystems without holes, or with shared data, are fine, too.
     let used = |path| fs::metadata(home.at(path)).unwrap().blocks();
     assert!(used("b/image") <= used("a/image"));
+}
+
+#[test]
+fn undo_keeps_a_copy_that_somebody_worked_in() {
+    let home = Home::new("copy-edited");
+    let (file, _) = home.copy("note", "b").unwrap();
+    let (folder, _) = home.copy("a", "b").unwrap();
+    // Away and back again is no work.
+    let moved = home.rename("b/note", "x").unwrap();
+    home.store().undo(moved).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(home.at("b/note"), "work").unwrap();
+    fs::write(home.at("b/a/new"), "work").unwrap();
+    assert_eq!(home.store().undo(file), Err(Failure::Changed));
+    assert_eq!(home.store().undo(folder), Err(Failure::Changed));
+    assert_eq!(fs::read(home.at("b/note")).unwrap(), b"work");
+    fs::remove_file(home.at("b/a/new")).unwrap();
+    home.store().undo(folder).unwrap();
+    assert!(!home.at("b/a").exists());
 }
 
 #[test]

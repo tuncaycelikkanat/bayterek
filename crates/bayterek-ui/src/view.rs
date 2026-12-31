@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
+use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -171,7 +172,8 @@ pub struct ChangeView {
     path: String,
     /// Where a moved entry went.
     destination: Option<String>,
-    is_undo: bool,
+    /// The change that this one took back.
+    undoes: Option<i64>,
     state: &'static str,
     pub code: &'static str,
     detail: String,
@@ -387,6 +389,9 @@ impl From<ScanError> for ErrorView {
     fn from(error: ScanError) -> Self {
         match error {
             ScanError::NotADirectory(_) => Self::new("not-a-folder"),
+            ScanError::Io(_, error) if error.kind() == ErrorKind::NotFound => {
+                Self::new("folder-gone")
+            }
             ScanError::Io(_, error) => Self {
                 code: "folder",
                 detail: error.to_string(),
@@ -535,7 +540,7 @@ impl ChangeView {
             kind,
             path: path(&change.path),
             destination: destination.map(|to| path(to)),
-            is_undo: change.undoes.is_some(),
+            undoes: change.undoes,
             state,
             code,
             detail,
@@ -663,6 +668,7 @@ mod tests {
             "error.stale-listing",
             "error.not-a-folder",
             "error.folder",
+            "error.folder-gone",
             "error.mount",
             "error.no-visit",
             "error.superseded",
@@ -679,6 +685,7 @@ mod tests {
             "history.create",
             "history.rename",
             "history.move",
+            "history.copy",
             "history.discard",
             "history.bring-back",
             "origin.app",

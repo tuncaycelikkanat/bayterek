@@ -258,6 +258,10 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
   #files { grid-template: auto minmax(0, 1fr) minmax(7rem, 30%) auto / minmax(200px, 260px) minmax(0, 1fr); }
   #files-side { grid-row: 2 / 4; }
   #files-search { width: 8rem; }
+  /* The panel is low here, and the buttons matter more than the properties. */
+  #files-detail { display: flex; flex-direction: column; }
+  #files-detail > :not(.head, h2) { order: 1; flex: none; }
+  #files-detail .buttons { order: 0; margin: 0.6rem 0; }
   #files-detail .buttons .tool { padding: 0; }
   #files-detail .tool span { display: none; }
   #files-legend { display: none; }

@@ -9,12 +9,15 @@
 - Makes folders, and renames, moves, copies and trashes files, also several at once. Every
   action is in the history and can be taken back, as long as nobody changed the files since.
   Nothing is replaced or deleted for good.
-- Drags entries onto folders, places and the path, and collects chosen entries in a new
+- Drags entries onto folders, places and the path to move them, or to copy them with Ctrl.
+  Collects chosen entries in a new
   folder.
 - Shows a picture large with Space, and adds up a folder on request.
 - Links the cleanup to the browser: "Look inside" for a folder, and where a folder in the
   browser came from.
 - Opens the window maximised on small screens.
+- The history can be read while something is being moved, and one unfinished action that
+  cannot be settled does not stop the others.
 
 ## 0.1.0 (2026-12-31)
 

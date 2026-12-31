@@ -132,7 +132,7 @@ h2:focus { outline: none; }
 .diagram .link { fill: none; stroke: var(--accent); stroke-width: 2; }
 .diagram .unsure { stroke: var(--muted); stroke-dasharray: 5 5; }
 #graph { background: radial-gradient(circle at 50% 45%, var(--bg-center) 25%, var(--bg) 100%); position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-#graph canvas { display: block; position: absolute; width: 100%; height: calc(100% - 3.2rem); border-radius: 14px; cursor: grab; touch-action: none; }
+#graph canvas { -webkit-font-smoothing: antialiased; display: block; position: absolute; width: 100%; height: calc(100% - 3.2rem); border-radius: 14px; cursor: grab; touch-action: none; }
 #graph canvas:focus-visible { outline-offset: -3px; }
 #graph canvas:active { cursor: grabbing; }
 #graph canvas.over { cursor: pointer; }

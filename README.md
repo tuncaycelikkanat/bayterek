@@ -1,28 +1,78 @@
 # Bayterek
 
 Bayterek (also spelled Baiterek) is a trustworthy leftover file cleaner for Linux.
-It aims to answer one question, with evidence: *where did this file come from, and can I delete it?*
+It answers one question, with evidence: *where did this folder come from, and can I delete it?*
 
-> **Status:** early development. `bayterek scan` lists leftovers of removed Flatpak apps
-> and pacman packages.
-> `bayterek trash` moves one of them to the trash after you confirm, and
-> `bayterek restore` moves it back.
-> The desktop interface can do the same.
-> It can also search all application folders and show which program each may belong to.
+![The desktop interface: search on the left, a 3D graph of the folders in the middle, details on the right](docs/screenshot.png)
 
-## Desktop interface
+- **Finds leftovers** of removed pacman packages and Flatpak apps in your home directory.
+  Each one comes with the reason, the size, the kind of content and how sure Bayterek is.
+- **Explains the other folders.** For information only, it shows which program each
+  application folder may belong to.
+- **Moves to the trash, never deletes.** Nothing is selected for you, and you can restore
+  what you moved until you empty the trash.
+- **Stays on your computer.** It sends no data anywhere and refuses to run as root.
 
-It needs WebKitGTK 4.1 and npm. From the project directory:
+A wrong suggestion is worse than a missed leftover. If Bayterek cannot read the list of
+installed programs, it says so and lists nothing from that source.
+
+## Install
+
+Bayterek runs on Arch Linux and distributions based on it. To build and install the package:
+
+```sh
+git clone https://github.com/tuncaycelikkanat/bayterek.git
+cd bayterek/packaging/arch
+makepkg -si
+```
+
+This installs the `bayterek` command and the desktop interface, which is in your
+application menu. Flatpak is optional.
+
+## Use
+
+| Command | What it does |
+| --- | --- |
+| `bayterek scan` | Lists leftovers. Changes nothing. |
+| `bayterek trash <path>` | Moves one listed leftover to the trash, after you type `yes`. |
+| `bayterek history` | Lists what was moved and restored. |
+| `bayterek restore <id>` | Moves a trashed leftover back. |
+| `bayterek-ui` | Opens the desktop interface, in English or Turkish. |
+
+In the desktop interface, `Ctrl+F` goes to the search and the arrow keys move through the
+list. In the graph, the arrow keys turn it, `+` and `-` zoom, and `Esc` shows all folders.
+
+## What counts as a leftover
+
+| Evidence | Confidence |
+| --- | --- |
+| A Flatpak app was launched before, but is not installed now | High |
+| A folder has the same name as a package that pacman removed | High |
+| Its name differs only in letter case or in `-bin`, `-git` or `-desktop` | Guess |
+
+A folder is **not** listed if a variant or a replacement of the package is installed, if a
+program with that name exists elsewhere, or if a file in it changed after the removal.
+
+High confidence means that the folder belonged to a removed program. It does not mean that
+you no longer need what is inside: settings, saves and keys can be in there.
+
+## Limits
+
+- Only `~/.cache`, `~/.config`, `~/.local/share`, `~/.local/state` and `~/.var/app` are scanned,
+  and only the folders directly inside them.
+- pacman's log is the only record of removed packages. What is not in it is not found.
+- Folders on another filesystem than your home directory cannot be moved to the trash.
+- The `bayterek` command speaks English only.
+
+## Develop
+
+You need Rust, npm and WebKitGTK 4.1.
 
 ```sh
 (cd crates/bayterek-ui/frontend && npm ci --ignore-scripts && npm run build)
 cargo run -p bayterek-ui
+cargo test --workspace
 ```
-
-## Scope
-
-The first version will cover the home directory on systems using pacman and Flatpak.
-It will never delete anything automatically: you choose what goes to the trash.
 
 ## Contributing
 

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tuncaycelikkanat.bayterek</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Bayterek</name>
+  <developer id="io.github.tuncaycelikkanat">
+    <name>Tuncay Çelikkanat</name>
+  </developer>
+  <summary>Find leftovers of removed programs, with evidence</summary>
+  <summary xml:lang="tr">Kaldırılmış programların kalıntılarını gerekçesiyle bul</summary>
+  <description>
+    <p>Bayterek answers one question: where did this folder come from, and can I delete it?</p>
+    <p xml:lang="tr">Bayterek tek bir soruya cevap verir: bu klasör nereden geldi, silebilir miyim?</p>
+    <ul>
+      <li>Lists leftovers of removed pacman packages and Flatpak apps, with the reason and the confidence</li>
+      <li xml:lang="tr">Kaldırılmış pacman paketlerinin ve Flatpak uygulamalarının kalıntılarını gerekçesi ve güven düzeyiyle listeler</li>
+      <li>Shows the application folders of your home directory as a 3D graph</li>
+      <li xml:lang="tr">Ev dizinindeki uygulama klasörlerini 3D graph olarak gösterir</li>
+      <li>Moves a leftover to the trash only after you confirm, and can restore it</li>
+      <li xml:lang="tr">Bir kalıntıyı yalnızca sen onaylayınca çöpe taşır ve geri alabilir</li>
+    </ul>
+    <p>It never deletes anything for good, needs no root rights and sends no data anywhere.</p>
+    <p xml:lang="tr">Hiçbir şeyi kalıcı olarak silmez, root yetkisi istemez ve hiçbir yere veri göndermez.</p>
+  </description>
+  <launchable type="desktop-id">bayterek-ui.desktop</launchable>
+  <url type="homepage">https://github.com/tuncaycelikkanat/bayterek</url>
+  <url type="bugtracker">https://github.com/tuncaycelikkanat/bayterek/issues</url>
+  <provides>
+    <binary>bayterek</binary>
+    <binary>bayterek-ui</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-31"/>
+  </releases>
+</component>

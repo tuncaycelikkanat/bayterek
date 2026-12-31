@@ -1,6 +1,7 @@
 //! Runs `bayterek scan` with a fake home directory and a fake `flatpak`.
 
 use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -15,7 +16,7 @@ impl Home {
     fn new(test: &str) -> Self {
         let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("cli-{test}-{}", std::process::id()));
-        fs::create_dir(&path).unwrap();
+        fs::create_dir_all(path.join("system/repo")).unwrap();
         Self(path)
     }
 
@@ -34,6 +35,8 @@ impl Home {
             .arg("scan")
             .env("HOME", &self.0)
             .env("PATH", path)
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("FLATPAK_USER_DIR")
             .output()
             .unwrap()
     }
@@ -82,4 +85,40 @@ fn lists_nothing_when_installed_apps_are_unknown() {
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(error.contains("nothing was scanned"), "{error}");
     }
+}
+
+fn assert_nothing_scanned(home: &Home, case: &str) {
+    let output = home.scan(FAKE_PATH);
+    assert_eq!(output.status.code(), Some(1), "{case}");
+    assert!(output.stdout.is_empty(), "{case}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("could not read"), "{case}: {error}");
+}
+
+#[test]
+fn lists_nothing_when_an_installation_cannot_be_read() {
+    let home = Home::new("installations");
+    home.launch("org.example.Hidden");
+    home.installed("");
+    let user = home.0.join(".local/share/flatpak");
+    fs::create_dir_all(user.join("repo")).unwrap();
+    assert!(home.scan(FAKE_PATH).status.success());
+
+    fs::set_permissions(&user, fs::Permissions::from_mode(0o000)).unwrap();
+    let output = home.scan(FAKE_PATH);
+    fs::set_permissions(&user, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+
+    fs::remove_dir(user.join("repo")).unwrap();
+    assert_nothing_scanned(&home, "user installation without repo");
+
+    fs::remove_dir(&user).unwrap();
+    symlink(home.0.join("not-mounted"), &user).unwrap();
+    assert_nothing_scanned(&home, "broken link to user installation");
+
+    fs::remove_file(&user).unwrap();
+    assert!(home.scan(FAKE_PATH).status.success());
+    fs::remove_dir_all(home.0.join("system")).unwrap();
+    assert_nothing_scanned(&home, "missing system installation");
 }

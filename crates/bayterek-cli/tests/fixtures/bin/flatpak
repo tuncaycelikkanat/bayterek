@@ -1,4 +1,8 @@
 #!/bin/sh
-# Fake flatpak for tests: prints $HOME/flatpak-list, or fails if it is missing.
-[ "$*" = "list --all --columns=application" ] || exit 64
-exec cat "$HOME/flatpak-list"
+# Fake flatpak for tests. Like the real one, it says nothing about
+# installations that it cannot open.
+case "$*" in
+"--installations") echo "$HOME/system" ;;
+"list --all --columns=application") exec cat "$HOME/flatpak-list" ;;
+*) exit 64 ;;
+esac

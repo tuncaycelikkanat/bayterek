@@ -104,6 +104,8 @@ export interface Entry {
   mode: number | null;
   /** Where a symbolic link leads to. */
   target: string | null;
+  /** It must stay where it is. */
+  locked: boolean;
 }
 
 export interface Listing {
@@ -117,6 +119,9 @@ export interface Listing {
 
 export const openFolder = (listing: number, item: number) => invoke<Listing>("open_folder", { listing, item });
 export const openParent = (depth: number) => invoke<Listing>("open_parent", { depth });
+/** The names of the folders for downloads, pictures and so on. */
+export const places = () => invoke<string[][]>("places");
+export const openPlace = (place: number) => invoke<Listing>("open_place", { place });
 export const goBack = () => invoke<Listing>("go_back");
 export const goForward = () => invoke<Listing>("go_forward");
 export const refresh = () => invoke<Listing>("refresh");
@@ -126,3 +131,64 @@ export const openFile = (listing: number, item: number) => invoke<null>("open_fi
 export const showOutside = (listing: number, item: number | null) => invoke<null>("show_outside", { listing, item });
 export const pathOf = (listing: number, item: number | null) => invoke<string>("path_of", { listing, item });
 export const picture = (listing: number, item: number) => invoke<ArrayBuffer>("picture", { listing, item });
+
+/** Every change returns this. */
+export interface Changed {
+  id: number;
+  /** The name of the entry now. */
+  name: string;
+  /** The names that lead to its folder. Only an undo tells them. */
+  folder: string[] | null;
+}
+
+/** What a change of several entries did. */
+export interface Changes {
+  done: Changed[];
+  /** `position` tells which of the entries it was. */
+  failed: { position: number; name: string; error: Failure }[];
+}
+
+export interface Change {
+  id: number;
+  time: string;
+  kind: "create" | "rename" | "move" | "copy" | "discard" | "bring-back";
+  path: string;
+  destination: string | null;
+  isUndo: boolean;
+  state: "pending" | "done" | "failed";
+  code: string;
+  detail: string;
+  undone: boolean;
+  canUndo: boolean;
+}
+
+export const createFolder = (listing: number, name: string) => invoke<Changed>("create_folder", { listing, name });
+export const rename = (listing: number, item: number, name: string) =>
+  invoke<Changed>("rename", { listing, item, name });
+export const take = (listing: number, items: number[], copy: boolean) => invoke<null>("take", { listing, items, copy });
+/** How many bytes the running copy has. */
+export const copied = () => invoke<number>("copied");
+export const stopCopy = () => invoke<null>("stop_copy");
+/** Into the shown folder, or into one of its folders. */
+export const paste = (listing: number, into: number | null) => invoke<Changes>("paste", { listing, into });
+/** A folder of the listing, one of `places`, or one on the way to the shown one. */
+export type Target = { item: number } | { place: number } | { depth: number };
+export const putInto = (listing: number, items: number[], into: Target) =>
+  invoke<Changes>("put_into", { listing, items, into });
+/** Makes a folder for the entries. The first change is the folder. */
+export const gather = (listing: number, items: number[], name: string) =>
+  invoke<Changes>("gather", { listing, items, name });
+export interface Size {
+  bytes: number;
+  files: number;
+  folders: number;
+  isIncomplete: boolean;
+}
+/** The shown folder, or one of its folders. A newer call stops an older one. */
+export const measure = (listing: number, item: number | null) => invoke<Size>("measure", { listing, item });
+export const stopMeasuring = () => invoke<void>("stop_measuring");
+export const isOutdated = (listing: number) => invoke<boolean>("is_outdated", { listing });
+export const discard = (listing: number, items: number[]) => invoke<Changes>("discard", { listing, items });
+/** Takes back changes in this order. */
+export const undo = (ids: number[]) => invoke<Changes>("undo", { ids });
+export const changes = () => invoke<Change[]>("changes");

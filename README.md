@@ -42,6 +42,26 @@ application menu. Flatpak is optional.
 In the desktop interface, `Ctrl+F` goes to the search and the arrow keys move through the
 list. In the graph, the arrow keys turn it, `+` and `-` zoom, and `Esc` shows all folders.
 
+### The file browser
+
+The *Files* tab shows a folder as a drop of water, with its contents as smaller drops around
+it. The same entries are in a list on the left. It works like other file managers:
+
+| Keys and mouse | What they do |
+| --- | --- |
+| Double click, `Enter` | Opens a folder, or a file with its usual program |
+| `Ctrl` or `Shift` and a click, `Ctrl+A` | Selects several entries |
+| Drag a drop or a row onto a folder | Moves it there. Places and the path at the top work, too |
+| `Space` | Shows a picture large |
+| `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Copies or moves |
+| `F2`, `Ctrl+Shift+N`, `Delete` | Renames, makes a folder, moves to the trash |
+| `Ctrl+Z` | Takes the last action back |
+| `Alt+Left`, `Alt+Right`, `Alt+Up` | Back, forward, one folder up |
+| `Ctrl+H` | Shows hidden files |
+
+It never replaces or deletes a file. Keys, password stores, the trash and shared folders
+such as `~/.config` are protected. Programs and scripts are not started from here.
+
 ## What counts as a leftover
 
 | Evidence | Confidence |
@@ -62,6 +82,7 @@ you no longer need what is inside: settings, saves and keys can be in there.
   and only the folders directly inside them.
 - pacman's log is the only record of removed packages. What is not in it is not found.
 - Folders on another filesystem than your home directory cannot be moved to the trash.
+- The file browser shows only your home directory, and does not enter links or other disks.
 - The `bayterek` command speaks English only.
 
 ## Develop

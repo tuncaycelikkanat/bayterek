@@ -41,15 +41,42 @@ export const ICONS = Object.fromEntries(
   KINDS.map((kind) => [kind, new Path2D(OUTLINES[kind])]),
 ) as Record<EntryKind, Path2D>;
 
+/** Icons for buttons. */
+const SIGNS = {
+  back: "M15 5l-7 7 7 7",
+  forward: "M9 5l7 7-7 7",
+  up: "M5 13l7-7 7 7M12 6.5v12.5",
+  eye: "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  home: "M4 11.5l8-7 8 7M6 10v9h12v-9",
+  newFolder: "M3.5 7.5a2 2 0 0 1 2-2h4l2.2 2.5h6.8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 10.500v6M9 13.500h6",
+  paste: "M9 5.500H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-11a2 2 0 0 0-2-2h-2M9 4h6v3.500H9zM12 10.500v6M9.500 14l2.500 2.500 2.500-2.500",
+  rename: "M4.500 19.500l.8-3.800L15.800 5.200a2 2 0 0 1 3 3L8.300 18.700zM13.800 7.200l3 3",
+  cut: "M8.500 17.500a2.500 2.500 0 1 1-5 0 2.500 2.500 0 1 1 5 0M20.500 17.500a2.500 2.500 0 1 1-5 0 2.500 2.500 0 1 1 5 0M7.500 15.500L16.500 4M16.500 15.500L7.500 4",
+  copy: "M10 8.500h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM5 15.500a1.500 1.500 0 0 1-1-1.400V6a2 2 0 0 1 2-2h8.100a1.500 1.500 0 0 1 1.400 1",
+  discard: "M4.500 6.500h15M9.500 6.500V4h5v2.500M6.500 6.500l.8 12a2 2 0 0 0 2 1.900h5.400a2 2 0 0 0 2-1.900l.8-12M10.500 10.500v6M13.500 10.500v6",
+  more: "M5.500 12h.010M12 12h.010M18.500 12h.010",
+};
+export type Sign = keyof typeof SIGNS;
+
+export function sign(name: Sign): SVGElement {
+  return outline(SIGNS[name]);
+}
+
 /** The same icon for the page. */
 export function icon(kind: EntryKind): SVGElement {
+  const svg = outline(OUTLINES[kind]);
+  svg.classList.add(kind);
+  return svg;
+}
+
+function outline(way: string): SVGElement {
   const space = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(space, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
-  svg.classList.add("icon", kind);
+  svg.classList.add("icon");
   const path = document.createElementNS(space, "path");
-  path.setAttribute("d", OUTLINES[kind]);
+  path.setAttribute("d", way);
   svg.append(path);
   return svg;
 }

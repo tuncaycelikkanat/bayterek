@@ -13,9 +13,16 @@ use std::sync::Arc;
 use tauri::ipc::Response;
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
-use browser::{Browser, Step};
+use bayterek_app::App;
+use browser::{Browser, Purpose, Step, Target};
 use session::Session;
-use view::{ActionView, ErrorView, ListingView, ScanView};
+use view::{
+    ActionView, ChangeView, ChangedView, ChangesView, ErrorView, FailedView, ListingView, ScanView,
+    SizeView,
+};
+
+const WIDTH: f64 = 1280.0;
+const HEIGHT: f64 = 800.0;
 
 // `async` runs the commands outside the main thread, so the window stays
 // responsive.
@@ -61,6 +68,19 @@ async fn open_folder(
         browser.go(Step::Into { listing, item })
     })
     .await
+}
+
+#[tauri::command]
+async fn places(browser: State<'_, Arc<Browser>>) -> Result<Vec<Vec<String>>, ErrorView> {
+    browse(&browser, |browser| browser.places()).await
+}
+
+#[tauri::command]
+async fn open_place(
+    browser: State<'_, Arc<Browser>>,
+    place: usize,
+) -> Result<ListingView, ErrorView> {
+    browse(&browser, move |browser| browser.open_place(place)).await
 }
 
 #[tauri::command]
@@ -123,6 +143,146 @@ async fn picture(
     Ok(Response::new(bytes))
 }
 
+#[tauri::command]
+async fn create_folder(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    name: String,
+) -> Result<ChangedView, ErrorView> {
+    browse(&browser, move |browser| {
+        browser.create_folder(listing, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rename(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: usize,
+    name: String,
+) -> Result<ChangedView, ErrorView> {
+    browse(&browser, move |browser| {
+        browser.rename(listing, item, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn take(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    items: Vec<usize>,
+    copy: bool,
+) -> Result<(), ErrorView> {
+    let purpose = if copy { Purpose::Copy } else { Purpose::Move };
+    browse(&browser, move |browser| {
+        browser.take(listing, &items, purpose)
+    })
+    .await
+}
+
+#[tauri::command]
+fn copied(browser: State<'_, Arc<Browser>>) -> u64 {
+    browser.copied()
+}
+
+#[tauri::command]
+fn stop_copy(browser: State<'_, Arc<Browser>>) {
+    browser.stop_copy();
+}
+
+#[tauri::command]
+async fn paste(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    into: Option<usize>,
+) -> Result<ChangesView, ErrorView> {
+    browse(&browser, move |browser| browser.paste(listing, into)).await
+}
+
+#[tauri::command]
+async fn put_into(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    items: Vec<usize>,
+    into: Target,
+) -> Result<ChangesView, ErrorView> {
+    browse(&browser, move |browser| {
+        browser.put_into(listing, &items, into)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn gather(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    items: Vec<usize>,
+    name: String,
+) -> Result<ChangesView, ErrorView> {
+    browse(&browser, move |browser| {
+        browser.gather(listing, &items, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn measure(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: Option<usize>,
+) -> Result<SizeView, ErrorView> {
+    browse(&browser, move |browser| browser.measure(listing, item)).await
+}
+
+#[tauri::command]
+fn stop_measuring(browser: State<'_, Arc<Browser>>) {
+    browser.stop_measuring();
+}
+
+#[tauri::command]
+async fn is_outdated(browser: State<'_, Arc<Browser>>, listing: u32) -> Result<bool, ErrorView> {
+    browse(&browser, move |browser| browser.is_outdated(listing)).await
+}
+
+#[tauri::command]
+async fn discard(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    items: Vec<usize>,
+) -> Result<ChangesView, ErrorView> {
+    browse(&browser, move |browser| browser.discard(listing, &items)).await
+}
+
+/// Takes back changes in this order.
+#[tauri::command(async)]
+fn undo(ids: Vec<i64>) -> Result<ChangesView, ErrorView> {
+    let app = App::from_env()?;
+    let known = app.changes()?;
+    let mut changes = ChangesView::default();
+    for (position, id) in ids.into_iter().enumerate() {
+        match app.undo(id) {
+            Ok(change) => changes.done.push(ChangedView::of(app.home(), &change)),
+            Err(error) => {
+                let change = known.iter().find(|change| change.id == id);
+                let name = change.map(|change| ChangedView::of(app.home(), change).name);
+                let name = name.unwrap_or_default();
+                changes.failed.push(FailedView::new(position, name, error));
+            }
+        }
+    }
+    Ok(changes)
+}
+
+#[tauri::command(async)]
+fn changes() -> Result<Vec<ChangeView>, ErrorView> {
+    let app = App::from_env()?;
+    let changes = app.changes()?;
+    let view = |change| ChangeView::new(app.home(), change);
+    Ok(changes.iter().map(view).collect())
+}
+
 /// Opens a folder of the last scan in the file browser.
 #[tauri::command]
 async fn open_scanned(
@@ -152,6 +312,8 @@ fn main() -> ExitCode {
             restore,
             open_folder,
             open_parent,
+            places,
+            open_place,
             go_back,
             go_forward,
             refresh,
@@ -159,12 +321,33 @@ fn main() -> ExitCode {
             open_file,
             show_outside,
             path_of,
-            picture
+            picture,
+            create_folder,
+            rename,
+            take,
+            copied,
+            stop_copy,
+            paste,
+            put_into,
+            gather,
+            is_outdated,
+            measure,
+            stop_measuring,
+            discard,
+            undo,
+            changes
         ])
         .setup(|app| {
+            // On a small screen, a part of the window would be out of reach.
+            // Wayland does not tell which screen is the main one.
+            let is_small = app.available_monitors()?.iter().any(|monitor| {
+                let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+                size.width < WIDTH || size.height < HEIGHT + 60.0
+            });
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Bayterek")
-                .inner_size(1280.0, 800.0)
+                .inner_size(WIDTH, HEIGHT)
+                .maximized(is_small)
                 .min_inner_size(640.0, 420.0)
                 // The page never leaves the files inside the program.
                 .on_navigation(|url| url.scheme() == "tauri")

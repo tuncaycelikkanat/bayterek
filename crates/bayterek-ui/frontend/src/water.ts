@@ -28,6 +28,8 @@ export interface Strand {
   from: Drop;
   to: Drop;
   alpha: number;
+  /** Mostly only the part near the second drop shows. */
+  quiet: boolean;
 }
 
 export interface Backdrop {
@@ -82,6 +84,7 @@ in vec4 a_ends;
 in vec4 a_shape;
 in vec4 a_color;
 in vec4 a_start;
+flat out float v_root;
 out vec2 v_point;
 flat out vec4 v_shape;
 flat out vec4 v_color;
@@ -96,6 +99,7 @@ void main() {
   v_shape = vec4(a_shape.xyz, size);
   v_color = a_color;
   v_start = a_start.rgb;
+  v_root = a_shape.w;
   // The light comes from the top left. Is that the left side of the strand?
   v_light = dot(vec2(-along.y, along.x), vec2(-0.55, -0.835));
   gl_Position = place(a_ends.xy + along * v_point.x + vec2(-along.y, along.x) * v_point.y);
@@ -109,21 +113,26 @@ flat in vec4 v_shape;
 flat in vec4 v_color;
 flat in vec3 v_start;
 flat in float v_light;
+flat in float v_root;
 out vec4 color;
 void main() {
   float from = max(v_point.x - v_shape.x * 0.9, 0.0) / max(v_shape.x * 0.32, 0.01);
   float to = max(v_shape.w - v_point.x - v_shape.y * 0.9, 0.0) / max(v_shape.y * 0.5, 0.01);
   float thin = clamp(v_shape.y * 0.045, 0.35, 1.6);
-  float wide = thin + v_shape.x * 0.16 * exp(-from) + v_shape.y * 0.42 * exp(-to);
+  float wide = thin + v_shape.x * v_root * exp(-from) + v_shape.y * 0.42 * exp(-to);
   float inside = 1.0 - smoothstep(wide - 0.7, wide + 0.7, abs(v_point.y));
   // Inside the first drop, all strands together would look like a star.
   float alpha = inside * v_color.a * smoothstep(0.7, 0.95, v_point.x / max(v_shape.x, 0.01));
+  float gap = v_shape.w - v_point.x - v_shape.y;
+  alpha *= mix(1.0, max(0.16, 1.0 - smoothstep(0.3, 1.4, gap / v_shape.y)), v_shape.z);
   // Round like a jet of water: dark edges and a bright line on the lit side.
   float across = clamp(v_point.y / max(wide, 0.01), -1.0, 1.0);
   vec3 tone = mix(v_start, v_color.rgb, smoothstep(0.0, 0.6, v_point.x / v_shape.w));
   tone *= 1.0 - 0.28 * across * across;
   float shine = (1.0 - smoothstep(0.0, 0.32, abs(across - 0.45 * sign(v_light)))) * smoothstep(1.0, 3.0, wide);
   tone = mix(tone, vec3(1.0), shine * 0.7);
+  // Near the first drop the strand has its pale water, not its full color.
+  tone = mix(mix(v_start, vec3(1.0), 0.45), tone, smoothstep(1.0, 1.6, v_point.x / max(v_shape.x, 0.01)));
   color = vec4(tone * alpha, alpha);
 }
 `;
@@ -194,7 +203,12 @@ void main() {
   float z = sqrt(1.0 - inside * inside);
   vec2 out_way = p / max(r, 0.001);
   float ring = sin(r * 15.0 - u_time * 10.0) * v_motion.z * (1.0 - smoothstep(0.5, 1.0, r));
-  vec3 n = normalize(vec3(out_way * (inside + ring * 0.22), z));
+  // Slow swells tilt the surface, so the light and the picture behind it move.
+  float swell = 0.03 + v_motion.x * 1.8;
+  vec2 wave = vec2(
+    sin(p.y * 3.4 + u_time * 1.3 + v_motion.y) + 0.5 * sin(p.x * 5.6 - u_time * 1.9 + v_motion.y * 2.0),
+    cos(p.x * 3.8 - u_time * 1.1 + v_motion.y) + 0.5 * cos(p.y * 5.2 + u_time * 1.7));
+  vec3 n = normalize(vec3(out_way * (inside + ring * 0.22) + wave * swell * z, z));
 
   // The surface is steep at the edge, so the picture bends more there.
   vec2 bend = -n.xy * (1.0 - z * 0.6) * v_radius * 1.5;
@@ -213,13 +227,16 @@ void main() {
   }
   // Light enters at the top left and gathers on the other side.
   float side = dot(n.xy, -LIGHT);
-  body *= 1.0 - 0.3 * smoothstep(0.0, 1.0, -side) * (1.0 - 0.5 * u_dark);
+  body *= mix(vec3(1.0), mix(tone, vec3(1.0), 0.35), 0.55 * smoothstep(0.0, 1.0, -side) * (1.0 - 0.5 * u_dark));
   float gather = smoothstep(0.1, 0.85, side) * (1.0 - smoothstep(0.8, 1.0, r));
   body = mix(body, mix(tone, vec3(1.0), 0.72), gather * mix(0.75, 0.5, u_dark) * (v_picture > 0.5 ? 0.45 : 1.0));
   body = mix(body, tone * mix(0.6, 1.1, u_dark), pow(steep, 3.0) * 0.7);
 
   float shine = dot(n, normalize(vec3(LIGHT * 0.95, 1.0)));
-  float spot = smoothstep(0.972, 0.99, shine) + 0.3 * pow(max(shine, 0.0), 14.0);
+  // A soft window at the top and a thin bright rim, like the sky on water.
+  float sky = smoothstep(0.35, 0.8, n.y) * (1.0 - smoothstep(0.86, 0.97, r)) * 0.22;
+  float rim = smoothstep(0.9, 0.965, r) * (1.0 - smoothstep(0.975, 1.0, r)) * (0.25 + 0.75 * smoothstep(-0.2, 0.9, side));
+  float spot = 0.85 * smoothstep(0.978, 0.996, shine) + 0.22 * pow(max(shine, 0.0), 14.0) + sky + rim * 0.5;
   float second = smoothstep(0.992, 0.998, dot(n, normalize(vec3(-LIGHT * 1.15, 1.0)))) * 0.55;
   body = mix(body, vec3(1.0), clamp(spot + second, 0.0, 1.0) * mix(0.95, 0.8, u_dark));
 
@@ -355,9 +372,9 @@ export class Water {
     use(this.strand);
     instances(
       this.strand,
-      strands.flatMap(({ from, to, alpha }) => [
+      strands.flatMap(({ from, to, alpha, quiet }) => [
         ...[from.x, from.y, to.x, to.y],
-        ...[from.radius, to.radius, 0, 0],
+        ...[from.radius, to.radius, Number(quiet), strands.length > 12 ? Math.max(0.05, 1.9 / strands.length) : 0.16],
         ...[...to.color, alpha],
         ...[...from.color, 0],
       ]),

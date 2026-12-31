@@ -35,6 +35,8 @@ const state = {
   selected: null as number | null,
   /** Null until it is loaded, and again when it is out of date. */
   history: null as api.Action[] | null,
+  /** What the file browser changed. Loaded together with the history. */
+  changes: [] as api.Change[],
   /** Stops a failed load from being repeated until the user asks again. */
   historyFailed: false,
   /** Rebuilt on every render, so that it follows the language. */
@@ -42,7 +44,7 @@ const state = {
 };
 
 function failureText(error: unknown): string {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
+  if (typeof error !== "object" || error === null || typeof (error as Partial<api.Failure>).code !== "string") {
     return `${t("error.unknown")} ${visible(String(error))}`;
   }
   const { code, detail } = error as api.Failure;
@@ -76,7 +78,8 @@ function showHistory(): void {
     const { message } = state;
     void run("loading", async () => {
       state.historyFailed = true;
-      state.history = (await api.history()).reverse();
+      state.changes = await api.changes();
+      state.history = await api.history();
       state.historyFailed = false;
       state.message = message;
     });
@@ -362,34 +365,82 @@ function leftoverDetail(number: number, item: number, leftover: api.Leftover): C
   ];
 }
 
+/** A row of the history. */
+interface Entry {
+  time: string;
+  what: string;
+  path: string;
+  result: string;
+  undo: (() => Promise<void>) | null;
+}
+
+/** Takes back a change of the file browser from the history. */
+const undo = (change: api.Change) =>
+  run("restore.running", async () => {
+    try {
+      const { failed } = await api.undo([change.id]);
+      if (failed[0]) throw failed[0].error;
+      files.tookBack(change.id);
+    } finally {
+      state.history = null;
+    }
+    state.message = { error: false, text: () => t("restore.done", { path: visible(change.path) }) };
+  });
+
 function renderHistory(): Child[] {
   if (!state.history) return [];
-  if (state.history.length === 0) return [el("p", "", t("history.empty"))];
+  if (state.history.length + state.changes.length === 0) return [el("p", "", t("history.empty"))];
   const head = (["history.time", "history.action", "history.path", "history.state"] as const).map((key) =>
     el("th", "", t(key)),
   );
-  const rows = state.history.map((action) => {
+  const actions = state.history.map((action): Entry => {
     const kind = action.restores === null ? "trash" : "restore";
     const actionKey: Key = action.state === "done" ? `history.${kind}` : `history.${kind}.failed`;
     const result =
       action.state === "failed"
         ? t("state.failed", { reason: failureText(action) })
         : t(action.restored ? "state.restored" : `state.${action.state}`);
+    return {
+      time: action.time,
+      what: `${action.id}. ${t(actionKey, { id: action.restores ?? "" })}`,
+      path: visible(action.path),
+      result,
+      undo: action.canRestore ? () => restore(action) : null,
+    };
+  });
+  const changes = state.changes.map((change): Entry => {
+    // A stopped copy left it, and nobody wants it back.
+    const isPart = change.kind === "discard" && /\/\.bayterek-copy-\d+$/.test(change.path);
+    const kind = t(isPart ? "history.part" : `history.${change.kind}`);
+    return {
+      time: change.time,
+      what: change.isUndo ? t("history.undo", { kind }) : kind,
+      path: visible(change.path) + (change.destination === null ? "" : ` → ${visible(change.destination)}`),
+      result:
+        change.state === "failed"
+          ? t("state.failed", { reason: failureText(change) })
+          : t(change.undone ? "state.undone" : `state.${change.state}`),
+      undo: change.canUndo && !isPart ? () => undo(change) : null,
+    };
+  });
+  // Both lists are in order, so equal times keep their order, too.
+  const entries = [...actions, ...changes].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)).reverse();
+  const rows = entries.map((entry) => {
     const last = el("td");
-    if (action.canRestore) {
+    if (entry.undo) {
       const button = el("button", "", t("restore"));
       button.type = "button";
       button.disabled = state.busy !== null;
-      button.onclick = () => void restore(action);
+      button.onclick = () => void entry.undo?.();
       last.append(button);
     }
     return el(
       "tr",
       "",
-      el("td", "", new Date(action.time).toLocaleString(language())),
-      el("td", "", `${action.id}. ${t(actionKey, { id: action.restores ?? "" })}`),
-      el("td", "path", visible(action.path)),
-      el("td", "", result),
+      el("td", "", new Date(entry.time).toLocaleString(language())),
+      el("td", "", entry.what),
+      el("td", "path", entry.path),
+      el("td", "", entry.result),
       last,
     );
   });
@@ -421,7 +472,7 @@ function explain(names: string[]): Child[] {
       button,
     ];
   }
-  return [head, el("p", "muted note", t("files.origin.none"))];
+  return [];
 }
 
 /** Opens a scanned folder in the file browser. */
@@ -437,7 +488,14 @@ function lookInside(scan: api.Scan, index: number): HTMLElement {
   return el("p", "look", button);
 }
 
-const files = new Files({ failureText, explain });
+const files = new Files({
+  failureText,
+  explain,
+  changed: () => {
+    state.history = null;
+    if (state.tab === "history") showHistory();
+  },
+});
 const graph = new Graph(ui.graph, select);
 /** The scan that the graph shows now. */
 let drawn: api.Scan | null = null;
@@ -493,7 +551,7 @@ function render(): void {
   }
   ui.scan.textContent = t("scan");
   ui.scan.disabled = state.busy !== null;
-  ui.scan.hidden = state.tab === "files";
+  ui.scan.hidden = state.tab !== "folders";
   ui.language.value = language();
   byId("language-label").textContent = `${t("language")} `;
   byId("theme-label").textContent = `${t("theme")} `;

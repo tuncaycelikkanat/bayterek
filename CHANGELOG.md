@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Adds a file browser for the home directory. A folder is a drop of water with its contents
+  around it, next to a list and the properties.
+- Opens files with their usual program, and shows pictures inside the drops. Programs and
+  scripts are not started.
+- Makes folders, and renames, moves, copies and trashes files, also several at once. Every
+  action can be taken back and is in the history. Nothing is replaced or deleted for good.
+- Drags entries onto folders, places and the path, and collects chosen entries in a new
+  folder.
+- Shows a picture large with Space, and adds up a folder on request.
+- Links the cleanup to the browser: "Look inside" for a folder, and where a folder in the
+  browser came from.
+- Opens the window maximised on small screens.
+
 ## 0.1.0 (2026-12-31)
 
 The first version.

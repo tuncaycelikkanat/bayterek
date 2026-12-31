@@ -19,7 +19,7 @@ const EXECUTE_BITS: u32 = 0o111;
 
 /// Names of files that run something or install something. Names are compared
 /// without case.
-const REFUSED_ENDINGS: [&str; 34] = [
+const REFUSED_ENDINGS: [&str; 40] = [
     "apk",
     "appimage",
     "bash",
@@ -38,11 +38,15 @@ const REFUSED_ENDINGS: [&str; 34] = [
     "flatpak",
     "flatpakref",
     "flatpakrepo",
+    "hta",
     "jar",
     "jnlp",
+    "jse",
     "ksh",
     "lnk",
     "msi",
+    "msp",
+    "pif",
     "ps1",
     "reg",
     "rpm",
@@ -51,12 +55,14 @@ const REFUSED_ENDINGS: [&str; 34] = [
     "service",
     "sh",
     "so",
+    "vbe",
     "vbs",
     "wsf",
+    "wsh",
     "zsh",
 ];
 
-const REFUSED_TYPES: [&str; 24] = [
+const REFUSED_TYPES: [&str; 25] = [
     "application/java-archive",
     "application/vnd.android.package-archive",
     "application/vnd.appimage",
@@ -80,6 +86,7 @@ const REFUSED_TYPES: [&str; 24] = [
     "application/x-sharedlib",
     "application/x-shellscript",
     "inode/symlink",
+    "application/x-alpm-package",
     "text/x-shellscript",
 ];
 
@@ -167,6 +174,8 @@ fn has_refused_ending(name: &OsStr) -> bool {
     let name = name.to_string_lossy().trim_end().to_lowercase();
     name.rsplit_once('.')
         .is_some_and(|(_, ending)| REFUSED_ENDINGS.contains(&ending))
+        // Packages of pacman.
+        || name.contains(".pkg.tar")
 }
 
 fn starts_like_a_program(start: &[u8]) -> bool {
@@ -258,6 +267,7 @@ mod tests {
             "photo.jpg.exe",
             "a.sh ",
             "x.tar.run",
+            "zed-1-1-x86_64.pkg.tar.zst",
         ] {
             assert!(has_refused_ending(OsStr::new(name)), "{name}");
         }

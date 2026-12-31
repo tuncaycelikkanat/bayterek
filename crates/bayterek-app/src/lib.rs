@@ -9,9 +9,10 @@ mod scan;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use bayterek_core::{Entry, Leftover, ReadError, ScanError};
-use bayterek_safety::{Action, Failure, Store, check_path};
+use bayterek_core::{Entry, Leftover, ReadError, ScanError, Size, names_below, read_mount_points};
+use bayterek_safety::{Action, Change, ChangeKind, Progress, Seen, Store, check_path};
 
+pub use bayterek_safety::Failure;
 pub use open::OpenError;
 pub use privilege::{PrivilegeError, refuse_root};
 pub use scan::{Problem, Scan, Source};
@@ -65,6 +66,55 @@ impl App {
         bayterek_core::list_folder(&self.home, folder)
     }
 
+    /// How much space a folder takes. `keep_going` can stop it early.
+    pub fn measure(
+        &self,
+        folder: &[OsString],
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<Size, ScanError> {
+        bayterek_core::measure(&self.home, folder, keep_going)
+    }
+
+    /// Differs from an earlier time if something came or went in the folder.
+    pub fn folder_time(&self, folder: &[OsString]) -> Result<(i64, i64), ScanError> {
+        bayterek_core::folder_time(&self.home, folder)
+    }
+
+    /// The folders of the user that exist, like the one for downloads. Links
+    /// are left out, because they cannot be opened.
+    pub fn places(&self) -> Vec<Vec<OsString>> {
+        // A disk that does not answer must not stop the browser.
+        let Ok(mounts) = read_mount_points() else {
+            return Vec::new();
+        };
+        let mut places = Vec::new();
+        for path in bayterek_safety::user_folders(&self.home).unwrap_or_default() {
+            let path = self.home.join(path);
+            let is_away =
+                |mount: &PathBuf| path.starts_with(mount) && !self.home.starts_with(mount);
+            if mounts.iter().any(is_away) {
+                continue;
+            }
+            let metadata = path.symlink_metadata();
+            let place = names_below(&self.home, &path);
+            if let Some(place) = place
+                && metadata.is_ok_and(|metadata| metadata.is_dir())
+                && !places.contains(&place)
+            {
+                places.push(place);
+            }
+        }
+        places
+    }
+
+    /// Tells for each listed entry whether it must stay where it is.
+    pub fn locked(&self, folder: &[OsString], entries: &[Entry]) -> Vec<bool> {
+        let names = entries.iter().map(|entry| entry.name.as_os_str());
+        // If the rules cannot be read, every change fails anyway.
+        bayterek_safety::locked(&self.home, folder, names)
+            .unwrap_or_else(|_| vec![true; entries.len()])
+    }
+
     /// Opens a listed file with the default program. Refuses programs.
     pub fn open_file(&self, folder: &[OsString], entry: &Entry) -> Result<(), OpenError> {
         open::open(&self.home, folder, entry)
@@ -95,6 +145,64 @@ impl App {
         let mut path = self.home.clone();
         path.extend(folder);
         path
+    }
+
+    /// Makes an empty folder. Like all changes, it returns its ID.
+    pub fn create_folder(&self, folder: &[OsString], name: &str) -> Result<i64, AppError> {
+        Ok(Store::open(&self.home)?.create_folder(folder, name)?)
+    }
+
+    pub fn rename(&self, folder: &[OsString], entry: &Entry, name: &str) -> Result<i64, AppError> {
+        Ok(Store::open(&self.home)?.rename(seen(folder, entry), name)?)
+    }
+
+    /// Moves a listed entry into another folder.
+    pub fn move_entry(
+        &self,
+        folder: &[OsString],
+        entry: &Entry,
+        to: &[OsString],
+    ) -> Result<i64, AppError> {
+        Ok(Store::open(&self.home)?.move_into(seen(folder, entry), to)?)
+    }
+
+    /// Copies a listed entry into a folder. Also returns the name of the copy.
+    pub fn copy_entry(
+        &self,
+        folder: &[OsString],
+        entry: &Entry,
+        to: &[OsString],
+        progress: Progress<'_>,
+    ) -> Result<(i64, OsString), AppError> {
+        check_trash_location(&self.home)?;
+        Ok(Store::open(&self.home)?.copy_into(seen(folder, entry), to, progress)?)
+    }
+
+    /// Moves a listed entry to the trash.
+    pub fn discard(&self, folder: &[OsString], entry: &Entry) -> Result<i64, AppError> {
+        check_trash_location(&self.home)?;
+        Ok(Store::open(&self.home)?.discard(seen(folder, entry))?)
+    }
+
+    /// Takes back a change of the file browser.
+    pub fn undo(&self, id: i64) -> Result<Change, AppError> {
+        let store = Store::open(&self.home)?;
+        let needs_trash =
+            |change: &Change| change.id == id && !matches!(change.kind, ChangeKind::Move(_));
+        if store.changes()?.iter().any(needs_trash) {
+            check_trash_location(&self.home)?;
+        }
+        let undo = store.undo(id)?;
+        let change = store
+            .changes()?
+            .into_iter()
+            .find(|change| change.id == undo);
+        Ok(change.ok_or(Failure::NothingToRestore)?)
+    }
+
+    /// What the file browser changed, oldest first.
+    pub fn changes(&self) -> Result<Vec<Change>, AppError> {
+        Ok(bayterek_safety::changes(&self.home)?)
     }
 
     /// Finds the leftover at `path` and checks that it may be moved. Interfaces
@@ -148,6 +256,14 @@ impl App {
             .flat_map(|(_, result)| result.leftovers)
             .find(|leftover| leftover.path == path)
             .ok_or(AppError::NotListed(scan.problems))
+    }
+}
+
+fn seen<'a>(folder: &'a [OsString], entry: &'a Entry) -> Seen<'a> {
+    Seen {
+        folder,
+        name: &entry.name,
+        identity: entry.identity.as_ref(),
     }
 }
 

@@ -126,8 +126,7 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir sekmedir.
 
 - Yalnızca ev dizini gezilir. Diskler, USB ve ev dizini dışı sonraya kalır.
-- Aşama 10'a kadar hiçbir dosya değiştirilmez.
-- Sayfa yol adı gönderemez; yalnızca son listedeki bir öğenin numarasını veya üst klasörün derinliğini söyler.
+- Sayfa yol gönderemez; yalnızca son listedeki bir öğenin numarasını, bir kısa yolun numarasını, üst klasörün derinliğini veya kullanıcının yazdığı tek bir yeni adı söyler.
 - Sembolik bağlar gösterilir ama içine girilmez. Klasörler adım adım, bağ takip etmeden açılır.
 - Başka bir disk veya ağ klasörü (bağlama noktası) gösterilir ama ona hiçbir şey sorulmaz, içine girilmez.
 - Klasör okunurken kilit tutulmaz ve en son istek geçerlidir; yanıt vermeyen klasör gezgini durdurmaz.
@@ -135,13 +134,25 @@ Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir s
 - Dosya, masaüstünün varsayılan programıyla açılır (`gio`, kabuk yok). Açmadan hemen önce dosyanın listelenen dosya olduğu yeniden kontrol edilir.
 - Çalıştırılabilir, betik, `.desktop` ve kurulum dosyaları açılmaz; çalıştırma izni olan her dosya da böyle sayılır.
 - Resimler sayfada, sırayla çözülür; 24 MiB'den veya 60 megapikselden büyükler gösterilmez. Diske küçük resim yazılmaz.
-- Damlaların yeri sıralamaya bağlı değildir; gizli dosyalar en sona eklenir.
+- Damlaların yeri sıralamaya bağlı değildir; gizli dosyalar en sona eklenir. Hepsi sığmazsa listede (aramada, sıralamada) önce gelenler damla alır.
+- Boşluk tuşu resmi büyük gösterir. Klasörün kapladığı alan yalnızca istenince hesaplanır; bağlar ve bağlama noktaları sayılmaz.
+- Pencere öndeyken klasörün değişme zamanına birkaç saniyede bir bakılır; değiştiyse yeniden okunur.
 - Özelliklerde, taranan klasörlerin kaynağı "Nereden geldi?" başlığıyla gösterilir. Gezginde kalıntı rozeti veya çöp önerisi yoktur; yalnızca Temizlik sekmesine bağlantı verilir.
 - Ortadaki damla bulunulan klasördür, çevresindekiler içindekilerdir. Damlanın boyutu dosyada boyutu, klasörde öğe sayısını; rengi dosya türünü gösterir. Gizli dosyalar daha saydamdır.
 - Graph adların okunacağı kadar, en çok 150 öğe gösterir; kalanı "+N" damlasında toplanır. Listede her zaman hepsi bulunur.
 - Çizim WebGL2 ile kütüphanesiz yapılır. WebGL2 yoksa düz canvas'a dönülür.
 - Hareket kendiliğinden durur, böylece boştayken işlemci kullanılmaz. Hareketi azaltma ayarına uyulur.
 - Dosya işlemleri için ayrı koruma kuralları ve testler yazılır; temizlik için olan çöp kuralları gevşetilmez. Var olan dosyanın üzerine yazılmaz, kalıcı silme yoktur.
+- Gezginin koruma kuralları `place.rs`, günlüğü `changes` tablosundadır; temizliğin `protected.rs` kuralları ve `actions` tablosu ayrıdır.
+- Anahtarlar, parola depoları, çöp, kurulu Flatpak'lar ve Bayterek'in kendi dosyaları değiştirilmez, içlerine bir şey konmaz. Bunları içeren klasörler, `~/.config` gibi ortak klasörler, `user-dirs.dirs` klasörleri ve bağlama noktaları taşınmaz.
+- Başka dosya sistemine taşıma başarısız sayılır. Kopyalayıp silmeye geçilmez.
+- Kopya, bitene kadar `.bayterek-copy-<no>` adıyla durur; ancak tamamlanınca asıl adını alır. Ad doluysa `ad (2).uzantı` olur. Yarım kalan kopya çöpe gönderilir. Anahtarlar, parola depoları ve parolaları içeren program klasörleri (`.mozilla`, `.thunderbird`, `.aws`, `.kube`) kopyalanmaz.
+- Birden çok öğeyle yapılan işlem tek adımda geri alınır; her öğenin sonucu günlüğe ayrı yazılır.
+- Birden çok öğeyi değiştiren komut hepsini tek seferde adlandırır; program işe başlamadan önce hepsini belirler.
+- Basılı tutulan tuş işlemi yinelemez. Aramanın gizlediği seçili öğelere işlem uygulanmaz.
+- Yarıda kalan işlem sonraki açılışta sonuçlandırılır; anlaşılamayan kayıt temizliği durdurmaz.
+- Yeni klasörü geri almak, klasör boşsa onu çöpe gönderir.
+- Çöpe göndermede yalnızca gizli yerler için onay sorulur; diğerlerinde "Geri al" düğmesi çıkar.
 - Gezginde görünen dosyalar kalıntı olarak önerilmez.
 
 ## Aşamalar
@@ -241,3 +252,13 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Sağ tık menüsü: aç, dosya yöneticisinde göster, yolu kopyala
 - [x] Resimlerin damla içinde ve özelliklerde gösterilmesi
 - [ ] Proje sahibi kendi programlarıyla dener
+
+**Aşama 10**
+
+- [x] Gezginin koruma kuralları ve testleri
+- [x] Yeni klasör, yeniden adlandırma, taşıma, çöp, geri alma
+- [x] Damlayı klasöre sürükleme
+- [x] Kopyalama
+- [x] Çoklu seçim ve tek adımda geri alma
+- [x] Kısa yollar (`user-dirs.dirs` klasörleri)
+- [ ] Proje sahibi işlemleri dener

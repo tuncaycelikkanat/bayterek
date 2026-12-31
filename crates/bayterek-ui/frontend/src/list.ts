@@ -10,13 +10,26 @@ export interface Row {
   className: string;
 }
 
+/** What a click or a key does with the entries that were chosen before. */
+export type SelectMode = "only" | "add" | "range";
+
+export const modeOf = (event: MouseEvent | KeyboardEvent): SelectMode =>
+  event.shiftKey ? "range" : event.ctrlKey ? "add" : "only";
+
 export interface ListActions {
-  select(index: number): void;
+  /** Null for the space below the rows. */
+  select(index: number | null, mode?: SelectMode): void;
+  /** Selects or leaves the row, or only moves to it. */
+  walk(index: number, toggle: boolean): void;
   open(index: number): void;
   /** The right button, on a row or below them. */
   menu(index: number | null, x: number, y: number): void;
   /** The pointer is over this row. */
   touch(index: number): void;
+  /** A row is dragged over this place of the window. */
+  carry(index: number, x: number, y: number): void;
+  /** The drag ended there. Null if it was given up. */
+  drop(index: number, at: { x: number; y: number } | null): void;
 }
 
 const ROW_HEIGHT = 34;
@@ -25,8 +38,13 @@ const DOUBLE_CLICK = 450;
 
 export class List {
   private rows: Row[] = [];
+  private chosen: ReadonlySet<number> = new Set();
   private selected: number | null = null;
   private clicked: { index: number; time: number } | null = null;
+  /** Where the left button went down. */
+  private drag: { index: number; x: number; y: number } | null = null;
+  /** The pointer moved since then, so its click means nothing. */
+  private dragged = false;
   private readonly space = el("div", "space");
 
   constructor(
@@ -34,6 +52,7 @@ export class List {
     private readonly actions: ListActions,
   ) {
     this.space.setAttribute("role", "presentation");
+    element.setAttribute("aria-multiselectable", "true");
     element.append(this.space);
     element.onscroll = () => this.render();
     new ResizeObserver(() => this.render()).observe(element);
@@ -42,13 +61,18 @@ export class List {
       return row ? Number(row.dataset.index) : null;
     };
     element.onclick = (event) => {
+      if (this.dragged) return;
       const index = rowOf(event);
-      if (index === null) return;
+      if (index === null) {
+        if (modeOf(event) === "only") actions.select(null);
+        return;
+      }
       // Selecting draws the rows again, so the page sees no double click.
-      const twice = this.clicked?.index === index && event.timeStamp - this.clicked.time < DOUBLE_CLICK;
+      const mode = modeOf(event);
+      const twice = mode === "only" && this.clicked?.index === index && event.timeStamp - this.clicked.time < DOUBLE_CLICK;
       this.clicked = twice ? null : { index, time: event.timeStamp };
       if (twice) actions.open(index);
-      else actions.select(index);
+      else actions.select(index, mode);
     };
     element.oncontextmenu = (event) => {
       event.preventDefault();
@@ -58,19 +82,38 @@ export class List {
       const index = rowOf(event);
       if (index !== null) actions.touch(index);
     };
+    element.onpointerdown = (event) => {
+      const index = rowOf(event);
+      this.dragged = false;
+      this.drag = event.button === 0 && index !== null ? { index, x: event.clientX, y: event.clientY } : null;
+    };
+    element.onpointermove = (event) => {
+      const { drag } = this;
+      if (!drag || (!this.dragged && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6)) return;
+      if (!this.dragged) element.setPointerCapture(event.pointerId);
+      this.dragged = true;
+      actions.carry(drag.index, event.clientX, event.clientY);
+    };
+    // The rows are no text, and dragging would mark what is around them.
+    element.onselectstart = (event) => event.preventDefault();
+    element.onpointerup = (event) => this.endDrag({ x: event.clientX, y: event.clientY });
+    element.onpointercancel = () => this.endDrag(null);
     element.onkeydown = (event) => this.key(event);
   }
 
   set(rows: Row[]): void {
+    // The numbers can mean other entries now.
+    this.stopDrag();
     this.rows = rows;
     this.clicked = null;
     this.space.style.height = `${rows.length * ROW_HEIGHT}px`;
     this.render();
   }
 
-  /** Marks a row and scrolls to it if it is not visible. */
-  select(index: number | null): void {
-    this.selected = index;
+  /** Marks the chosen rows and scrolls to the selected one. */
+  select(chosen: ReadonlySet<number>, selected: number | null): void {
+    this.chosen = chosen;
+    this.selected = selected;
     const position = this.position();
     if (position >= 0) {
       const top = position * ROW_HEIGHT;
@@ -83,13 +126,29 @@ export class List {
 
   /** Where a menu for the selected row belongs. */
   menuPlace(): { x: number; y: number } {
-    const row = this.space.querySelector('[aria-selected="true"]') ?? this.element;
+    const row = this.space.querySelector(`#row-${this.selected}`) ?? this.element;
     const { left, top } = row.getBoundingClientRect();
     return { x: left + 40, y: top + ROW_HEIGHT };
   }
 
-  scrollToTop(): void {
-    this.element.scrollTop = 0;
+  /** Ends a drag without a change. False if there is none. */
+  stopDrag(): boolean {
+    return this.drag !== null && this.dragged && this.endDrag(null);
+  }
+
+  private endDrag(at: { x: number; y: number } | null): boolean {
+    const { drag } = this;
+    this.drag = null;
+    if (drag && this.dragged) this.actions.drop(drag.index, at);
+    return true;
+  }
+
+  get scroll(): number {
+    return this.element.scrollTop;
+  }
+
+  scrollTo(top: number): void {
+    this.element.scrollTop = top;
   }
 
   focus(): void {
@@ -108,11 +167,12 @@ export class List {
     this.space.replaceChildren(
       ...this.rows.slice(first, last).map((row, offset) => {
         const position = first + offset;
-        const element = el("div", `row ${row.className}`, ...row.fill());
+        const lead = row.index === this.selected ? "lead" : "";
+        const element = el("div", `row ${row.className} ${lead}`, ...row.fill());
         element.id = `row-${row.index}`;
         element.dataset.index = String(row.index);
         element.setAttribute("role", "option");
-        element.setAttribute("aria-selected", String(row.index === this.selected));
+        element.setAttribute("aria-selected", String(this.chosen.has(row.index)));
         element.setAttribute("aria-setsize", String(this.rows.length));
         element.setAttribute("aria-posinset", String(position + 1));
         element.style.top = `${position * ROW_HEIGHT}px`;
@@ -120,15 +180,24 @@ export class List {
       }),
     );
     // Screen readers read this row while the list itself has the focus.
-    if (this.position() >= 0) this.element.setAttribute("aria-activedescendant", `row-${this.selected}`);
+    if (this.space.querySelector(`#row-${this.selected}`)) this.element.setAttribute("aria-activedescendant", `row-${this.selected}`);
     else this.element.removeAttribute("aria-activedescendant");
   }
 
   private key(event: KeyboardEvent): void {
-    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.altKey || event.metaKey) return;
     const at = this.position();
+    if (event.ctrlKey && event.key === " " && this.selected !== null && at >= 0) {
+      event.preventDefault();
+      this.actions.walk(this.selected, true);
+      return;
+    }
+    if (event.ctrlKey && !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const mode = modeOf(event);
     if (event.key === "Enter" && this.selected !== null && at >= 0) {
       event.preventDefault();
+      // A held key would open it again and again.
+      if (event.repeat) return;
       this.actions.open(this.selected);
       return;
     }
@@ -145,6 +214,7 @@ export class List {
     if (next === undefined) return;
     event.preventDefault();
     const row = this.rows[Math.min(end, Math.max(0, next))];
-    if (row) this.actions.select(row.index);
+    if (row && event.ctrlKey && !event.shiftKey) this.actions.walk(row.index, false);
+    else if (row) this.actions.select(row.index, mode);
   }
 }

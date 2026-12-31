@@ -50,14 +50,15 @@
     </main>
     <main id="files" hidden>
       <div id="files-bar">
-        <button id="files-back" type="button">←</button>
-        <button id="files-forward" type="button">→</button>
-        <button id="files-up" type="button">↑</button>
+        <button id="files-back" type="button"></button>
+        <button id="files-forward" type="button"></button>
+        <button id="files-up" type="button"></button>
         <nav id="files-path" class="card"></nav>
         <input id="files-search" type="search" autocomplete="off" spellcheck="false" />
-        <label><input id="files-hidden" type="checkbox" /> <span id="files-hidden-label"></span></label>
+        <button id="files-hidden" type="button" aria-pressed="false"></button>
       </div>
       <div id="files-side" class="card">
+        <nav id="files-places"></nav>
         <div id="files-order">
           <label><span id="files-sort-label"></span> <select id="files-sort"></select></label>
           <button id="files-direction" type="button"></button>
@@ -68,14 +69,18 @@
       <div id="files-drops" class="card">
         <canvas id="files-water"></canvas>
         <canvas id="files-canvas" role="application" tabindex="0"></canvas>
+        <div id="files-preview" hidden></div>
       </div>
       <section id="files-detail" class="card"></section>
       <div id="files-notes">
         <p id="files-note" role="status"></p>
+        <p id="files-progress" hidden><span id="files-copied"></span> <button id="files-stop" type="button"></button></p>
+        <p id="files-spoken" class="spoken" aria-live="polite"></p>
         <ul id="files-legend"></ul>
       </div>
     </main>
     <main id="history" class="card" hidden></main>
+    <dialog id="ask" aria-labelledby="ask-title"></dialog>
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>
       <div id="confirm-body"></div>

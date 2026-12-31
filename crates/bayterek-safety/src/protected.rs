@@ -6,7 +6,7 @@ use std::path::{Component, Path};
 /// Only directories directly inside these may be moved. The second list holds
 /// names that are never moved, because they are shared by many programs, hold
 /// secrets, or belong to Bayterek itself. They are compared without case.
-const ROOTS: [(&[&str], &[&str]); 5] = [
+pub(crate) const ROOTS: [(&[&str], &[&str]); 5] = [
     (&[".var", "app"], &[]),
     (&[".cache"], &["bayterek"]),
     (

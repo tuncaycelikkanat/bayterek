@@ -12,9 +12,13 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use bayterek_core::Identity;
+use std::thread;
+use std::time::{Duration, Instant};
+
 use rustix::fs::{AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 
+use crate::changes::{Change, Changes};
 use crate::directory::{identify, open_below, open_home, rename};
 use crate::failure::Failure;
 use crate::journal::{Action, ActionKind, ActionState, Journal};
@@ -22,33 +26,73 @@ use crate::protected::{Target, check_path};
 
 const STATE: [&str; 3] = [".local", "state", "bayterek"];
 const JOURNAL_FILE: &str = "journal.sqlite";
+/// How long to wait for another process before giving up.
+const PATIENCE: Duration = Duration::from_secs(2);
 const LOCK_FILE: &str = "lock";
 const TRASH: [&str; 3] = [".local", "share", "Trash"];
+/// A name with `.10000.trashinfo` must fit into 255 bytes.
+const MAX_TRASH_NAME: usize = 238;
 const MAX_NAME_ATTEMPTS: u32 = 10_000;
 /// Far more than an entry with the longest possible path needs.
 const MAX_INFO_SIZE: u64 = 64 * 1024;
 
 /// Access to the journal and the trash. Only one process can hold it.
 pub struct Store {
-    home_path: PathBuf,
-    home: OwnedFd,
-    journal: Journal,
+    pub(crate) home_path: PathBuf,
+    pub(crate) home: OwnedFd,
+    pub(crate) journal: Journal,
     _lock: File,
 }
 
-struct Trash {
-    files: OwnedFd,
+pub(crate) struct Trash {
+    pub(crate) files: OwnedFd,
     info: OwnedFd,
 }
 
+/// What the trash knows about an entry.
+pub(crate) struct Record<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) time: &'a str,
+    pub(crate) inode: u64,
+}
+
+impl Record<'_> {
+    pub(crate) fn text(&self) -> String {
+        info_text(self.path, self.time)
+    }
+}
+
+/// Reads what an entry is, or fails if it is not of the right type.
+type Identify = fn(&OwnedFd, &OsStr) -> Result<Identity, Errno>;
+
 /// Lists all actions, oldest first. Creates nothing if there is no journal.
 pub fn history(home: &Path) -> Result<Vec<Action>, Failure> {
+    read(home, Journal::all)
+}
+
+/// Lists what the file browser changed, oldest first. Creates nothing if there
+/// is no journal.
+pub fn changes(home: &Path) -> Result<Vec<Change>, Failure> {
+    read(home, |journal| Changes(journal.connection()).all())
+}
+
+fn read<T: Default>(
+    home: &Path,
+    read: impl FnOnce(&Journal) -> Result<T, Failure>,
+) -> Result<T, Failure> {
     let mut journal = home.to_owned();
     journal.extend(STATE);
     journal.push(JOURNAL_FILE);
     match journal.symlink_metadata() {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-        _ => Store::open(home)?.journal.all(),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(T::default()),
+        _ => {}
+    }
+    match Store::open_within(home, Duration::ZERO) {
+        Ok(store) => read(&store.journal),
+        // A copy can take long. What it did so far can be shown already. The
+        // same goes for a full disk, where nothing can be written.
+        Err(Failure::Busy | Failure::Journal(_)) => read(&Journal::open_to_read(&journal)?),
+        Err(error) => Err(error),
     }
 }
 
@@ -56,6 +100,11 @@ impl Store {
     /// `home` must be a canonical path. Also settles actions that an earlier
     /// process could not finish.
     pub fn open(home: &Path) -> Result<Self, Failure> {
+        // Another process may only want to read the history.
+        Self::open_within(home, PATIENCE)
+    }
+
+    fn open_within(home: &Path, patience: Duration) -> Result<Self, Failure> {
         let journal_error = |error: &dyn std::fmt::Display| Failure::Journal(error.to_string());
         let home_fd = open_home(home).map_err(|error| journal_error(&error))?;
         let state = open_below(&home_fd, &STATE, true).map_err(|error| journal_error(&error))?;
@@ -67,10 +116,16 @@ impl Store {
         )
         .map_err(|error| journal_error(&error))?;
         let lock = File::from(lock);
-        lock.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => Failure::Busy,
-            TryLockError::Error(error) => journal_error(&error),
-        })?;
+        let start = Instant::now();
+        while let Err(error) = lock.try_lock() {
+            match error {
+                TryLockError::WouldBlock if start.elapsed() < patience => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                TryLockError::WouldBlock => return Err(Failure::Busy),
+                TryLockError::Error(error) => return Err(journal_error(&error)),
+            }
+        }
 
         let mut path = home.to_owned();
         path.extend(STATE);
@@ -82,6 +137,7 @@ impl Store {
             _lock: lock,
         };
         store.recover()?;
+        store.recover_changes()?;
         Ok(store)
     }
 
@@ -129,7 +185,7 @@ impl Store {
             return Err(Failure::OtherFilesystem);
         }
 
-        let name = trash.reserve(&target.name, &info_text(path, &action.time))?;
+        let name = trash.reserve(&target.name, &record(action).text())?;
         let result = self
             .journal
             .set_trash_name(action.id, &name)
@@ -140,7 +196,14 @@ impl Store {
             })
             .and_then(|()| {
                 before_move();
-                move_checked(&parent, &target.name, &trash.files, &name, expected.inode)
+                move_checked(
+                    &parent,
+                    &target.name,
+                    &trash.files,
+                    &name,
+                    expected.inode,
+                    identify,
+                )
             });
         // The wrong directory is still in the trash, so its record must stay.
         if result.is_err() && result != Err(Failure::MovedWrongDirectory) {
@@ -172,11 +235,18 @@ impl Store {
         let target = check_path(&self.home_path, &trashed.path)?;
         let name = trashed.trash_name.as_deref().ok_or(Failure::NotInTrash)?;
         let trash = self.open_trash(false)?;
-        if !trash.holds(name, trashed)? {
+        if !trash.holds(name, &record(trashed), identify)? {
             return Err(Failure::NotInTrash);
         }
         let parent = open_below(&self.home, target.parent, false)?;
-        move_checked(&trash.files, name, &parent, &target.name, trashed.inode)?;
+        move_checked(
+            &trash.files,
+            name,
+            &parent,
+            &target.name,
+            trashed.inode,
+            identify,
+        )?;
         // The directory is back. A stale record in the trash harms nothing.
         let _ = trash.release(name);
         Ok(())
@@ -221,11 +291,13 @@ impl Store {
             Err(Failure::NotInTrash) => return Ok(false),
             Err(error) => return Err(error),
         };
-        if trash.holds(name, action)? {
+        if trash.holds(name, &record(action), identify)? {
             return Ok(true);
         }
         // Remove our record only if it describes this action and no files.
-        if trash.describes(name, action)? && identify(&trash.files, name) == Err(Errno::NOENT) {
+        if trash.describes(name, &record(action))?
+            && identify(&trash.files, name) == Err(Errno::NOENT)
+        {
             trash.release(name)?;
         }
         Ok(false)
@@ -242,7 +314,7 @@ impl Store {
         }
     }
 
-    fn open_trash(&self, create: bool) -> Result<Trash, Failure> {
+    pub(crate) fn open_trash(&self, create: bool) -> Result<Trash, Failure> {
         let unusable = |error: Errno| match error {
             Errno::NOENT => Failure::NotInTrash,
             error => Failure::TrashUnusable(error.to_string()),
@@ -263,9 +335,10 @@ impl Store {
 impl Trash {
     /// Finds a free name and writes its record, as the specification requires
     /// before the files are moved.
-    fn reserve(&self, name: &OsStr, info: &str) -> Result<OsString, Failure> {
+    pub(crate) fn reserve(&self, name: &OsStr, info: &str) -> Result<OsString, Failure> {
+        let name = shorten(name);
         for attempt in 1..=MAX_NAME_ATTEMPTS {
-            let mut candidate = name.to_owned();
+            let mut candidate = name.clone();
             if attempt > 1 {
                 candidate.push(format!(".{attempt}"));
             }
@@ -298,23 +371,37 @@ impl Trash {
     }
 
     /// Removes the record of `name`, never its files.
-    fn release(&self, name: &OsStr) -> Result<(), Failure> {
+    pub(crate) fn release(&self, name: &OsStr) -> Result<(), Failure> {
         rustix::fs::unlinkat(&self.info, info_name(name), AtFlags::empty())?;
         Ok(())
     }
 
-    /// Whether the trash has the directory that `action` moved there. The
+    /// Removes the record of an entry that did not reach the trash.
+    pub(crate) fn forget(&self, name: &OsStr, record: &Record<'_>) {
+        let is_free = rustix::fs::statat(&self.files, name, AtFlags::SYMLINK_NOFOLLOW)
+            .is_err_and(|error| error == Errno::NOENT);
+        if is_free && self.describes(name, record) == Ok(true) {
+            let _ = self.release(name);
+        }
+    }
+
+    /// Whether the trash has the entry that `record` is about. The
     /// device number can change after a restart, so it is not compared.
-    fn holds(&self, name: &OsStr, action: &Action) -> Result<bool, Failure> {
+    pub(crate) fn holds(
+        &self,
+        name: &OsStr,
+        record: &Record<'_>,
+        identify: Identify,
+    ) -> Result<bool, Failure> {
         match identify(&self.files, name) {
-            Ok(identity) => Ok(identity.inode == action.inode && self.describes(name, action)?),
+            Ok(identity) => Ok(identity.inode == record.inode && self.describes(name, record)?),
             Err(Errno::NOENT | Errno::NOTDIR) => Ok(false),
             Err(error) => Err(error.into()),
         }
     }
 
-    /// Whether the record of `name` was written for `action`.
-    fn describes(&self, name: &OsStr, action: &Action) -> Result<bool, Failure> {
+    /// Whether the trash has exactly this record for `name`.
+    fn describes(&self, name: &OsStr, record: &Record<'_>) -> Result<bool, Failure> {
         let file = match rustix::fs::openat(
             &self.info,
             info_name(name),
@@ -327,18 +414,19 @@ impl Trash {
         };
         let mut text = Vec::new();
         file.take(MAX_INFO_SIZE).read_to_end(&mut text)?;
-        Ok(text == info_text(&action.path, &action.time).as_bytes())
+        Ok(text == record.text().as_bytes())
     }
 }
 
-/// Moves a directory and checks that it was the right one. Otherwise moves it
+/// Moves an entry and checks that it was the right one. Otherwise moves it
 /// back, because something replaced it just before the move.
-fn move_checked(
+pub(crate) fn move_checked(
     from: &OwnedFd,
     name: &OsStr,
     to: &OwnedFd,
     new_name: &OsStr,
     inode: u64,
+    identify: Identify,
 ) -> Result<(), Failure> {
     rename(from, name, to, new_name).map_err(|error| match error {
         Errno::EXIST | Errno::NOTEMPTY => Failure::PathTaken,
@@ -356,6 +444,25 @@ fn move_checked(
         Ok(()) => Err(Failure::Changed),
         Err(_) => Err(Failure::MovedWrongDirectory),
     }
+}
+
+fn record(action: &Action) -> Record<'_> {
+    Record {
+        path: &action.path,
+        time: &action.time,
+        inode: action.inode,
+    }
+}
+
+/// Leaves room for a number and for the ending of the record.
+fn shorten(name: &OsStr) -> OsString {
+    let bytes = name.as_bytes();
+    let mut end = bytes.len().min(MAX_TRASH_NAME);
+    // Do not cut a UTF-8 letter in two.
+    while end > 0 && end < bytes.len() && bytes[end] & 0xC0 == 0x80 {
+        end -= 1;
+    }
+    OsStr::from_bytes(&bytes[..end]).to_owned()
 }
 
 fn info_name(name: &OsStr) -> OsString {

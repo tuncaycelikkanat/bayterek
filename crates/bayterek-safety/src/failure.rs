@@ -30,6 +30,24 @@ pub enum Failure {
     PathTaken,
     /// The process stopped before the move.
     Interrupted,
+    /// The process stopped, and nothing shows whether the change happened.
+    Unclear,
+    /// The new name is empty, too long or not a plain name.
+    BadName,
+    /// A folder cannot move into itself.
+    IntoItself,
+    /// The new folder has contents by now.
+    NotEmpty,
+    /// Another filesystem is there or below it.
+    Mounted,
+    /// A copy does not fit on the disk.
+    NoSpace,
+    /// The user stopped it.
+    Cancelled,
+    /// Sockets, pipes and devices cannot be copied.
+    SpecialFile,
+    /// Folders are nested deeper than a copy can follow.
+    TooDeep,
     Io(String),
 }
 
@@ -51,6 +69,15 @@ impl Failure {
             Self::NotInTrash => "not-in-trash",
             Self::PathTaken => "path-taken",
             Self::Interrupted => "interrupted",
+            Self::Unclear => "unclear",
+            Self::BadName => "bad-name",
+            Self::IntoItself => "into-itself",
+            Self::NotEmpty => "not-empty",
+            Self::Mounted => "mounted",
+            Self::NoSpace => "no-space",
+            Self::Cancelled => "cancelled",
+            Self::SpecialFile => "special-file",
+            Self::TooDeep => "too-deep",
             Self::Io(_) => "io",
         }
     }
@@ -82,6 +109,15 @@ impl Failure {
             "not-in-trash" => Self::NotInTrash,
             "path-taken" => Self::PathTaken,
             "interrupted" => Self::Interrupted,
+            "unclear" => Self::Unclear,
+            "bad-name" => Self::BadName,
+            "into-itself" => Self::IntoItself,
+            "not-empty" => Self::NotEmpty,
+            "mounted" => Self::Mounted,
+            "no-space" => Self::NoSpace,
+            "cancelled" => Self::Cancelled,
+            "special-file" => Self::SpecialFile,
+            "too-deep" => Self::TooDeep,
             _ => Self::Io(detail),
         }
     }

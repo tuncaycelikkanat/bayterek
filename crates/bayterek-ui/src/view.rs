@@ -9,10 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bayterek_app::{App, AppError, OpenError, Problem, Scan, Source};
 use bayterek_core::{
     Confidence, Entry, EntryKind, Evidence, FileEvidence, Folder, KnownWriter, Leftover, Origin,
-    ScanError, SkipReason, Usage,
+    ScanError, Size, SkipReason, Usage, names_below,
 };
 use bayterek_providers::ProviderError;
-use bayterek_safety::{Action, ActionKind, ActionState, Failure};
+use bayterek_safety::{Action, ActionKind, ActionState, Change, ChangeKind, Failure};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -106,6 +106,8 @@ pub struct EntryView {
     mode: Option<u32>,
     /// Where a symbolic link leads to.
     target: Option<String>,
+    /// It must stay where it is.
+    locked: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -127,6 +129,54 @@ pub struct ActionView {
     detail: String,
     restored: bool,
     pub can_restore: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizeView {
+    bytes: u64,
+    files: u64,
+    folders: u64,
+    /// The real numbers are higher.
+    is_incomplete: bool,
+}
+
+impl From<Size> for SizeView {
+    fn from(size: Size) -> Self {
+        Self {
+            bytes: size.bytes,
+            files: size.files,
+            folders: size.folders,
+            is_incomplete: size.is_incomplete,
+        }
+    }
+}
+
+/// The result of a change in the file browser.
+#[derive(Debug, Serialize)]
+pub struct ChangedView {
+    pub id: i64,
+    /// The name of the entry after the change.
+    pub name: String,
+    /// The names that lead to its folder, if the page cannot know them.
+    folder: Option<Vec<String>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeView {
+    id: i64,
+    time: String,
+    kind: &'static str,
+    path: String,
+    /// Where a moved entry went.
+    destination: Option<String>,
+    is_undo: bool,
+    state: &'static str,
+    pub code: &'static str,
+    detail: String,
+    undone: bool,
+    pub can_undo: bool,
 }
 
 impl ScanView {
@@ -365,7 +415,7 @@ impl From<AppError> for ErrorView {
 
 /// Shows bytes that are not text as `\xFF`, so that two names never look the
 /// same because of them.
-fn text(name: &OsStr) -> String {
+pub fn text(name: &OsStr) -> String {
     let mut text = String::new();
     for chunk in name.as_bytes().utf8_chunks() {
         text.push_str(chunk.valid());
@@ -377,11 +427,15 @@ fn text(name: &OsStr) -> String {
 }
 
 impl ListingView {
-    pub fn new(listing: u32, folder: &[OsString], entries: &[Entry]) -> Self {
+    pub fn new(listing: u32, folder: &[OsString], entries: &[Entry], locked: &[bool]) -> Self {
         Self {
             listing,
             folder: folder.iter().map(|name| text(name)).collect(),
-            entries: entries.iter().map(EntryView::new).collect(),
+            entries: entries
+                .iter()
+                .zip(locked)
+                .map(|(entry, &locked)| EntryView::new(entry, locked))
+                .collect(),
             can_back: false,
             can_forward: false,
         }
@@ -389,7 +443,7 @@ impl ListingView {
 }
 
 impl EntryView {
-    fn new(entry: &Entry) -> Self {
+    fn new(entry: &Entry, locked: bool) -> Self {
         let mut target = None;
         let (kind, size) = match &entry.kind {
             EntryKind::Folder(count) => ("folder", *count),
@@ -408,7 +462,94 @@ impl EntryView {
             modified: entry.identity.map(|identity| identity.modified.0),
             mode: entry.mode,
             target,
+            locked,
         }
+    }
+}
+
+/// What a change of several entries did.
+#[derive(Debug, Default, Serialize)]
+pub struct ChangesView {
+    pub done: Vec<ChangedView>,
+    pub failed: Vec<FailedView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FailedView {
+    /// Which of the entries it was.
+    pub position: usize,
+    pub name: String,
+    pub error: ErrorView,
+}
+
+impl FailedView {
+    pub fn new(position: usize, name: impl AsRef<OsStr>, error: impl Into<ErrorView>) -> Self {
+        Self {
+            position,
+            name: text(name.as_ref()),
+            error: error.into(),
+        }
+    }
+}
+
+impl ChangedView {
+    pub fn new(id: i64, name: impl AsRef<OsStr>) -> Self {
+        Self {
+            id,
+            name: text(name.as_ref()),
+            folder: None,
+        }
+    }
+
+    pub fn of(home: &Path, change: &Change) -> Self {
+        let path = match &change.kind {
+            ChangeKind::Move(destination) | ChangeKind::Copy(destination) => destination,
+            _ => &change.path,
+        };
+        let folder = path.parent().and_then(|folder| names_below(home, folder));
+        Self {
+            folder: folder.map(|names| names.iter().map(|name| text(name)).collect()),
+            ..Self::new(change.id, path.file_name().unwrap_or_default())
+        }
+    }
+}
+
+impl ChangeView {
+    pub fn new(home: &Path, change: &Change) -> Self {
+        let path = |path: &Path| match path.strip_prefix(home) {
+            Ok(relative) => format!("~/{}", text(relative.as_os_str())),
+            Err(_) => text(path.as_os_str()),
+        };
+        let (state, code, detail) = state_text(&change.state);
+        let (kind, destination) = match &change.kind {
+            ChangeKind::Create => ("create", None),
+            ChangeKind::Move(to) if to.parent() == change.path.parent() => ("rename", Some(to)),
+            ChangeKind::Move(to) => ("move", Some(to)),
+            ChangeKind::Copy(to) => ("copy", Some(to)),
+            ChangeKind::Trash => ("discard", None),
+            ChangeKind::Restore => ("bring-back", None),
+        };
+        Self {
+            id: change.id,
+            time: change.time.clone(),
+            kind,
+            path: path(&change.path),
+            destination: destination.map(|to| path(to)),
+            is_undo: change.undoes.is_some(),
+            state,
+            code,
+            detail,
+            undone: change.undone,
+            can_undo: change.can_undo(),
+        }
+    }
+}
+
+fn state_text(state: &ActionState) -> (&'static str, &'static str, String) {
+    match state {
+        ActionState::Pending => ("pending", "", String::new()),
+        ActionState::Done => ("done", "", String::new()),
+        ActionState::Failed(failure) => ("failed", failure.code(), failure.detail().to_owned()),
     }
 }
 
@@ -486,6 +627,15 @@ mod tests {
             Failure::NotInTrash,
             Failure::PathTaken,
             Failure::Interrupted,
+            Failure::Unclear,
+            Failure::BadName,
+            Failure::IntoItself,
+            Failure::NotEmpty,
+            Failure::Mounted,
+            Failure::NoSpace,
+            Failure::Cancelled,
+            Failure::SpecialFile,
+            Failure::TooDeep,
             Failure::Io(text()),
         ]
         .map(AppError::Failure);
@@ -525,6 +675,12 @@ mod tests {
             "error.launcher",
             "error.not-text",
             "error.no-picture",
+            "error.nothing-cut",
+            "history.create",
+            "history.rename",
+            "history.move",
+            "history.discard",
+            "history.bring-back",
             "origin.app",
             "origin.installed",
             "origin.installed.similar",

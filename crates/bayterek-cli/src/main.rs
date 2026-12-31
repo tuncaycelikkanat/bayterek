@@ -14,6 +14,7 @@ Usage: bayterek scan           List leftovers of removed programs (read-only)
        bayterek trash <path>   Move one listed leftover to the trash
        bayterek history        List what was moved and restored
        bayterek restore <id>   Move a trashed leftover back
+       bayterek --help         Print this help
        bayterek --version      Print the version";
 const EXIT_USAGE: u8 = 2;
 
@@ -26,6 +27,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let result = match args.as_slice() {
         [flag] if flag == "--version" => Ok(format!("bayterek {}\n", env!("CARGO_PKG_VERSION"))),
+        [flag] if flag == "--help" || flag == "-h" => Ok(format!("{USAGE}\n")),
         [command] if command == "scan" => return scan(),
         [command, path] if command == "trash" => trash::trash(Path::new(path)),
         [command] if command == "history" => trash::history(),

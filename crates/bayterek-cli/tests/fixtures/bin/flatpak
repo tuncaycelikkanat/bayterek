@@ -1,0 +1,8 @@
+#!/bin/sh
+# Fake flatpak for tests. Like the real one, it says nothing about
+# installations that it cannot open.
+case "$*" in
+"--installations") echo "$HOME/system" ;;
+"list --all --columns=application") exec cat "$HOME/flatpak-list" ;;
+*) exit 64 ;;
+esac

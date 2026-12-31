@@ -1,0 +1,107 @@
+//! Types that describe scan results.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::PathBuf;
+
+/// How sure we are that an item belongs to a removed program. It says nothing
+/// about whether the item is worthless.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confidence {
+    High,
+    Guess,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Evidence {
+    /// The app was launched in the past and is in no Flatpak installation.
+    FlatpakLaunchedButNotInstalled,
+    /// The directory has the name of a package that pacman removed.
+    PacmanRemovedSameName { package: String },
+    /// The names differ only in letter case or in a suffix such as `-bin`.
+    PacmanRemovedSimilarName { package: String },
+}
+
+impl Evidence {
+    pub fn confidence(&self) -> Confidence {
+        match self {
+            Self::FlatpakLaunchedButNotInstalled | Self::PacmanRemovedSameName { .. } => {
+                Confidence::High
+            }
+            Self::PacmanRemovedSimilarName { .. } => Confidence::Guess,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// Space allocated on disk.
+    pub bytes: u64,
+    /// Number of entries other than directories and symbolic links.
+    pub files: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Contents {
+    pub cache: Usage,
+    pub config: Usage,
+    /// Everything that is not known to be cache or settings.
+    pub user_data: Usage,
+    /// True if some entries could not be read or are on another filesystem,
+    /// so the numbers are too low.
+    pub incomplete: bool,
+}
+
+impl Contents {
+    pub fn total_bytes(&self) -> u64 {
+        self.cache.bytes + self.config.bytes + self.user_data.bytes
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Leftover {
+    pub path: PathBuf,
+    pub evidence: Evidence,
+    pub contents: Contents,
+}
+
+/// A program known to create data directories for apps it does not own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KnownWriter {
+    PlasmaBrowserIntegration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SkipReason {
+    Installed,
+    CreatedBy(KnownWriter),
+    /// Nothing shows that the item belongs to a removed program.
+    NoEvidence,
+    /// Another variant of the removed package, or a replacement, is installed.
+    VariantInstalled,
+    /// A program with the same name exists outside of pacman.
+    ProgramExists,
+    /// Something wrote to the directory after the package was removed.
+    ModifiedAfterRemoval,
+    Unreadable,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Skipped {
+    /// Path relative to the scanned directory.
+    pub name: OsString,
+    pub reason: SkipReason,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ScanResult {
+    pub leftovers: Vec<Leftover>,
+    pub skipped: Vec<Skipped>,
+}
+
+#[derive(Debug)]
+pub enum ScanError {
+    /// The scan root is a symbolic link or not a directory.
+    NotADirectory(PathBuf),
+    Io(PathBuf, io::Error),
+}

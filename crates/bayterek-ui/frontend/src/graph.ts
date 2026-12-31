@@ -66,7 +66,7 @@ const HOME = "~";
 
 const PLACE_DISTANCE = 400;
 const WORLD_RADIUS = 640;
-const OVERVIEW: Omit<Camera, "yaw"> = { target: [0, 0, 0], pitch: 0.28, distance: 1190, focus: 0 };
+const OVERVIEW: Omit<Camera, "yaw"> = { target: [0, 0, 0], pitch: 0.28, distance: 1000, focus: 0 };
 const CLOSE_DISTANCE = 430;
 /** Farther away, the selected folder would be too small. */
 const RELATED_DISTANCE = 1000;
@@ -124,7 +124,7 @@ function layout(folders: GraphFolder[]): GraphNode[] {
       nodes.push({
         label: folder.name,
         tone: folder.kind,
-        radius: folder.kind === "leftover" ? 12 : 6.5,
+        radius: folder.kind === "leftover" ? 13 : 9,
         position: move(hub.position, direction(position, members.length), distance),
         parent: hub,
         index,

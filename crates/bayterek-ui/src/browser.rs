@@ -210,7 +210,7 @@ impl Browser {
     }
 
     pub fn create_folder(&self, listing: u32, name: &str) -> Result<ChangedView, ErrorView> {
-        let (folder, _) = self.optional_entry(listing, None)?;
+        let folder = self.folder(listing)?;
         let id = App::from_env()?.create_folder(&folder, name)?;
         Ok(ChangedView::new(id, name))
     }
@@ -238,7 +238,7 @@ impl Browser {
     /// folder, or into one of its folders. What could not move can be tried
     /// again.
     pub fn paste(&self, listing: u32, into: Option<usize>) -> Result<ChangesView, ErrorView> {
-        let (mut to, _) = self.optional_entry(listing, None)?;
+        let mut to = self.folder(listing)?;
         if let Some(into) = into {
             to.push(self.lock().folder_at(listing, into)?);
         }
@@ -262,10 +262,7 @@ impl Browser {
                 Ok(ChangedView::new(id, name))
             }));
         }
-        let changes = change_all(&taken.entries, |(folder, entry)| {
-            let id = app.move_entry(folder, entry, &to)?;
-            Ok(ChangedView::new(id, &entry.name))
-        });
+        let changes = move_all(&app, &taken.entries, &to);
         let mut state = self.lock();
         // Somebody can have taken other entries in the meantime.
         if state.taken.number == taken.number {
@@ -293,7 +290,7 @@ impl Browser {
         into: Target,
     ) -> Result<ChangesView, ErrorView> {
         let entries = self.entries(listing, items)?;
-        let (mut to, _) = self.optional_entry(listing, None)?;
+        let mut to = self.folder(listing)?;
         let stale = || ErrorView::new("stale-listing");
         match into {
             Target::Item(item) => to.push(self.lock().folder_at(listing, item)?),
@@ -304,10 +301,7 @@ impl Browser {
             Target::Depth(_) => return Err(stale()),
         }
         let app = App::from_env()?;
-        Ok(change_all(&entries, |(folder, entry)| {
-            let id = app.move_entry(folder, entry, &to)?;
-            Ok(ChangedView::new(id, &entry.name))
-        }))
+        Ok(move_all(&app, &entries, &to))
     }
 
     /// Makes a folder and moves entries into it. The first change is the folder.
@@ -318,21 +312,18 @@ impl Browser {
         name: &str,
     ) -> Result<ChangesView, ErrorView> {
         let entries = self.entries(listing, items)?;
-        let (mut to, _) = self.optional_entry(listing, None)?;
+        let mut to = self.folder(listing)?;
         let app = App::from_env()?;
         let folder = ChangedView::new(app.create_folder(&to, name)?, name);
         to.push(name.into());
-        let mut changes = change_all(&entries, |(folder, entry)| {
-            let id = app.move_entry(folder, entry, &to)?;
-            Ok(ChangedView::new(id, &entry.name))
-        });
+        let mut changes = move_all(&app, &entries, &to);
         changes.done.insert(0, folder);
         Ok(changes)
     }
 
     /// How much space a folder of the listing takes, or the shown folder.
     pub fn measure(&self, listing: u32, item: Option<usize>) -> Result<SizeView, ErrorView> {
-        let (mut folder, _) = self.optional_entry(listing, None)?;
+        let mut folder = self.folder(listing)?;
         if let Some(item) = item {
             folder.push(self.lock().folder_at(listing, item)?);
         }
@@ -352,7 +343,7 @@ impl Browser {
 
     /// Whether something came or went in the shown folder since it was read.
     pub fn is_outdated(&self, listing: u32) -> Result<bool, ErrorView> {
-        let (folder, _) = self.optional_entry(listing, None)?;
+        let folder = self.folder(listing)?;
         let time = self.lock().shown.time;
         Ok(App::from_env()?.folder_time(&folder).ok() != time)
     }
@@ -374,6 +365,10 @@ impl Browser {
             .iter()
             .map(|&item| self.entry(listing, item))
             .collect()
+    }
+
+    fn folder(&self, listing: u32) -> Result<Vec<OsString>, ErrorView> {
+        Ok(self.optional_entry(listing, None)?.0)
     }
 
     fn optional_entry(
@@ -426,6 +421,11 @@ impl Browser {
             // The user went somewhere else in the meantime.
             return Err(ErrorView::new("superseded"));
         }
+        if keep && !state.visits.is_empty() && state.visits.get(position) != Some(&folder) {
+            // The user went somewhere else before this request got its number,
+            // so its position belongs to another folder now.
+            return Err(ErrorView::new("superseded"));
+        }
         let (entries, locked) = match result {
             Ok(result) => result,
             Err(error) => {
@@ -463,6 +463,13 @@ impl Browser {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn move_all(app: &App, entries: &[(Vec<OsString>, Entry)], to: &[OsString]) -> ChangesView {
+    change_all(entries, |(folder, entry)| {
+        let id = app.move_entry(folder, entry, to)?;
+        Ok(ChangedView::new(id, &entry.name))
+    })
 }
 
 /// Changes entries one after the other. One that fails does not stop the
@@ -582,6 +589,11 @@ mod tests {
         let opened = browser.open_path(&home.join("a")).unwrap();
         assert_eq!(opened.folder, ["a"]);
         assert_eq!(code(browser.open_path(Path::new("/etc"))), "not-a-folder");
+        // The position of a late request can belong to another folder now.
+        let late = browser.show(vec!["b".into()], 0, true);
+        assert_eq!(code(late), "superseded");
+        let opened = browser.go(Step::Refresh).unwrap();
+        assert_eq!(opened.folder, ["a"]);
         // An older listing cannot be used after a newer one.
         assert_eq!(code(into(again.listing, 0)), "stale-listing");
     }

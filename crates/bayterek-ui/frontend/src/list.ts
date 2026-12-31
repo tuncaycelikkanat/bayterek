@@ -32,7 +32,8 @@ export interface ListActions {
   drop(index: number, at: { x: number; y: number } | null): void;
 }
 
-const ROW_HEIGHT = 34;
+/** 34 pixels, or more with larger text. The rows have the same height in `style.css`. */
+const ROW_HEIGHT = Math.round((parseFloat(getComputedStyle(document.documentElement).fontSize) * 34) / 15);
 const EXTRA_ROWS = 6;
 const DOUBLE_CLICK = 450;
 
@@ -83,12 +84,15 @@ export class List {
       if (index !== null) actions.touch(index);
     };
     element.onpointerdown = (event) => {
+      this.stopDrag();
       const index = rowOf(event);
       this.dragged = false;
       this.drag = event.button === 0 && index !== null ? { index, x: event.clientX, y: event.clientY } : null;
     };
     element.onpointermove = (event) => {
       const { drag } = this;
+      // The button can be let go where nobody tells the page.
+      if (!(event.buttons & 1)) return this.endDrag(null);
       if (!drag || (!this.dragged && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6)) return;
       if (!this.dragged) element.setPointerCapture(event.pointerId);
       this.dragged = true;
@@ -97,24 +101,25 @@ export class List {
     // The rows are no text, and dragging would mark what is around them.
     element.onselectstart = (event) => event.preventDefault();
     element.onpointerup = (event) => this.endDrag({ x: event.clientX, y: event.clientY });
-    element.onpointercancel = () => this.endDrag(null);
+    element.onpointercancel = element.onlostpointercapture = () => this.endDrag(null);
+    window.addEventListener("blur", () => this.endDrag(null));
     element.onkeydown = (event) => this.key(event);
   }
 
   set(rows: Row[]): void {
-    // The numbers can mean other entries now.
-    this.stopDrag();
+    // The numbers can mean other entries now, also for a button that is only held.
+    this.endDrag(null);
     this.rows = rows;
     this.clicked = null;
     this.space.style.height = `${rows.length * ROW_HEIGHT}px`;
     this.render();
   }
 
-  /** Marks the chosen rows and scrolls to the selected one. */
-  select(chosen: ReadonlySet<number>, selected: number | null): void {
+  /** Marks the chosen rows. `reveal` scrolls to the selected one. */
+  select(chosen: ReadonlySet<number>, selected: number | null, reveal = true): void {
     this.chosen = chosen;
     this.selected = selected;
-    const position = this.position();
+    const position = reveal ? this.position() : -1;
     if (position >= 0) {
       const top = position * ROW_HEIGHT;
       const { scrollTop, clientHeight } = this.element;
@@ -124,23 +129,25 @@ export class List {
     this.render();
   }
 
-  /** Where a menu for the selected row belongs. */
+  /** Where a menu for the chosen row belongs. */
   menuPlace(): { x: number; y: number } {
-    const row = this.space.querySelector(`#row-${this.selected}`) ?? this.element;
+    const index = this.selected !== null && this.chosen.has(this.selected) ? this.selected : [...this.chosen][0];
+    const row = this.space.querySelector(`#row-${index}`) ?? this.element;
     const { left, top } = row.getBoundingClientRect();
     return { x: left + 40, y: top + ROW_HEIGHT };
   }
 
   /** Ends a drag without a change. False if there is none. */
   stopDrag(): boolean {
-    return this.drag !== null && this.dragged && this.endDrag(null);
+    if (!this.drag || !this.dragged) return false;
+    this.endDrag(null);
+    return true;
   }
 
-  private endDrag(at: { x: number; y: number } | null): boolean {
+  private endDrag(at: { x: number; y: number } | null): void {
     const { drag } = this;
     this.drag = null;
     if (drag && this.dragged) this.actions.drop(drag.index, at);
-    return true;
   }
 
   get scroll(): number {

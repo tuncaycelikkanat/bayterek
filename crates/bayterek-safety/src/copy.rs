@@ -11,7 +11,7 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, Timespec, Timestamp
 use rustix::io::Errno;
 
 use crate::directory::open_below;
-use crate::failure::Failure;
+use crate::failure::{Failure, gone};
 
 const CHUNK: usize = 1024 * 1024;
 /// The smallest hole in a file.
@@ -70,14 +70,14 @@ impl Copier<'_> {
             return Err(Failure::TooDeep);
         }
         self.report(0)?;
-        let stat = rustix::fs::statat(from, name, AtFlags::SYMLINK_NOFOLLOW).map_err(changed)?;
+        let stat = rustix::fs::statat(from, name, AtFlags::SYMLINK_NOFOLLOW).map_err(gone)?;
         if stat.st_dev != whole.device {
             return Err(Failure::Mounted);
         }
         match FileType::from_raw_mode(stat.st_mode) {
             FileType::RegularFile => self.copy_file(from, name, to, new_name, &stat, whole),
             FileType::Directory => {
-                let source = open_below(from, &[name], false).map_err(changed)?;
+                let source = open_below(from, &[name], false).map_err(gone)?;
                 check_same(&source, &stat)?;
                 rustix::fs::mkdirat(to, new_name, Mode::RWXU).map_err(taken)?;
                 self.is_created()?;
@@ -94,7 +94,7 @@ impl Copier<'_> {
                 finish(&source, &target, &stat)
             }
             FileType::Symlink => {
-                let path = rustix::fs::readlinkat(from, name, Vec::new()).map_err(changed)?;
+                let path = rustix::fs::readlinkat(from, name, Vec::new()).map_err(gone)?;
                 rustix::fs::symlinkat(path, to, new_name).map_err(taken)?;
                 self.is_created()
             }
@@ -113,7 +113,7 @@ impl Copier<'_> {
     ) -> Result<(), Failure> {
         // Without NONBLOCK, a pipe that just took the name would wait forever.
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let source = rustix::fs::openat(from, name, flags, Mode::empty()).map_err(changed)?;
+        let source = rustix::fs::openat(from, name, flags, Mode::empty()).map_err(gone)?;
         check_same(&source, stat)?;
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
         let private = Mode::RUSR | Mode::WUSR;
@@ -209,14 +209,14 @@ impl Source<'_> {
                 return Err(Failure::TooDeep);
             }
             let flags = AtFlags::SYMLINK_NOFOLLOW;
-            let stat = rustix::fs::statat(from, name, flags).map_err(changed)?;
+            let stat = rustix::fs::statat(from, name, flags).map_err(gone)?;
             // The copy refuses other disks, so do not look into them.
             if stat.st_dev != device {
                 return Err(Failure::Mounted);
             }
             let mut bytes = needed(&stat);
             if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
-                let folder = open_below(from, &[name], false).map_err(changed)?;
+                let folder = open_below(from, &[name], false).map_err(gone)?;
                 for entry in Dir::read_from(&folder)? {
                     let entry = entry?;
                     let name = OsStr::from_bytes(entry.file_name().to_bytes());
@@ -306,13 +306,6 @@ fn finish(source: &OwnedFd, target: &OwnedFd, stat: &Stat) -> Result<(), Failure
     }
     rustix::fs::fchmod(target, Mode::from_raw_mode(mode))?;
     Ok(())
-}
-
-fn changed(error: Errno) -> Failure {
-    match error {
-        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => Failure::Changed,
-        error => error.into(),
-    }
 }
 
 fn taken(error: Errno) -> Failure {

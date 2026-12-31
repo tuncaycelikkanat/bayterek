@@ -1,4 +1,4 @@
-//! What the file browser can change: new folders, moves, the trash and undo.
+//! What the file browser can change: new folders, moves, copies, the trash and undo.
 //!
 //! Nothing is ever deleted or replaced. Every step is recorded before it
 //! happens, and an entry moves only if it is still the one that was shown.
@@ -14,7 +14,7 @@ use rustix::io::Errno;
 use crate::changes::{Change, ChangeKind, Changes};
 use crate::copy::{Copier, Progress, free_name};
 use crate::directory::{Mark, identify_entry, mark, open_below};
-use crate::failure::Failure;
+use crate::failure::{Failure, gone};
 use crate::journal::ActionState;
 use crate::place::{Place, Rules, check_name};
 use crate::store::{Record, Store, Trash, move_checked};
@@ -83,6 +83,10 @@ impl Store {
     /// All changes, oldest first.
     pub fn changes(&self) -> Result<Vec<Change>, Failure> {
         self.log().all()
+    }
+
+    pub fn change(&self, id: i64) -> Result<Option<Change>, Failure> {
+        self.log().get(id)
     }
 
     /// Makes an empty folder. Returns the ID of the change.
@@ -231,8 +235,7 @@ impl Store {
                 self.log().set_mark(change.id, mark)?;
                 // Some filesystems cannot rename without replacing. Then the
                 // copy could never get its name, so find out while it is empty.
-                let mut probe = part.name.clone();
-                probe.push(".test");
+                let probe = probe_of(&part).name;
                 let move_part =
                     |from, to| move_checked(target, from, target, to, mark.inode, identify_entry);
                 move_part(&part.name, &probe)?;
@@ -521,13 +524,16 @@ impl Store {
 
     /// After a copy that did not end, moves its part to the trash.
     fn discard_left_part(&self, rules: &Rules, change: &Change, to: &Place) -> Result<(), Failure> {
-        let part = part_of(change.id, to);
+        let mut part = part_of(change.id, to);
         if rules.is_mounted(&part.folder) {
             return Err(Failure::Mounted);
         }
         let Ok(folder) = open_below(&self.home, &part.folder, false) else {
             return Ok(());
         };
+        if mark(&folder, &part.name).is_err() {
+            part = probe_of(&part);
+        }
         let Ok(found) = mark(&folder, &part.name) else {
             return Ok(());
         };
@@ -591,20 +597,23 @@ impl Store {
                 }
                 Outcome::NotDone
             }
-            ChangeKind::Restore if is_at_start => Outcome::Done,
             ChangeKind::Restore => {
                 let trashed = match change.undoes {
                     Some(id) => self.log().get(id)?,
                     None => None,
                 };
-                let is_there = match (trash()?, &trashed) {
-                    (Some(trash), Some(trashed)) => match trashed.trash_name.as_deref() {
-                        Some(name) => is_in_trash(&trash, name, trashed)?,
-                        None => false,
-                    },
-                    _ => false,
-                };
-                or_unclear(is_there, Outcome::NotDone)
+                if let (Some(trash), Some(trashed)) = (trash()?, &trashed)
+                    && let Some(name) = trashed.trash_name.as_deref()
+                {
+                    // A file can have two names, so the trash comes first.
+                    if is_in_trash(&trash, name, trashed)? {
+                        return Ok(Outcome::NotDone);
+                    }
+                    if is_at_start {
+                        trash.forget(name, &record(trashed));
+                    }
+                }
+                or_unclear(is_at_start, Outcome::Done)
             }
             ChangeKind::Trash => {
                 if let (Some(trash), Some(name)) = (trash()?, change.trash_name.as_deref()) {
@@ -625,6 +634,13 @@ fn part_of(change: i64, to: &Place) -> Place {
         folder: to.folder.clone(),
         name: format!(".bayterek-copy-{change}").into(),
     }
+}
+
+/// The other name that a copy has for a moment, to find out whether it can be renamed.
+fn probe_of(part: &Place) -> Place {
+    let mut probe = part.clone();
+    probe.name.push(".test");
+    probe
 }
 
 fn check_device(trash: &Trash, folder: &OwnedFd) -> Result<(), Failure> {
@@ -663,14 +679,6 @@ fn record(change: &Change) -> Record<'_> {
         path: &change.path,
         time: &change.time,
         inode: change.mark.inode,
-    }
-}
-
-/// An entry or a folder on the way to it is not what it was.
-fn gone(error: Errno) -> Failure {
-    match error {
-        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => Failure::Changed,
-        error => error.into(),
     }
 }
 

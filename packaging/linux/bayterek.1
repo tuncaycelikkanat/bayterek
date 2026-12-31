@@ -33,7 +33,8 @@ answer
 so it works only in a terminal.
 .TP
 .B history
-List what was moved and restored, including failed attempts.
+List what was moved and restored, including failed attempts. It also lists what the
+file browser of the desktop interface changed. Only the desktop interface can take that back.
 .TP
 .BI restore " id"
 Move a trashed leftover back.
@@ -59,7 +60,7 @@ The history.
 .I ~/.local/share/Trash
 The trash that file managers use too.
 .SH SEE ALSO
-.BR bayterek\-ui ,
-the desktop interface.
+The desktop interface starts with the command
+.BR bayterek\-ui .
 .br
 https://github.com/tuncaycelikkanat/bayterek

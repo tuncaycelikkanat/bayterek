@@ -437,7 +437,7 @@ function renderHistory(): Child[] {
     return el(
       "tr",
       "",
-      el("td", "", new Date(entry.time).toLocaleString(language())),
+      el("td", "", new Date(entry.time).toLocaleString(language(), { dateStyle: "medium", timeStyle: "short" })),
       el("td", "", entry.what),
       el("td", "path", entry.path),
       el("td", "", entry.result),

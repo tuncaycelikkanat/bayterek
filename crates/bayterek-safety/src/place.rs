@@ -18,7 +18,7 @@ use crate::protected::PathError;
 
 /// Nothing in these changes: they hold keys, the trash, installed apps or
 /// Bayterek's own files. Compared without case.
-const CLOSED: [&str; 18] = [
+const CLOSED: [&str; 19] = [
     ".cache/bayterek",
     ".config/bayterek",
     ".config/dconf",
@@ -37,9 +37,8 @@ const CLOSED: [&str; 18] = [
     ".local/state/bayterek",
     ".password-store",
     ".pki",
+    ".ssh",
 ];
-/// The same, but sorted apart because people do look for it.
-const KEYS: &str = ".ssh";
 
 /// Many programs expect these at their place. Their contents may change.
 const FIXED: [&str; 23] = [
@@ -155,7 +154,7 @@ impl Rules {
         let mut rules = Self::new(home, &mounts, &user_dirs);
         // Any of them can be a link, for example into a folder for dotfiles.
         let real = |path: &PathBuf| {
-            let real = follow_links(home, path, &mounts)?;
+            let real = follow_links(home, path, &mounts).ok()?;
             let real = real.strip_prefix(home).ok()?;
             (!real.as_os_str().is_empty()).then(|| lowercase(real))
         };
@@ -173,7 +172,7 @@ impl Rules {
                 .map(PathBuf::from)
                 .chain(user_dirs.iter().map(|path| lowercase(path)))
                 .collect(),
-            closed: CLOSED.iter().chain([&KEYS]).map(PathBuf::from).collect(),
+            closed: CLOSED.iter().map(PathBuf::from).collect(),
             mounts: mounts
                 .iter()
                 .filter_map(|mount| mount.strip_prefix(home).ok())
@@ -274,7 +273,7 @@ impl Rules {
 
 /// Finds the real place of a path below the home directory. Never looks at
 /// another disk or a network folder, because that could wait forever.
-fn follow_links(home: &Path, path: &Path, mounts: &BTreeSet<PathBuf>) -> Option<PathBuf> {
+fn follow_links(home: &Path, path: &Path, mounts: &BTreeSet<PathBuf>) -> io::Result<PathBuf> {
     let split = |path: &Path| -> Vec<OsString> {
         let names = path.components().rev();
         names.map(|name| name.as_os_str().to_owned()).collect()
@@ -293,25 +292,25 @@ fn follow_links(home: &Path, path: &Path, mounts: &BTreeSet<PathBuf>) -> Option<
                 current.push(&name);
                 // The home directory can be on a disk of its own.
                 if mounts.contains(&current) && !home.starts_with(&current) {
-                    return None;
+                    return Err(ErrorKind::CrossesDevices.into());
                 }
                 match fs::read_link(&current) {
                     Ok(target) => {
                         links += 1;
                         if links > MAX_LINKS {
-                            return None;
+                            return Err(Errno::LOOP.into());
                         }
                         current.pop();
                         rest.extend(split(&target));
                     }
                     // It is not a link.
                     Err(error) if error.kind() == ErrorKind::InvalidInput => {}
-                    Err(_) => return None,
+                    Err(error) => return Err(error),
                 }
             }
         }
     }
-    Some(current)
+    Ok(current)
 }
 
 /// The folders of the user, like the one for downloads, relative to the home
@@ -319,12 +318,11 @@ fn follow_links(home: &Path, path: &Path, mounts: &BTreeSet<PathBuf>) -> Option<
 pub fn user_folders(home: &Path) -> io::Result<Vec<PathBuf>> {
     let mounts = bayterek_core::read_mount_points()?;
     let file: PathBuf = USER_DIRS.iter().collect();
-    let Some(path) = follow_links(home, &file, &mounts) else {
-        return match home.join(&file).symlink_metadata() {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(error),
-            Ok(_) => Err(ErrorKind::InvalidInput.into()),
-        };
+    let path = match follow_links(home, &file, &mounts) {
+        Ok(path) => path,
+        // A link that leads nowhere is no list either.
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
     // A pipe with this name would wait forever.
     let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -339,7 +337,7 @@ pub fn user_folders(home: &Path) -> io::Result<Vec<PathBuf>> {
     let mut text = Vec::new();
     file.read_to_end(&mut text)?;
     // The home directory can have another name there, for example a link to it.
-    let real = |path: &Path| follow_links(home, path, &mounts);
+    let real = |path: &Path| follow_links(home, path, &mounts).ok();
     Ok(user_dirs(home, &text, real))
 }
 
@@ -506,7 +504,7 @@ mod tests {
             std::os::unix::fs::symlink::<PathBuf, _>(target, home.join(link)).unwrap();
         }
         let mounts = [PathBuf::from("/"), home.clone(), home.join("disk")].into();
-        let follow = |path: &str| follow_links(&home, Path::new(path), &mounts);
+        let follow = |path: &str| follow_links(&home, Path::new(path), &mounts).ok();
         let found = ["a/b", "relative", "absolute/b", "a/chain"].map(follow);
         let none = ["loop", "far", "broken", "disk", "missing"].map(follow);
         fs::remove_dir_all(&home).unwrap();

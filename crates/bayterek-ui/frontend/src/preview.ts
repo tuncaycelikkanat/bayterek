@@ -1,6 +1,6 @@
 // A large picture above the drops. It follows the selected entry.
 
-import { byId, el } from "./dom.js";
+import { byId, copyOf, el } from "./dom.js";
 
 export class Preview {
   private readonly element = byId("files-preview");
@@ -17,10 +17,7 @@ export class Preview {
   show(name: string, picture: HTMLCanvasElement | null, text: string): void {
     const parts: Node[] = [];
     if (picture) {
-      // The same picture can be somewhere else in the page.
-      const copy = el("canvas");
-      [copy.width, copy.height] = [picture.width, picture.height];
-      copy.getContext("2d")?.drawImage(picture, 0, 0);
+      const copy = copyOf(picture);
       copy.setAttribute("role", "img");
       copy.setAttribute("aria-label", name);
       parts.push(copy);

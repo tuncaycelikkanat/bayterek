@@ -294,7 +294,11 @@ fn undo_needs_the_trashed_entry_and_a_free_place() {
 fn long_and_odd_names_reach_the_trash() {
     let home = Home::new("names");
     let long = "ğ".repeat(127);
-    for name in [OsStr::new(&long), OsStr::from_bytes(b"\xff\n%")] {
+    for name in [
+        OsStr::new(&long),
+        OsStr::from_bytes(b"\xff\n%"),
+        OsStr::from_bytes(&[0x80; 250]),
+    ] {
         for _ in 0..2 {
             fs::write(home.0.join(name), "x").unwrap();
             let metadata = fs::symlink_metadata(home.0.join(name)).unwrap();
@@ -469,6 +473,43 @@ fn interrupted_undo_is_settled() {
     assert_eq!(home.last().state, ActionState::Failed(Failure::Interrupted));
     home.store().undo(id).unwrap();
     assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn an_undo_that_was_stopped_leaves_no_record() {
+    let home = Home::new("stopped-undo");
+    let id = home.discard("note").unwrap();
+    let info = home.at(".local/share/Trash/info/note.trashinfo");
+    let record = fs::read(&info).unwrap();
+    home.store().undo(id).unwrap();
+    // The state between moving the entry back and removing its record.
+    fs::write(&info, record).unwrap();
+    home.sql("UPDATE changes SET state = 'pending' WHERE source IS NOT NULL");
+    assert_eq!(home.last().state, ActionState::Done);
+    assert_eq!(home.trashed(), [0, 0]);
+}
+
+#[test]
+fn a_second_name_of_a_file_is_not_a_finished_undo() {
+    let home = Home::new("second-name-undo");
+    let id = home.discard("note").unwrap();
+    fs::hard_link(home.at(".local/share/Trash/files/note"), home.at("note")).unwrap();
+    assert_eq!(home.store().undo(id), Err(Failure::PathTaken));
+    home.sql("UPDATE changes SET state = 'pending' WHERE source IS NOT NULL");
+    assert_eq!(home.last().state, ActionState::Failed(Failure::Interrupted));
+    fs::remove_file(home.at("note")).unwrap();
+    home.store().undo(id).unwrap();
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn an_older_journal_that_cannot_be_written_has_no_changes() {
+    let home = Home::new("older-read-only");
+    let store = home.store();
+    home.sql("DROP TABLE changes");
+    // Another process holds the lock, so nobody can add the table now.
+    assert_eq!(bayterek_safety::changes(&home.0), Ok(Vec::new()));
+    drop(store);
 }
 
 #[test]
@@ -902,6 +943,29 @@ fn a_link_without_a_record_is_found() {
     home.sql("UPDATE changes SET state = 'pending', inode = 0, type = 0, born = 0");
     drop(home.store());
     assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn a_part_with_its_other_name_is_found() {
+    let home = Home::new("copy-probe-left");
+    let (id, _) = home.copy("note", "b").unwrap();
+    let part = home.at(&format!("b/.bayterek-copy-{id}.test"));
+    fs::rename(home.at("b/note"), part).unwrap();
+    home.sql("UPDATE changes SET state = 'pending'");
+    drop(home.store());
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn a_dead_link_instead_of_the_list_of_folders_is_no_list() {
+    let home = Home::new("user-dirs-link");
+    fs::create_dir_all(home.at(".config")).unwrap();
+    symlink("nowhere/x", home.at(".config/user-dirs.dirs")).unwrap();
+    assert_eq!(
+        bayterek_safety::user_folders(&home.0).unwrap(),
+        [""; 0].map(PathBuf::from)
+    );
+    home.rename("note", "x").unwrap();
 }
 
 #[test]

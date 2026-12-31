@@ -10,5 +10,5 @@ Icon=io.github.tuncaycelikkanat.bayterek
 Terminal=false
 StartupWMClass=bayterek-ui
 Categories=Utility;FileTools;
-Keywords=clean;cleaner;leftover;trash;flatpak;pacman;
-Keywords[tr]=temizlik;temizleyici;kalıntı;çöp;flatpak;pacman;
+Keywords=files;browser;clean;cleaner;leftover;trash;flatpak;pacman;
+Keywords[tr]=dosya;gezgin;temizlik;temizleyici;kalıntı;çöp;flatpak;pacman;

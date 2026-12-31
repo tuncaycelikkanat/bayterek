@@ -9,6 +9,8 @@ It answers one question, with evidence: *where did this folder come from, and ca
   Each one comes with the reason, the size, the kind of content and how sure Bayterek is.
 - **Explains the other folders.** For information only, it shows which program each
   application folder may belong to.
+- **Browses your files.** A second tab shows any folder of your home directory as drops of
+  water, and works like a file manager.
 - **Moves to the trash, never deletes.** Nothing is selected for you, and you can restore
   what you moved until you empty the trash.
 - **Stays on your computer.** It sends no data anywhere and refuses to run as root.
@@ -43,6 +45,8 @@ In the desktop interface, `Ctrl+F` goes to the search and the arrow keys move th
 list. In the graph, the arrow keys turn it, `+` and `-` zoom, and `Esc` shows all folders.
 
 ### The file browser
+
+![The file browser: places and a list on the left, a folder as drops of water in the middle, details on the right](docs/files.png)
 
 The *Files* tab shows a folder as a drop of water, with its contents as smaller drops around
 it. The same entries are in a list on the left. It works like other file managers:

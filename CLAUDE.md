@@ -191,5 +191,5 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Üçüncü taraf lisans metinleri (`packaging/third-party-licenses.mjs`)
 - [x] Arch paketi (`packaging/arch/PKGBUILD`) ve CI'da kurulum denemesi
 - [x] README ve değişiklik günlüğü
-- [ ] Proje sahibi lisansı gözden geçirir, depoyu herkese açar
+- [x] Proje sahibi lisansı gözden geçirir, depoyu herkese açar
 - [ ] `v0.1.0` etiketi ve GitHub yayını

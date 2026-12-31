@@ -11,6 +11,7 @@
       <h1>Bayterek</h1>
       <nav>
         <button id="tab-folders" type="button"></button>
+        <button id="tab-files" type="button"></button>
         <button id="tab-history" type="button"></button>
       </nav>
       <button id="scan" type="button"></button>
@@ -46,6 +47,19 @@
         </div>
       </div>
       <section id="detail" class="card" aria-live="polite"></section>
+    </main>
+    <main id="files" hidden>
+      <canvas id="files-water"></canvas>
+      <canvas id="files-canvas" role="application" tabindex="0"></canvas>
+      <div id="files-bar">
+        <nav id="files-path" class="card"></nav>
+        <label class="card"><input id="files-hidden" type="checkbox" /><span id="files-hidden-label"></span></label>
+      </div>
+      <div id="files-notes">
+        <p id="files-note" role="status"></p>
+        <ul id="files-legend"></ul>
+        <p id="files-speed"></p>
+      </div>
     </main>
     <main id="history" class="card" hidden></main>
     <dialog id="confirm" aria-labelledby="confirm-title">

@@ -1,7 +1,9 @@
 //! Desktop interface for Bayterek.
 //!
-//! The page cannot name a path. It can only choose an item of the last scan.
+//! The page cannot name a path. It can only choose an item of the last scan or
+//! of the folder that the file browser shows.
 
+mod browser;
 mod session;
 mod view;
 
@@ -9,8 +11,9 @@ use std::process::ExitCode;
 
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
+use browser::Browser;
 use session::Session;
-use view::{ActionView, ErrorView, ScanView};
+use view::{ActionView, ErrorView, ListingView, ScanView};
 
 // `async` runs the commands outside the main thread, so the window stays
 // responsive.
@@ -35,6 +38,20 @@ fn restore(session: State<'_, Session>, id: i64) -> Result<(), ErrorView> {
     session.restore(id)
 }
 
+#[tauri::command(async)]
+fn open_folder(
+    browser: State<'_, Browser>,
+    listing: u32,
+    item: usize,
+) -> Result<ListingView, ErrorView> {
+    browser.open(listing, item)
+}
+
+#[tauri::command(async)]
+fn open_parent(browser: State<'_, Browser>, depth: usize) -> Result<ListingView, ErrorView> {
+    browser.open_parent(depth)
+}
+
 fn main() -> ExitCode {
     // Before anything else, so that no window or web engine runs as root.
     if let Err(error) = bayterek_app::refuse_root() {
@@ -44,7 +61,15 @@ fn main() -> ExitCode {
 
     let result = tauri::Builder::default()
         .manage(Session::default())
-        .invoke_handler(tauri::generate_handler![scan, trash, history, restore])
+        .manage(Browser::default())
+        .invoke_handler(tauri::generate_handler![
+            scan,
+            trash,
+            history,
+            restore,
+            open_folder,
+            open_parent
+        ])
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Bayterek")

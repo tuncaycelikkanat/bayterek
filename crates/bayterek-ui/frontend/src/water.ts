@@ -1,0 +1,360 @@
+// Draws drops of water with WebGL2. First the background, the shadows and the
+// strands go into a picture. Then each drop bends the picture behind it.
+
+export type Color = readonly [number, number, number];
+
+/** Positions and sizes are in CSS pixels, from the top left corner. */
+export interface Drop {
+  x: number;
+  y: number;
+  radius: number;
+  color: Color;
+  alpha: number;
+  /** How far the edge moves, as a part of the radius. */
+  wobble: number;
+  phase: number;
+  /** Rings that run over the surface, from 0 to 1. */
+  ripple: number;
+  /** From 0, sharp, to 1. */
+  blur: number;
+}
+
+/** The strand of water between two drops. */
+export interface Strand {
+  from: Drop;
+  to: Drop;
+  alpha: number;
+}
+
+export interface Backdrop {
+  center: Color;
+  edge: Color;
+  dark: boolean;
+}
+
+const HEADER = `#version 300 es
+precision highp float;
+uniform vec2 u_size;
+uniform float u_ratio;
+uniform float u_time;
+uniform float u_dark;
+`;
+
+/** Turns CSS pixels into clip space. */
+const PLACE = `
+vec4 place(vec2 point) { return vec4(point.x / u_size.x * 2.0 - 1.0, 1.0 - point.y / u_size.y * 2.0, 0.0, 1.0); }
+`;
+
+const FULL_VERTEX = `${HEADER}
+in vec2 a_corner;
+void main() { gl_Position = vec4(a_corner, 0.0, 1.0); }
+`;
+
+const BACKDROP_FRAGMENT = `${HEADER}
+uniform vec3 u_center;
+uniform vec3 u_edge;
+out vec4 color;
+void main() {
+  vec2 p = gl_FragCoord.xy / (u_size * u_ratio) - 0.5;
+  // A little noise hides the steps between similar colors.
+  float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.99, 78.23))) * 43758.5) - 0.5;
+  color = vec4(mix(u_center, u_edge, smoothstep(0.1, 0.7, length(p))) + noise / 255.0, 1.0);
+}
+`;
+
+const COPY_FRAGMENT = `${HEADER}
+uniform sampler2D u_picture;
+out vec4 color;
+void main() { color = vec4(texture(u_picture, gl_FragCoord.xy / (u_size * u_ratio)).rgb, 1.0); }
+`;
+
+const STRAND_VERTEX = `${HEADER}${PLACE}
+in vec2 a_corner;
+in vec4 a_ends;
+in vec4 a_shape;
+in vec4 a_color;
+out vec2 v_point;
+flat out vec4 v_shape;
+flat out vec4 v_color;
+void main() {
+  vec2 way = a_ends.zw - a_ends.xy;
+  float size = max(length(way), 0.001);
+  vec2 along = way / size;
+  float wide = max(a_shape.x, a_shape.y) * 0.6 + 4.0;
+  v_point = vec2((a_corner.x * 0.5 + 0.5) * size, a_corner.y * wide);
+  v_shape = vec4(a_shape.xyz, size);
+  v_color = a_color;
+  gl_Position = place(a_ends.xy + along * v_point.x + vec2(-along.y, along.x) * v_point.y);
+}
+`;
+
+/** Wide where it leaves a drop, thin in the middle. */
+const STRAND_FRAGMENT = `${HEADER}
+in vec2 v_point;
+flat in vec4 v_shape;
+flat in vec4 v_color;
+out vec4 color;
+void main() {
+  float from = max(v_point.x - v_shape.x * 0.9, 0.0) / max(v_shape.x * 0.32, 0.01);
+  float to = max(v_shape.w - v_point.x - v_shape.y * 0.9, 0.0) / max(v_shape.y * 0.5, 0.01);
+  float thin = clamp(v_shape.y * 0.045, 0.35, 1.6);
+  float wide = thin + v_shape.x * 0.16 * exp(-from) + v_shape.y * 0.42 * exp(-to);
+  float inside = 1.0 - smoothstep(wide - 0.7, wide + 0.7, abs(v_point.y));
+  // Inside the first drop, all strands together would look like a star.
+  float alpha = inside * v_color.a * smoothstep(0.7, 0.95, v_point.x / max(v_shape.x, 0.01));
+  color = vec4(v_color.rgb * alpha, alpha);
+}
+`;
+
+const DROP_VERTEX = `${HEADER}${PLACE}
+uniform vec4 u_grow;
+in vec2 a_corner;
+in vec4 a_place;
+in vec4 a_color;
+in vec4 a_motion;
+out vec2 v_point;
+flat out float v_radius;
+flat out vec4 v_color;
+flat out vec4 v_motion;
+void main() {
+  v_point = a_corner * 1.3;
+  v_radius = a_place.z;
+  v_color = vec4(a_color.rgb, a_place.w);
+  v_motion = a_motion;
+  gl_Position = place(a_place.xy + (v_point * u_grow.xy + u_grow.zw) * a_place.z);
+  v_point.y = -v_point.y;
+}
+`;
+
+/** The shadow, with the light that the drop gathers in the middle. */
+const SHADOW_FRAGMENT = `${HEADER}
+in vec2 v_point;
+flat in float v_radius;
+flat in vec4 v_color;
+flat in vec4 v_motion;
+out vec4 color;
+void main() {
+  float r = length(v_point);
+  float shade = exp(-r * r * 2.6) * mix(0.34, 0.5, u_dark) * smoothstep(1.3, 0.9, r);
+  float light = exp(-dot(v_point, v_point) * 9.0) * mix(0.55, 0.35, u_dark);
+  vec3 tone = v_color.rgb * mix(0.45, 0.1, u_dark);
+  float alpha = shade * v_color.a;
+  vec3 bright = mix(v_color.rgb, vec3(1.0), 0.5) * light * v_color.a;
+  color = vec4(tone * alpha + bright * alpha, alpha * (1.0 - light * 0.6));
+}
+`;
+
+const DROP_FRAGMENT = `${HEADER}
+uniform sampler2D u_picture;
+in vec2 v_point;
+flat in float v_radius;
+flat in vec4 v_color;
+flat in vec4 v_motion;
+out vec4 color;
+const vec2 LIGHT = vec2(-0.55, 0.835);
+vec3 behind(vec2 shift) { return texture(u_picture, (gl_FragCoord.xy + shift * u_ratio) / (u_size * u_ratio)).rgb; }
+void main() {
+  float angle = atan(v_point.y, v_point.x);
+  float edge = 1.0 + v_motion.x * (0.6 * sin(2.0 * angle + u_time * 2.1 + v_motion.y)
+    + 0.4 * sin(3.0 * angle - u_time * 2.9 + v_motion.y * 1.7));
+  vec2 p = v_point / edge;
+  float r = length(p);
+  float soft = 1.5 / (v_radius * u_ratio) + v_motion.w * 0.3;
+  float mask = 1.0 - smoothstep(1.0 - soft, 1.0, r);
+  if (mask <= 0.0) discard;
+
+  float inside = min(r, 0.995);
+  float z = sqrt(1.0 - inside * inside);
+  vec2 out_way = p / max(r, 0.001);
+  float ring = sin(r * 15.0 - u_time * 10.0) * v_motion.z * smoothstep(1.0, 0.5, r);
+  vec3 n = normalize(vec3(out_way * (inside + ring * 0.22), z));
+
+  // The surface is steep at the edge, so the picture bends more there.
+  vec2 bend = -n.xy * (1.0 - z * 0.6) * v_radius * 1.5;
+  vec3 back = vec3(behind(bend * 0.94).r, behind(bend).g, behind(bend * 1.06).b);
+
+  float steep = 1.0 - z;
+  vec3 tone = v_color.rgb;
+  vec3 body = back * mix(vec3(1.0), tone, 0.3 + 0.5 * steep);
+  body += tone * u_dark * (0.2 + 0.4 * steep);
+  // Light enters at the top left and gathers on the other side.
+  float side = dot(n.xy, -LIGHT);
+  body *= 1.0 - 0.3 * smoothstep(0.0, 1.0, -side) * (1.0 - 0.5 * u_dark);
+  float gather = smoothstep(0.1, 0.85, side) * smoothstep(1.0, 0.8, r);
+  body = mix(body, mix(tone, vec3(1.0), 0.72), gather * mix(0.75, 0.5, u_dark));
+  body = mix(body, tone * mix(0.6, 1.1, u_dark), pow(steep, 3.0) * 0.7);
+
+  float shine = dot(n, normalize(vec3(LIGHT * 0.95, 1.0)));
+  float spot = smoothstep(0.972, 0.99, shine) + 0.3 * pow(max(shine, 0.0), 14.0);
+  float second = smoothstep(0.992, 0.998, dot(n, normalize(vec3(-LIGHT * 1.15, 1.0)))) * 0.55;
+  body = mix(body, vec3(1.0), clamp(spot + second, 0.0, 1.0) * mix(0.95, 0.8, u_dark));
+
+  float alpha = mask * v_color.a;
+  color = vec4(body * alpha, alpha);
+}
+`;
+
+/** One kind of instanced shape. Every attribute has four numbers. */
+interface Batch {
+  program: WebGLProgram;
+  uniforms: Map<string, WebGLUniformLocation>;
+  array: WebGLVertexArrayObject;
+  buffer: WebGLBuffer;
+  attributes: number;
+}
+
+export class Water {
+  private readonly backdrop: Batch;
+  private readonly copy: Batch;
+  private readonly strand: Batch;
+  private readonly shadow: Batch;
+  private readonly drop: Batch;
+  private readonly corners: WebGLBuffer;
+  private readonly picture: WebGLTexture;
+  private readonly frame: WebGLFramebuffer;
+  private width = 0;
+  private height = 0;
+
+  /** Returns null if the system cannot do it. */
+  static create(canvas: HTMLCanvasElement): Water | null {
+    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false });
+    if (!gl) return null;
+    try {
+      return new Water(gl);
+    } catch (error) {
+      console.error(error);
+      return null;
+    }
+  }
+
+  private constructor(private readonly gl: WebGL2RenderingContext) {
+    this.corners = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    this.backdrop = this.batch(FULL_VERTEX, BACKDROP_FRAGMENT, []);
+    this.copy = this.batch(FULL_VERTEX, COPY_FRAGMENT, []);
+    this.strand = this.batch(STRAND_VERTEX, STRAND_FRAGMENT, ["a_ends", "a_shape", "a_color"]);
+    this.shadow = this.batch(DROP_VERTEX, SHADOW_FRAGMENT, ["a_place", "a_color", "a_motion"]);
+    this.drop = this.batch(DROP_VERTEX, DROP_FRAGMENT, ["a_place", "a_color", "a_motion"]);
+    this.picture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.picture);
+    for (const [name, value] of [
+      [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
+      [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+    ] as const) {
+      gl.texParameteri(gl.TEXTURE_2D, name, value);
+    }
+    this.frame = gl.createFramebuffer();
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** `drops` must be sorted, the farthest first. `time` is in seconds. */
+  draw(time: number, backdrop: Backdrop, strands: Strand[], drops: Drop[]): void {
+    const { gl } = this;
+    if (gl.isContextLost()) return;
+    const canvas = gl.canvas as HTMLCanvasElement;
+    const ratio = Math.min(devicePixelRatio, 2);
+    const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
+    const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.frame);
+    if (width !== this.width || height !== this.height) {
+      this.width = canvas.width = width;
+      this.height = canvas.height = height;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.picture, 0);
+    }
+    gl.viewport(0, 0, width, height);
+
+    const use = (batch: Batch) => {
+      gl.useProgram(batch.program);
+      gl.bindVertexArray(batch.array);
+      const { uniforms } = batch;
+      gl.uniform2f(uniforms.get("u_size") ?? null, width / ratio, height / ratio);
+      gl.uniform1f(uniforms.get("u_ratio") ?? null, ratio);
+      gl.uniform1f(uniforms.get("u_time") ?? null, time);
+      gl.uniform1f(uniforms.get("u_dark") ?? null, backdrop.dark ? 1 : 0);
+      gl.uniform1i(uniforms.get("u_picture") ?? null, 0);
+      return uniforms;
+    };
+    const instances = (batch: Batch, numbers: number[]) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, batch.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(numbers), gl.DYNAMIC_DRAW);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, numbers.length / (4 * batch.attributes));
+    };
+
+    const colors = use(this.backdrop);
+    gl.uniform3f(colors.get("u_center") ?? null, ...backdrop.center);
+    gl.uniform3f(colors.get("u_edge") ?? null, ...backdrop.edge);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    const shapes = drops.flatMap((drop) => [
+      ...[drop.x, drop.y, drop.radius, drop.alpha],
+      ...[...drop.color, 0],
+      ...[drop.wobble, drop.phase, drop.ripple, drop.blur],
+    ]);
+    // Lower, wider and flatter than the drop.
+    gl.uniform4f(use(this.shadow).get("u_grow") ?? null, 1.1, 0.8, 0.14, 0.55);
+    instances(this.shadow, shapes);
+    use(this.strand);
+    instances(
+      this.strand,
+      strands.flatMap(({ from, to, alpha }) => [
+        ...[from.x, from.y, to.x, to.y],
+        ...[from.radius, to.radius, 0, 0],
+        ...[...to.color, alpha],
+      ]),
+    );
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    use(this.copy);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.uniform4f(use(this.drop).get("u_grow") ?? null, 1, 1, 0, 0);
+    instances(this.drop, shapes);
+  }
+
+  private batch(vertex: string, fragment: string, names: string[]): Batch {
+    const { gl } = this;
+    const program = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, vertex],
+      [gl.FRAGMENT_SHADER, fragment],
+    ] as const) {
+      const shader = gl.createShader(type);
+      if (!shader) throw new Error("no shader");
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? "shader");
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "program");
+
+    const uniforms = new Map<string, WebGLUniformLocation>();
+    for (let index = 0; index < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); index += 1) {
+      const name = gl.getActiveUniform(program, index)?.name;
+      const location = name && gl.getUniformLocation(program, name);
+      if (name && location) uniforms.set(name, location);
+    }
+
+    const array = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    gl.bindVertexArray(array);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
+    const corner = gl.getAttribLocation(program, "a_corner");
+    gl.enableVertexAttribArray(corner);
+    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    names.forEach((name, index) => {
+      const location = gl.getAttribLocation(program, name);
+      // The compiler removes what a shader does not use.
+      if (location < 0) return;
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, 4, gl.FLOAT, false, 16 * names.length, 16 * index);
+      gl.vertexAttribDivisor(location, 1);
+    });
+    return { program, uniforms, array, buffer, attributes: names.length };
+  }
+}

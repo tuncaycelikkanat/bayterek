@@ -121,6 +121,21 @@ Her öğede yol, kapladığı alan, kanıt, güven düzeyi ve içerik türü gö
 
 Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir programa ait olduğunu anlatır. İçerik türü bilinmiyorsa kullanıcı verisi gibi davranılır.
 
+## Dosya gezgini (0.2.0)
+
+Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir sekmedir.
+
+- Yalnızca ev dizini gezilir. Diskler, USB ve ev dizini dışı sonraya kalır.
+- Aşama 10'a kadar hiçbir dosya değiştirilmez.
+- Sayfa yol adı gönderemez; yalnızca son listedeki bir öğenin numarasını veya üst klasörün derinliğini söyler.
+- Sembolik bağlar gösterilir ama içine girilmez.
+- Ortadaki damla bulunulan klasördür, çevresindekiler içindekilerdir. Damlanın boyutu dosyada boyutu, klasörde öğe sayısını; rengi dosya türünü gösterir. Gizli dosyalar daha saydamdır.
+- Graph en çok 150 öğe gösterir, kalanı "+N" damlasında toplanır. Listede her zaman hepsi bulunur.
+- Çizim WebGL2 ile kütüphanesiz yapılır. WebGL2 yoksa düz canvas'a dönülür.
+- Hareket kendiliğinden durur, böylece boştayken işlemci kullanılmaz. Hareketi azaltma ayarına uyulur.
+- Dosya işlemleri için ayrı koruma kuralları ve testler yazılır; temizlik için olan çöp kuralları gevşetilmez. Var olan dosyanın üzerine yazılmaz, kalıcı silme yoktur.
+- Gezginde görünen dosyalar kalıntı olarak önerilmez.
+
 ## Aşamalar
 
 | Aşama | İş | Bitti sayılması için |
@@ -132,6 +147,10 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 | 4 | Arama ve ilişki graph'ı | Seçili öğenin bağlantıları görünür |
 | 5 | 3D graph arayüzü: solda arama, ortada graph, sağda özellikler | Tüm akış yeni arayüzden tamamlanır |
 | 6 | 0.1.0 yayını: Arch paketi, belgeler, lisans bildirimleri | Paket temiz bir sistemde derlenir, kurulur ve çalışır |
+| 7 | Su damlası denemesi: yalnızca görünüm, ayrı sekme | Gerçek pencerede akıcılık ölçülür, proje sahibi görünümü onaylar |
+| 8 | Salt okunur dosya gezgini | Ev dizini arayüzden gezilir, hiçbir dosya değişmez |
+| 9 | Dosya açma, sağ tık menüsü, küçük resimler | Dosyalar varsayılan programla açılır |
+| 10 | Dosya işlemleri: yeni klasör, yeniden adlandırma, kopyalama, taşıma, çöp, geri alma | Koruma testleri geçici dizinlerde geçer |
 
 Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düzeltilir.
 
@@ -193,3 +212,10 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] README ve değişiklik günlüğü
 - [x] Proje sahibi lisansı gözden geçirir, depoyu herkese açar
 - [x] `v0.1.0` etiketi ve GitHub yayını
+
+**Aşama 7**
+
+- [x] Klasör içeriğini salt okunur veren komut
+- [x] WebGL2 ile su damlası çizimi ve klasör geçişi
+- [x] Gerçek pencerede akıcılık ölçümü
+- [ ] Proje sahibi görünümü onaylar

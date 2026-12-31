@@ -92,3 +92,21 @@ export const scan = () => invoke<Scan>("scan");
 export const trash = (scan: number, item: number) => invoke<number>("trash", { scan, item });
 export const history = () => invoke<Action[]>("history");
 export const restore = (id: number) => invoke<null>("restore", { id });
+
+/** A folder, a file or something else that the file browser shows. */
+export interface Entry {
+  name: string;
+  kind: "folder" | "file" | "link" | "other";
+  /** Bytes of a file or entries of a folder. */
+  size: number | null;
+}
+
+export interface Listing {
+  listing: number;
+  /** The names that lead to it from the home directory. */
+  folder: string[];
+  entries: Entry[];
+}
+
+export const openFolder = (listing: number, item: number) => invoke<Listing>("open_folder", { listing, item });
+export const openParent = (depth: number) => invoke<Listing>("open_parent", { depth });

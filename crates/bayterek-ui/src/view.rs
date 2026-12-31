@@ -1,12 +1,13 @@
 //! Data for the page. It has codes instead of text, the page translates them.
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bayterek_app::{App, AppError, Problem, Scan, Source};
 use bayterek_core::{
-    Confidence, Evidence, FileEvidence, Folder, KnownWriter, Leftover, Origin, ScanError,
-    SkipReason, Usage,
+    Confidence, Entry, EntryKind, Evidence, FileEvidence, Folder, KnownWriter, Leftover, Origin,
+    ScanError, SkipReason, Usage,
 };
 use bayterek_providers::ProviderError;
 use bayterek_safety::{Action, ActionKind, ActionState, Failure};
@@ -76,6 +77,24 @@ pub struct ProblemView {
     /// The command or path that has the problem.
     subject: String,
     detail: String,
+}
+
+/// One folder of the file browser.
+#[derive(Debug, Serialize)]
+pub struct ListingView {
+    pub listing: u32,
+    /// The names that lead to it from the home directory.
+    folder: Vec<String>,
+    /// The position is the number that `open_folder` expects.
+    pub entries: Vec<EntryView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EntryView {
+    pub name: String,
+    kind: &'static str,
+    /// Bytes of a file or entries of a folder, if they are known.
+    size: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -288,6 +307,19 @@ impl ErrorView {
     }
 }
 
+/// For a folder of the file browser.
+impl From<ScanError> for ErrorView {
+    fn from(error: ScanError) -> Self {
+        match error {
+            ScanError::NotADirectory(_) => Self::new("not-a-folder"),
+            ScanError::Io(_, error) => Self {
+                code: "folder",
+                detail: error.to_string(),
+            },
+        }
+    }
+}
+
 impl From<AppError> for ErrorView {
     fn from(error: AppError) -> Self {
         match error {
@@ -302,6 +334,35 @@ impl From<AppError> for ErrorView {
                 code: failure.code(),
                 detail: failure.detail().to_owned(),
             },
+        }
+    }
+}
+
+impl ListingView {
+    pub fn new(listing: u32, folder: &[OsString], entries: &[Entry]) -> Self {
+        Self {
+            listing,
+            folder: folder
+                .iter()
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect(),
+            entries: entries.iter().map(EntryView::new).collect(),
+        }
+    }
+}
+
+impl EntryView {
+    fn new(entry: &Entry) -> Self {
+        let (kind, size) = match entry.kind {
+            EntryKind::Folder(count) => ("folder", count),
+            EntryKind::File(bytes) => ("file", Some(bytes)),
+            EntryKind::Link => ("link", None),
+            EntryKind::Other => ("other", None),
+        };
+        Self {
+            name: entry.name.to_string_lossy().into_owned(),
+            kind,
+            size,
         }
     }
 }
@@ -404,6 +465,9 @@ mod tests {
         .map(|reason| format!("skip.{}", skip_code(reason)));
         let others = [
             "error.stale-scan",
+            "error.stale-listing",
+            "error.not-a-folder",
+            "error.folder",
             "origin.app",
             "origin.installed",
             "origin.installed.similar",

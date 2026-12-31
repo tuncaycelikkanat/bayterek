@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fake flatpak for tests: prints $HOME/flatpak-list, or fails if it is missing.
+[ "$*" = "list --all --columns=application" ] || exit 64
+exec cat "$HOME/flatpak-list"

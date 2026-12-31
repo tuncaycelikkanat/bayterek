@@ -1,7 +1,12 @@
 //! Data for the page. It has codes instead of text, the page translates them.
 
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use bayterek_app::{App, AppError, Problem, Scan, Source};
-use bayterek_core::{Confidence, Evidence, KnownWriter, Leftover, ScanError, SkipReason, Usage};
+use bayterek_core::{
+    Confidence, Evidence, Folder, KnownWriter, Leftover, Origin, ScanError, SkipReason, Usage,
+};
 use bayterek_providers::ProviderError;
 use bayterek_safety::{Action, ActionKind, ActionState, Failure};
 use serde::Serialize;
@@ -12,7 +17,8 @@ pub struct ScanView {
     pub scan: u32,
     /// The position is the number that `trash` expects.
     pub leftovers: Vec<LeftoverView>,
-    pub skipped: Vec<SkippedView>,
+    /// Every directory in the scanned places, for information only.
+    pub folders: Vec<FolderView>,
     pub problems: Vec<ProblemView>,
 }
 
@@ -41,10 +47,25 @@ pub struct UsageView {
 }
 
 #[derive(Debug, Serialize)]
-pub struct SkippedView {
-    source: &'static str,
+#[serde(rename_all = "camelCase")]
+pub struct FolderView {
+    path: String,
     name: String,
-    reason: &'static str,
+    /// The directory that holds it, with `~` for the home directory.
+    place: String,
+    /// Directories of the same program have the same group.
+    group: String,
+    pub origin: &'static str,
+    /// The package or app that the origin names.
+    package: Option<String>,
+    /// False if the names are only similar.
+    same_name: bool,
+    /// Seconds since the epoch.
+    removed_at: Option<u64>,
+    /// Why it is not a leftover, if that was checked.
+    skipped: Option<&'static str>,
+    /// Position in `leftovers`, if it is one.
+    pub leftover: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,25 +101,30 @@ pub struct ActionView {
 impl ScanView {
     pub fn new(number: u32, app: &App, scan: &Scan) -> Self {
         let mut leftovers = Vec::new();
-        let mut skipped = Vec::new();
+        let mut folders = Vec::new();
         for (source, result) in &scan.results {
             let source = source_code(*source);
+            let first = leftovers.len();
+            folders.extend(result.folders.iter().map(|folder| {
+                let position = result.leftovers.iter().position(|l| l.path == folder.path);
+                FolderView::new(
+                    source,
+                    app.home(),
+                    folder,
+                    position.map(|index| first + index),
+                )
+            }));
             leftovers.extend(
                 result
                     .leftovers
                     .iter()
                     .map(|leftover| LeftoverView::new(source, app, leftover)),
             );
-            skipped.extend(result.skipped.iter().map(|item| SkippedView {
-                source,
-                name: item.name.to_string_lossy().into_owned(),
-                reason: skip_code(item.reason),
-            }));
         }
         Self {
             scan: number,
             leftovers,
-            skipped,
+            folders,
             problems: scan.problems.iter().map(ProblemView::new).collect(),
         }
     }
@@ -133,6 +159,57 @@ impl LeftoverView {
             blocked: app.check(leftover).err().map(ErrorView::from),
         }
     }
+}
+
+impl FolderView {
+    fn new(source: &'static str, home: &Path, folder: &Folder, leftover: Option<usize>) -> Self {
+        let (origin, package, same_name, removed_at) = match &folder.origin {
+            Origin::Installed { package, same_name } => {
+                let code = if source == "flatpak" {
+                    "app"
+                } else {
+                    "installed"
+                };
+                (code, Some(package), *same_name, None)
+            }
+            Origin::Program => ("program", None, false, None),
+            Origin::Removed {
+                package,
+                same_name,
+                time,
+            } => ("removed", Some(package), *same_name, seconds(*time)),
+            Origin::NotInstalled { app } => ("not-installed", Some(app), true, None),
+            Origin::CreatedBy(KnownWriter::PlasmaBrowserIntegration) => {
+                ("plasma", None, false, None)
+            }
+            Origin::Unknown => ("unknown", None, false, None),
+        };
+        let parent = folder.path.parent().unwrap_or(&folder.path);
+        Self {
+            path: folder.path.to_string_lossy().into_owned(),
+            name: folder
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            place: match parent.strip_prefix(home) {
+                Ok(place) => format!("~/{}", place.display()),
+                Err(_) => parent.display().to_string(),
+            },
+            group: folder.group.clone(),
+            origin,
+            package: package.cloned(),
+            same_name,
+            removed_at,
+            skipped: folder.skipped.map(skip_code),
+            leftover,
+        }
+    }
+}
+
+fn seconds(time: SystemTime) -> Option<u64> {
+    Some(time.duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 
 impl From<Usage> for UsageView {
@@ -309,6 +386,15 @@ mod tests {
         .map(|reason| format!("skip.{}", skip_code(reason)));
         let others = [
             "error.stale-scan",
+            "origin.app",
+            "origin.installed",
+            "origin.installed.similar",
+            "origin.removed.similar",
+            "origin.program",
+            "origin.removed",
+            "origin.not-installed",
+            "origin.plasma",
+            "origin.unknown",
             "evidence.flatpak-launched",
             "evidence.pacman-same-name",
             "evidence.pacman-similar-name",

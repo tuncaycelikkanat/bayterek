@@ -27,10 +27,27 @@ export interface Leftover {
   blocked: Failure | null;
 }
 
+export type Origin = "installed" | "app" | "program" | "removed" | "not-installed" | "plasma" | "unknown";
+
+/** Any directory in the scanned places, for information only. */
+export interface Folder {
+  path: string;
+  name: string;
+  place: string;
+  group: string;
+  origin: Origin;
+  package: string | null;
+  sameName: boolean;
+  removedAt: number | null;
+  skipped: string | null;
+  /** Position in `leftovers`, if it is one. */
+  leftover: number | null;
+}
+
 export interface Scan {
   scan: number;
   leftovers: Leftover[];
-  skipped: { source: Source; name: string; reason: string }[];
+  folders: Folder[];
   problems: { source: Source; code: string; subject: string; detail: string }[];
 }
 

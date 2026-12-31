@@ -20,7 +20,7 @@ h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
 h3 { font-size: 0.85rem; color: var(--muted); margin: 1rem 0 0.4rem; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; padding: 0.7rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); }
 nav { display: flex; gap: 0.3rem; margin-right: auto; }
-button, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0.35rem 0.8rem; }
+button, select, input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0.35rem 0.8rem; }
 button:hover:enabled { border-color: var(--accent); }
 button:disabled { opacity: 0.55; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
@@ -31,9 +31,16 @@ button[aria-current="true"], .primary { background: var(--accent); color: var(--
 main { flex: 1; min-height: 0; }
 #leftovers { display: grid; grid-template-columns: minmax(240px, 2fr) 3fr; }
 #list, #detail, #history { overflow: auto; padding: 1rem; }
-#list { border-right: 1px solid var(--line); }
+#side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+#list { flex: 1; }
+#list h3:first-child { margin-top: 0; }
+#filters { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; padding: 0.8rem 1rem; border-bottom: 1px solid var(--line); }
+#filters label { min-width: 0; font-size: 0.85rem; color: var(--muted); }
+#filters .wide { grid-column: 1 / -1; }
+#filters input, #filters select { display: block; width: 100%; font-size: 1rem; color: var(--text); }
 .item { display: grid; grid-template-columns: 1fr auto; gap: 0 0.6rem; width: 100%; text-align: left; margin-bottom: 0.4rem; }
 .item .name { overflow-wrap: anywhere; font-weight: 600; }
+.item.leftover { border-left: 4px solid var(--accent); }
 .item .note { grid-column: 1 / -1; font-size: 0.85rem; opacity: 0.85; }
 .muted { color: var(--muted); }
 p.note { margin-top: 1rem; font-size: 0.85rem; }
@@ -42,9 +49,6 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; m
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 .warning { margin: 0.6rem 0; }
-details { margin-bottom: 0.4rem; }
-summary { cursor: pointer; }
-ul { margin: 0.3rem 0; padding-left: 1.4rem; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.6rem 0.5rem 0; border-bottom: 1px solid var(--line); }
 dialog { width: min(34rem, 92vw); color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1.2rem; }
@@ -53,5 +57,5 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 @media (max-width: 640px) {
   #leftovers { grid-template-columns: 1fr; overflow: auto; }
   #list, #detail { overflow: visible; }
-  #list { border-right: 0; border-bottom: 1px solid var(--line); }
+  #side { border-right: 0; border-bottom: 1px solid var(--line); }
 }

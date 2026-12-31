@@ -1,5 +1,5 @@
 import * as api from "./api.js";
-import { type Key, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
+import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
 
 type Child = Node | string;
 
@@ -31,6 +31,9 @@ const ui = {
   scan: byId<HTMLButtonElement>("scan"),
   language: byId<HTMLSelectElement>("language"),
   message: byId("message"),
+  search: byId<HTMLInputElement>("search"),
+  status: byId<HTMLSelectElement>("status"),
+  place: byId<HTMLSelectElement>("place"),
   list: byId("list"),
   detail: byId("detail"),
   confirm: byId<HTMLDialogElement>("confirm"),
@@ -45,6 +48,7 @@ const state = {
   tab: "leftovers" as Tab,
   busy: null as Key | null,
   scan: null as api.Scan | null,
+  /** Position in the folders of the scan. */
   selected: null as number | null,
   /** Null until it is loaded, and again when it is out of date. */
   history: null as api.Action[] | null,
@@ -162,8 +166,11 @@ function facts(leftover: api.Leftover): HTMLElement {
     ["detail.confidence", t(`confidence.${leftover.confidence}`)],
     ["detail.reason", tCode("evidence", leftover.evidence, { package: leftover.package ?? "" })],
   ];
-  return el("dl", "", ...rows.flatMap(([key, value]) => [el("dt", "", t(key)), el("dd", "", value)]));
+  return definitions(rows);
 }
+
+const definitions = (rows: [Key, string][]) =>
+  el("dl", "", ...rows.flatMap(([key, value]) => [el("dt", "", t(key)), el("dd", "", value)]));
 
 function warnings(leftover: api.Leftover): HTMLElement[] {
   const keys: Key[] = [];
@@ -180,56 +187,109 @@ function renderList(scan: api.Scan): Child[] {
   });
   if (scan.problems.length > 0) items.push(el("p", "", t("list.incomplete")));
   else if (scan.leftovers.length === 0) items.push(el("p", "", t("list.empty")));
-  scan.leftovers.forEach((leftover, index) => {
-    const button = el(
-      "button",
-      "item",
-      el("span", "name", visible(leftover.name)),
-      el("span", "", formatSize(leftover.bytes)),
-      el("span", "note", `${t(`source.${leftover.source}`)} · ${t(`confidence.${leftover.confidence}`)}`),
-    );
-    button.type = "button";
-    button.setAttribute("aria-current", String(index === state.selected));
-    button.onclick = () => {
-      state.selected = index;
-      render();
-      // Rendering replaced the button that had the focus.
-      ui.list.querySelector<HTMLElement>('[aria-current="true"]')?.focus();
-    };
-    items.push(button);
-  });
-
-  const reasons = new Map<string, string[]>();
-  for (const item of scan.skipped) {
-    reasons.set(item.reason, [...(reasons.get(item.reason) ?? []), item.name]);
-  }
-  if (reasons.size > 0) items.push(el("h3", "", t("list.skipped")));
-  for (const [reason, names] of reasons) {
-    items.push(
-      el(
-        "details",
-        "",
-        el("summary", "", `${tCode("skip", reason)} (${names.length})`),
-        el("ul", "", ...names.map((name) => el("li", "", visible(name)))),
-      ),
-    );
+  const shown = scan.folders
+    .map((folder, index) => ({ folder, index }))
+    .filter(({ folder }) => matches(folder))
+    .sort((a, b) => a.folder.name.localeCompare(b.folder.name, language()));
+  const leftovers = shown.filter(({ folder }) => folder.leftover !== null);
+  const others = shown.filter(({ folder }) => folder.leftover === null);
+  if (shown.length === 0 && scan.folders.length > 0) items.push(el("p", "", t("list.noMatch")));
+  for (const [key, group] of [
+    ["list.leftovers", leftovers],
+    ["list.others", others],
+  ] as const) {
+    if (group.length === 0) continue;
+    items.push(el("h3", "", t(key, { count: group.length })));
+    items.push(...group.map(({ folder, index }) => renderItem(scan, folder, index)));
   }
   return items;
 }
 
+const statusOf = (folder: api.Folder) => (folder.leftover === null ? folder.origin : "leftover");
+
+function matches(folder: api.Folder): boolean {
+  if (ui.status.value && ui.status.value !== statusOf(folder)) return false;
+  if (ui.place.value && ui.place.value !== folder.place) return false;
+  const text = fold(`${folder.place}/${folder.name} ${folder.package ?? ""}`);
+  return fold(ui.search.value)
+    .split(/\s+/)
+    .every((word) => text.includes(word));
+}
+
+function select(index: number): void {
+  state.selected = index;
+  render();
+}
+
+function renderItem(scan: api.Scan, folder: api.Folder, index: number): HTMLElement {
+  const leftover = folder.leftover === null ? undefined : scan.leftovers[folder.leftover];
+  const note = leftover ? `${t(`confidence.${leftover.confidence}`)} · ` : "";
+  const button = el(
+    "button",
+    leftover ? "item leftover" : "item",
+    el("span", "name", visible(folder.name)),
+    el("span", "", leftover ? formatSize(leftover.bytes) : ""),
+    el("span", "note", `${note}${tCode("status", statusOf(folder))} · ${visible(folder.place)}`),
+  );
+  button.type = "button";
+  button.setAttribute("aria-current", String(index === state.selected));
+  button.onclick = () => {
+    select(index);
+    // Rendering replaced the button that had the focus.
+    ui.list.querySelector<HTMLElement>('[aria-current="true"]')?.focus();
+  };
+  return button;
+}
+
+/** Fills a filter with the values that occur, and keeps the choice. */
+function renderFilter(filter: HTMLSelectElement, values: string[], label: (value: string) => string): void {
+  const chosen = filter.value;
+  const all = [...new Set(values)].sort((a, b) => label(a).localeCompare(label(b), language()));
+  filter.replaceChildren(
+    ...["", ...all].map((value) => {
+      const option = el("option", "", value ? label(value) : t("filter.all"));
+      option.value = value;
+      return option;
+    }),
+  );
+  filter.value = all.includes(chosen) ? chosen : "";
+}
+
+function originText(folder: api.Folder): string {
+  const named = folder.origin === "installed" || folder.origin === "removed";
+  const code = named && !folder.sameName ? `${folder.origin}.similar` : folder.origin;
+  return tCode("origin", code, { package: visible(folder.package ?? "") });
+}
+
 function renderDetail(scan: api.Scan): Child[] {
-  const item = state.selected;
-  const leftover = item === null ? undefined : scan.leftovers[item];
-  if (item === null || !leftover) {
-    return scan.leftovers.length > 0 ? [el("p", "muted", t("detail.empty"))] : [];
+  const folder = state.selected === null ? undefined : scan.folders[state.selected];
+  if (!folder) return scan.folders.length > 0 ? [el("p", "muted", t("detail.empty"))] : [];
+  const head = [el("h2", "", visible(folder.name)), el("p", "path", visible(folder.path))];
+  const leftover = folder.leftover === null ? undefined : scan.leftovers[folder.leftover];
+  if (folder.leftover === null || !leftover) return [...head, ...folderDetail(folder)];
+  return [...head, ...leftoverDetail(scan.scan, folder.leftover, leftover)];
+}
+
+function folderDetail(folder: api.Folder): Child[] {
+  const rows: [Key, string][] = [["detail.origin", originText(folder)]];
+  // For these origins, the reason would say the same again.
+  if (folder.skipped && !["app", "plasma"].includes(folder.origin)) {
+    rows.push(["detail.notLeftover", tCode("skip", folder.skipped)]);
   }
+  const byName = ["installed", "program", "removed"].includes(folder.origin);
+  return [
+    definitions(rows),
+    ...(byName ? [el("p", "muted note", t("info.name"))] : []),
+    el("p", "muted note", t("info.only")),
+  ];
+}
+
+function leftoverDetail(number: number, item: number, leftover: api.Leftover): Child[] {
   const button = el("button", "primary", t("trash"));
   button.type = "button";
   button.disabled = state.busy !== null || leftover.blocked !== null;
-  button.onclick = () => askToTrash(scan.scan, item, leftover);
+  button.onclick = () => askToTrash(number, item, leftover);
   return [
-    el("h2", "", visible(leftover.name)),
-    el("p", "path", visible(leftover.path)),
     facts(leftover),
     ...warnings(leftover),
     ...(leftover.blocked ? [el("p", "warning", `⚠ ${failureText(leftover.blocked)}`)] : []),
@@ -293,6 +353,14 @@ function render(): void {
   ui.message.className = message?.error ? "error" : "";
 
   const { scan } = state;
+  byId("search-label").textContent = t("search");
+  ui.search.placeholder = t("search.hint");
+  byId("status-label").textContent = t("filter.status");
+  byId("place-label").textContent = t("filter.place");
+  if (scan) {
+    renderFilter(ui.status, scan.folders.map(statusOf), (value) => tCode("status", value));
+    renderFilter(ui.place, scan.folders.map((folder) => folder.place), visible);
+  }
   ui.list.replaceChildren(...(scan ? renderList(scan) : state.busy ? [] : [el("p", "", t("list.failed"))]));
   ui.detail.replaceChildren(...(scan ? renderDetail(scan) : []));
   ui.views.history.replaceChildren(...renderHistory());
@@ -317,6 +385,10 @@ ui.language.onchange = () => {
   setLanguage(ui.language.value);
   render();
 };
+byId("filters").onsubmit = (event) => event.preventDefault();
+ui.search.oninput = render;
+ui.status.onchange = render;
+ui.place.onchange = render;
 ui.confirmNo.onclick = () => ui.confirm.close();
 
 void scan();

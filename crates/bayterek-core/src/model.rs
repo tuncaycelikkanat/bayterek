@@ -118,10 +118,50 @@ pub struct Skipped {
     pub reason: SkipReason,
 }
 
+/// What the name of a directory tells about where it came from. A matching name
+/// is a hint, it does not prove that the program owns the directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    /// An installed package or Flatpak app.
+    Installed {
+        package: String,
+        same_name: bool,
+    },
+    /// A command or AppImage that does not have the name of a package.
+    Program,
+    /// A package that pacman removed.
+    Removed {
+        package: String,
+        same_name: bool,
+        time: SystemTime,
+    },
+    /// A Flatpak app that is not installed now.
+    NotInstalled {
+        app: String,
+    },
+    /// Another program creates such directories.
+    CreatedBy(KnownWriter),
+    Unknown,
+}
+
+/// A directory that was looked at. This is information only, just the items in
+/// [`ScanResult::leftovers`] may be offered for the trash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    pub path: PathBuf,
+    /// Directories of the same program have the same group.
+    pub group: String,
+    pub origin: Origin,
+    /// Why it is not a leftover, if that was checked.
+    pub skipped: Option<SkipReason>,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ScanResult {
     pub leftovers: Vec<Leftover>,
     pub skipped: Vec<Skipped>,
+    /// Every directory in the scanned places, leftovers included.
+    pub folders: Vec<Folder>,
 }
 
 #[derive(Debug)]

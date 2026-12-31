@@ -135,7 +135,7 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] pacman sağlayıcısı: kurulu paketler ve `pacman.log` geçmişi
 - [x] Kanıt, güven ve içerik türü kuralları
 - [x] `bayterek scan` çıktısı
-- [ ] Sonuçların gerçek sistemde elle doğrulanması (elemeler doğrulandı; iki kaynakta da gerçek kalıntı örneği yok)
+- [x] Sonuçların gerçek sistemde elle doğrulanması (Flatpak: kurulup kaldırılan gerçek bir uygulamayla; pacman: gerçek geçmiş ve yapay ev diziniyle)
 
 **Aşama 2**
 

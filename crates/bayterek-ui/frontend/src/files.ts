@@ -1,5 +1,5 @@
 // The file browser: a list, the drops and the properties of one folder. All
-// three show the same selection. It only reads.
+// three show the same selection. It changes no file.
 
 import * as api from "./api.js";
 import { type Child, byId, el, visible } from "./dom.js";
@@ -7,6 +7,8 @@ import { type DropItem, Droplets, type Way } from "./droplets.js";
 import { fold, formatSize, language, t } from "./i18n.js";
 import { type EntryKind, KINDS, icon, kindOf } from "./kinds.js";
 import { List } from "./list.js";
+import { type MenuItem, closeMenu, isMenuOpen, showMenu } from "./menu.js";
+import { hasPicture, loadPicture } from "./pictures.js";
 
 const SORTS = ["name", "size", "modified", "kind"] as const;
 type Sort = (typeof SORTS)[number];
@@ -61,6 +63,8 @@ export class Files {
   /** The key of the entry that was selected last in each folder. */
   private readonly remembered = new Map<string, string>();
   private error: (() => string) | null = null;
+  /** What just happened, until the next action. */
+  private news: (() => string) | null = null;
   private waiting: "slow" | "very-slow" | null = null;
   private request = 0;
   private started = false;
@@ -89,16 +93,21 @@ export class Files {
     const { ui } = this;
     const select = (index: number | null) => this.select(index);
     const open = (index: number) => this.open(index);
+    const menu = (index: number | null, x: number, y: number) => {
+      this.select(index);
+      this.showMenu(x, y);
+    };
     this.droplets = new Droplets(byId<HTMLCanvasElement>("files-water"), ui.canvas, {
       select,
       open,
+      menu,
       showRest: () => this.list.focus(),
       resized: () => {
         // Another number of drops may fit now.
         if (this.listing && this.dropCount() !== this.drawn.size) this.drawDrops("refresh");
       },
     });
-    this.list = new List(ui.list, { select, open, touch: (index) => this.droplets.touch(index) });
+    this.list = new List(ui.list, { select, open, menu, touch: (index) => this.droplets.touch(index) });
 
     const sort = localStorage.getItem("files.sort");
     this.sort = SORTS.find((name) => name === sort) ?? "name";
@@ -157,6 +166,7 @@ export class Files {
 
   /** Handles a key of the whole page. Returns whether it did something. */
   key(event: KeyboardEvent): boolean {
+    if (isMenuOpen()) return false;
     const { ui } = this;
     const writes = event.target === ui.search;
     const only = (key: "ctrlKey" | "altKey") =>
@@ -174,11 +184,15 @@ export class Files {
         ui.search.focus();
         ui.search.select();
       } else if (letter === "h") ui.hidden.click();
+      else if (letter === "c" && event.shiftKey) this.copyPath();
       else if (letter === "r") this.refresh();
       else if (letter === "+" || letter === "=") this.droplets.zoom(0.85);
       else if (letter === "-") this.droplets.zoom(1 / 0.85);
       else if (letter === "0") this.droplets.resetView();
       else return false;
+    } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      const { x, y } = this.list.menuPlace();
+      this.showMenu(x, y);
     } else if (event.key === "F5") this.refresh();
     else if (event.key === "Escape") {
       if (ui.search.value) this.clearSearch();
@@ -223,9 +237,71 @@ export class Files {
     if (entry.kind === "folder") this.load(() => api.openFolder(listing.listing, index), "travel");
     else if (entry.kind === "mount") this.fail({ code: "mount", detail: "" });
     else if (entry.kind === "link") this.fail({ code: "not-a-folder", detail: "" });
+    else if (entry.kind === "file") {
+      const name = visible(entry.name);
+      this.act(api.openFile(listing.listing, index), () => t("files.opened", { name }));
+    } else this.fail({ code: "not-a-file", detail: "" });
+  }
+
+  /** Waits for something that does not change the folder. */
+  private act(work: Promise<unknown>, news: () => string): void {
+    const { request } = this;
+    work.then(
+      () => {
+        if (request !== this.request) return;
+        this.error = null;
+        this.news = news;
+        this.renderNote();
+      },
+      (error: unknown) => {
+        if (request === this.request) this.fail(error);
+      },
+    );
+  }
+
+  private showOutside(): void {
+    if (this.listing) this.act(api.showOutside(this.listing.listing, this.selected), () => t("files.shownOutside"));
+  }
+
+  private copyPath(): void {
+    if (!this.listing) return;
+    const work = api.pathOf(this.listing.listing, this.selected).then((path) => navigator.clipboard.writeText(path));
+    this.act(work, () => t("files.copied"));
+  }
+
+  /** The actions for the selected entry, or for the folder. */
+  private actionsFor(): MenuItem[] {
+    const { selected } = this;
+    const item = this.items.find((candidate) => candidate.index === selected);
+    const items: MenuItem[] = [];
+    if (item && (item.entry.kind === "folder" || item.entry.kind === "file")) {
+      items.push({ label: t("files.open"), key: t("files.key.enter"), run: () => this.open(item.index) });
+    }
+    items.push({ label: t("files.showOutside"), run: () => this.showOutside() });
+    items.push({ label: t("files.copyPath"), key: "Ctrl+Shift+C", run: () => this.copyPath() });
+    return items;
+  }
+
+  private showMenu(x: number, y: number): void {
+    if (this.listing) showMenu(x, y, this.actionsFor());
+  }
+
+  /** Fills the drops of pictures one after the other. */
+  private loadPictures(): void {
+    const { listing } = this;
+    if (!listing) return;
+    const folder = keyOf(listing.folder);
+    for (const item of this.items) {
+      if (!this.drawn.has(item.index) || !hasPicture(item.entry)) continue;
+      const wanted = () => this.listing === listing && this.drawn.has(item.index);
+      void loadPicture(folder, listing.listing, item.index, item.entry, false, wanted).then((picture) => {
+        if (picture && wanted()) this.droplets.setPicture(item.index, picture);
+      });
+    }
   }
 
   private fail(error: unknown): void {
+    this.news = null;
     this.error = () => this.options.failureText(error);
     this.renderNote();
   }
@@ -270,13 +346,15 @@ export class Files {
     if (same && JSON.stringify(old.entries) === JSON.stringify(listing.entries)) {
       // Only the number is new.
       this.listing = listing;
+      this.loadPictures();
       if (kind === "travel") this.error = null;
       this.render();
       return;
     }
     const way = this.wayTo(listing);
     this.listing = listing;
-    this.error = null;
+    this.error = this.news = null;
+    closeMenu();
     const seen = new Set<string>();
     this.items = listing.entries.map((entry, index) => {
       const key = seen.has(entry.name) ? `${entry.name}/${index}` : entry.name;
@@ -314,7 +392,7 @@ export class Files {
       if (item) this.remembered.set(key, item.key);
       else this.remembered.delete(key);
     }
-    this.error = null;
+    this.error = this.news = null;
     if (item && !this.drawn.has(item.index)) this.drawDrops("refresh");
     this.droplets.select(index);
     this.list.select(index);
@@ -402,6 +480,7 @@ export class Files {
     this.droplets.show({ key: keyOf(folder), label: visible(folder.at(-1) ?? t("files.home")), items: drops }, way);
     this.droplets.select(this.selected);
     this.highlight();
+    this.loadPictures();
   }
 
   private highlight(): void {
@@ -533,18 +612,40 @@ export class Files {
     const notes: Child[] = [];
     if (kind === "mount") notes.push(el("p", "muted note", t("error.mount")));
     if (kind === "link") notes.push(el("p", "muted note", t("files.linkNote")));
+    const buttons = this.actionsFor().map(({ label, run }) => {
+      const button = el("button", "", label);
+      button.type = "button";
+      button.onclick = run;
+      return button;
+    });
+    const preview = el("div", "preview");
+    preview.hidden = true;
+    if (item && hasPicture(item.entry)) {
+      const wanted = () => this.listing === listing && this.selected === item.index;
+      void loadPicture(keyOf(listing.folder), listing.listing, item.index, item.entry, true, wanted).then((picture) => {
+        if (!picture || !wanted()) return;
+        // WebKit can lose the contents of a canvas that is taken out and put back.
+        const copy = el("canvas");
+        [copy.width, copy.height] = [picture.width, picture.height];
+        copy.getContext("2d")?.drawImage(picture, 0, 0);
+        preview.replaceChildren(copy);
+        preview.hidden = false;
+      });
+    }
     this.ui.detail.replaceChildren(
+      preview,
       el("div", "head", icon(kind), title),
       el("p", "path", path),
       el("dl", "", ...rows.flatMap(([name, value]) => [el("dt", "", name), el("dd", "", value)])),
       ...notes,
+      el("div", "buttons", ...buttons),
       ...(kind === "folder" && folder.length > 0 ? this.options.explain(folder) : []),
     );
   }
 
   private renderNote(): void {
     const { note, legend } = this.ui;
-    note.textContent = this.waiting ? t(`files.${this.waiting}`) : (this.error?.() ?? this.counts());
+    note.textContent = this.waiting ? t(`files.${this.waiting}`) : (this.error?.() ?? this.news?.() ?? this.counts());
     note.classList.toggle("error", this.error !== null || this.waiting === "very-slow");
     const present = new Set(this.items.filter((item) => this.isShown(item)).map((item) => item.kind));
     legend.replaceChildren(...KINDS.filter((kind) => present.has(kind)).map((kind) => el("li", kind, t(`files.kind.${kind}`))));

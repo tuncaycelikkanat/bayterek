@@ -132,6 +132,9 @@ Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir s
 - Başka bir disk veya ağ klasörü (bağlama noktası) gösterilir ama ona hiçbir şey sorulmaz, içine girilmez.
 - Klasör okunurken kilit tutulmaz ve en son istek geçerlidir; yanıt vermeyen klasör gezgini durdurmaz.
 - Tek tık seçer, çift tık veya Enter açar. Liste, damlalar ve özellikler aynı seçimi gösterir.
+- Dosya, masaüstünün varsayılan programıyla açılır (`gio`, kabuk yok). Açmadan hemen önce dosyanın listelenen dosya olduğu yeniden kontrol edilir.
+- Çalıştırılabilir, betik, `.desktop` ve kurulum dosyaları açılmaz; çalıştırma izni olan her dosya da böyle sayılır.
+- Resimler sayfada, sırayla çözülür; 24 MiB'den veya 60 megapikselden büyükler gösterilmez. Diske küçük resim yazılmaz.
 - Damlaların yeri sıralamaya bağlı değildir; gizli dosyalar en sona eklenir.
 - Özelliklerde, taranan klasörlerin kaynağı "Nereden geldi?" başlığıyla gösterilir. Gezginde kalıntı rozeti veya çöp önerisi yoktur; yalnızca Temizlik sekmesine bağlantı verilir.
 - Ortadaki damla bulunulan klasördür, çevresindekiler içindekilerdir. Damlanın boyutu dosyada boyutu, klasörde öğe sayısını; rengi dosya türünü gösterir. Gizli dosyalar daha saydamdır.
@@ -231,3 +234,10 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Liste, damlalar ve özellikler; arama, sıralama, gizli dosyalar
 - [x] Gezgin ile Temizlik arasında bağlantı
 - [ ] Proje sahibi gezgini kendi dosyalarında dener
+
+**Aşama 9**
+
+- [x] Dosyayı varsayılan programla açma ve reddetme kuralları
+- [x] Sağ tık menüsü: aç, dosya yöneticisinde göster, yolu kopyala
+- [x] Resimlerin damla içinde ve özelliklerde gösterilmesi
+- [ ] Proje sahibi kendi programlarıyla dener

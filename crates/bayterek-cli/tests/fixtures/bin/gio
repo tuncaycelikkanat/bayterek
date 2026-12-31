@@ -1,0 +1,14 @@
+#!/bin/sh
+# Fake gio for tests: $HOME/gio-type holds the type of every file, and opened
+# paths are written to $HOME/gio-opened.
+case "$1" in
+info) printf 'attributes:\n  standard::content-type: %s\n' "$(cat "$HOME/gio-type")" ;;
+mime)
+    case "$2" in
+    application/x-nothing) echo "No default applications for “$2”" ;;
+    *) echo "Default application for “$2”: org.example.Viewer.desktop" ;;
+    esac
+    ;;
+open) echo "$2" >>"$HOME/gio-opened" ;;
+*) exit 64 ;;
+esac

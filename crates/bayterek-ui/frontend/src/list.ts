@@ -13,6 +13,8 @@ export interface Row {
 export interface ListActions {
   select(index: number): void;
   open(index: number): void;
+  /** The right button, on a row or below them. */
+  menu(index: number | null, x: number, y: number): void;
   /** The pointer is over this row. */
   touch(index: number): void;
 }
@@ -48,6 +50,10 @@ export class List {
       if (twice) actions.open(index);
       else actions.select(index);
     };
+    element.oncontextmenu = (event) => {
+      event.preventDefault();
+      actions.menu(rowOf(event), event.clientX, event.clientY);
+    };
     element.onpointerover = (event) => {
       const index = rowOf(event);
       if (index !== null) actions.touch(index);
@@ -73,6 +79,13 @@ export class List {
       else if (top + ROW_HEIGHT > scrollTop + clientHeight) this.element.scrollTop = top + ROW_HEIGHT - clientHeight;
     }
     this.render();
+  }
+
+  /** Where a menu for the selected row belongs. */
+  menuPlace(): { x: number; y: number } {
+    const row = this.space.querySelector('[aria-selected="true"]') ?? this.element;
+    const { left, top } = row.getBoundingClientRect();
+    return { x: left + 40, y: top + ROW_HEIGHT };
   }
 
   scrollToTop(): void {

@@ -1,5 +1,5 @@
 //! Remembers the folder that the file browser shows, so that the page can refer
-//! to its entries by number. It only reads.
+//! to its entries by number.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -11,6 +11,7 @@ use bayterek_core::{Entry, EntryKind, names_below};
 use crate::view::{ErrorView, ListingView};
 
 const MAX_VISITS: usize = 200;
+const MAX_PICTURE: u64 = 24 * 1024 * 1024;
 
 /// It has its own lock, so that browsing does not wait for a scan. Nothing
 /// holds the lock while it reads a folder, because that may take long.
@@ -104,6 +105,70 @@ impl Browser {
         self.show(folder, position, false)
     }
 
+    /// Opens a file of the listing with this number.
+    pub fn open_file(&self, listing: u32, item: usize) -> Result<(), ErrorView> {
+        let (folder, entry) = self.entry(listing, item)?;
+        Ok(App::from_env()?.open_file(&folder, &entry)?)
+    }
+
+    /// Shows an entry, or the whole folder, in the usual file manager.
+    pub fn show_outside(&self, listing: u32, item: Option<usize>) -> Result<(), ErrorView> {
+        let (folder, entry) = self.optional_entry(listing, item)?;
+        Ok(App::from_env()?.show_in_file_manager(&folder, entry.as_ref())?)
+    }
+
+    /// The full path of an entry or of the folder, for the clipboard.
+    pub fn path(&self, listing: u32, item: Option<usize>) -> Result<String, ErrorView> {
+        let (mut folder, entry) = self.optional_entry(listing, item)?;
+        folder.extend(entry.map(|entry| entry.name));
+        let path = App::from_env()?.path_of(&folder);
+        path.into_os_string()
+            .into_string()
+            .map_err(|_| ErrorView::new("not-text"))
+    }
+
+    /// The bytes of a picture that is small enough to show.
+    pub fn picture(&self, listing: u32, item: usize) -> Result<Vec<u8>, ErrorView> {
+        let (folder, entry) = self.entry(listing, item)?;
+        match entry.kind {
+            EntryKind::File(bytes) if bytes <= MAX_PICTURE => {}
+            _ => return Err(ErrorView::new("no-picture")),
+        }
+        App::from_env()?
+            .read_file(&folder, &entry, MAX_PICTURE as usize)
+            .map_err(|_| ErrorView::new("no-picture"))
+    }
+
+    fn optional_entry(
+        &self,
+        listing: u32,
+        item: Option<usize>,
+    ) -> Result<(Folder, Option<Entry>), ErrorView> {
+        let state = self.lock();
+        if listing != state.shown.number || state.visits.is_empty() {
+            return Err(ErrorView::new("stale-listing"));
+        }
+        let entry = match item {
+            Some(item) => Some(
+                state
+                    .shown
+                    .entries
+                    .get(item)
+                    .cloned()
+                    .ok_or_else(|| ErrorView::new("stale-listing"))?,
+            ),
+            None => None,
+        };
+        Ok((state.visits[state.position].clone(), entry))
+    }
+
+    fn entry(&self, listing: u32, item: usize) -> Result<(Folder, Entry), ErrorView> {
+        let (folder, entry) = self.optional_entry(listing, Some(item))?;
+        entry
+            .map(|entry| (folder, entry))
+            .ok_or_else(|| ErrorView::new("stale-listing"))
+    }
+
     /// Unless `keep` is set, the folder replaces all visits from `position` on.
     /// After an error, the old listing stays valid.
     fn show(&self, folder: Folder, position: usize, keep: bool) -> Result<ListingView, ErrorView> {
@@ -174,6 +239,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::{env, fs, process};
@@ -250,5 +316,96 @@ mod tests {
         assert_eq!(code(browser.open_path(Path::new("/etc"))), "not-a-folder");
         // An older listing cannot be used after a newer one.
         assert_eq!(code(into(again.listing, 0)), "stale-listing");
+    }
+
+    #[test]
+    fn opens_only_harmless_files() {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .canonicalize()
+            .unwrap()
+            .join(format!("ui-open-{}", process::id()));
+        fs::create_dir_all(home.join("folder")).unwrap();
+        for (name, text) in [
+            ("a file.txt", "text"),
+            ("b.sh", "echo"),
+            ("c", "#!/bin/sh"),
+            ("d.txt", "marked as a program"),
+            ("gio-type", "text/plain"),
+        ] {
+            fs::write(home.join(name), text).unwrap();
+        }
+        fs::set_permissions(home.join("d.txt"), fs::Permissions::from_mode(0o755)).unwrap();
+        symlink("a file.txt", home.join("e.txt")).unwrap();
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "--ignored", "--nocapture"])
+            .arg("browser::tests::opens_only_harmless_files_inner")
+            .env("HOME", &home)
+            .env(
+                "PATH",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../bayterek-cli/tests/fixtures/bin:/usr/bin:/bin"
+                ),
+            )
+            .output()
+            .unwrap();
+        fs::remove_dir_all(&home).unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{output:?}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
+    #[test]
+    #[ignore = "needs a fake home, see opens_only_harmless_files"]
+    fn opens_only_harmless_files_inner() {
+        let home = PathBuf::from(env::var_os("HOME").unwrap());
+        assert!(home.join("gio-type").exists(), "not a fake home");
+        let browser = Browser::default();
+        let view = browser.go(Step::Refresh).unwrap();
+        let item = |name: &str| view.entries.iter().position(|entry| entry.name == name);
+        let open = |name| {
+            browser
+                .open_file(view.listing, item(name).unwrap())
+                .map_err(|error| error.code)
+        };
+        let opened = || fs::read_to_string(home.join("gio-opened")).unwrap_or_default();
+
+        for (name, code) in [
+            ("b.sh", "program"),
+            ("c", "program"),
+            ("d.txt", "program"),
+            ("e.txt", "not-a-file"),
+            ("folder", "not-a-file"),
+        ] {
+            assert_eq!(open(name), Err(code), "{name}");
+        }
+        for (kind, code) in [
+            ("application/x-desktop", "program"),
+            ("application/x-nothing", "no-handler"),
+        ] {
+            fs::write(home.join("gio-type"), kind).unwrap();
+            assert_eq!(open("a file.txt"), Err(code), "{kind}");
+        }
+        assert_eq!(opened(), "");
+
+        fs::write(home.join("gio-type"), "text/plain").unwrap();
+        assert_eq!(open("a file.txt"), Ok(()));
+        let path = format!("{}/a file.txt", home.display());
+        assert_eq!(opened(), format!("{path}\n"));
+        assert_eq!(
+            browser.path(view.listing, item("a file.txt")).unwrap(),
+            path
+        );
+        let bytes = browser.picture(view.listing, item("a file.txt").unwrap());
+        assert_eq!(bytes.unwrap(), b"text");
+
+        fs::remove_file(home.join("a file.txt")).unwrap();
+        fs::write(home.join("a file.txt"), "another").unwrap();
+        assert_eq!(open("a file.txt"), Err("file-changed"));
+        fs::remove_file(home.join("a file.txt")).unwrap();
+        symlink("gio-type", home.join("a file.txt")).unwrap();
+        assert_eq!(open("a file.txt"), Err("file-changed"));
+        assert_eq!(opened(), format!("{path}\n"));
     }
 }

@@ -3,7 +3,7 @@
 
 import { type EntryKind, ICONS, KINDS } from "./kinds.js";
 import { type Vector, clamp, difference, mix, noise, turn } from "./space.js";
-import { type Backdrop, type Color, type Drop, type Strand, Water } from "./water.js";
+import { type Backdrop, type Color, type Drop, type Strand, MAX_PICTURES, Water } from "./water.js";
 
 export interface DropItem {
   /** Position in the listing. Null for the drop that stands for the rest. */
@@ -21,6 +21,8 @@ export interface Actions {
   /** Null for the background, and for the current folder. */
   select(index: number | null): void;
   open(index: number): void;
+  /** The right button, on an entry or on nothing. */
+  menu(index: number | null, x: number, y: number): void;
   /** Somebody clicked the drop that stands for the rest. */
   showRest(): void;
   /** The picture has another size now. */
@@ -57,6 +59,8 @@ interface Node {
   wobble: number;
   ripple: number;
   phase: number;
+  /** See `Drop`. */
+  picture: number;
 }
 
 interface Shown extends Drop {
@@ -182,6 +186,8 @@ export class Droplets {
   private zoomed = false;
   private changedAt = 0;
   private readonly names = new Map<string, string>();
+  /** Where the pictures are, the oldest first. */
+  private readonly places = new Map<HTMLCanvasElement, number>();
   private view: View = { target: [0, 0, 0], yaw: 0, pitch: PITCH, distance: 1500 };
   private goal: View = { ...this.view };
   private readonly still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -232,6 +238,10 @@ export class Droplets {
       const node = this.nodeAt(event);
       if (node && node.index !== null && this.isSettled()) this.actions.open(node.index);
     };
+    canvas.oncontextmenu = (event) => {
+      event.preventDefault();
+      actions.menu(this.nodeAt(event)?.index ?? null, event.clientX, event.clientY);
+    };
     canvas.onfocus = canvas.onblur = () => this.wake();
     canvas.onkeydown = (event) => this.key(event);
     canvas.addEventListener(
@@ -267,6 +277,26 @@ export class Droplets {
   /** Fades all entries except these. Null ends the search. */
   highlight(found: ReadonlySet<number> | null): void {
     this.found = found;
+    this.wake();
+  }
+
+  /** Shows a picture inside a drop. */
+  setPicture(index: number, picture: HTMLCanvasElement): void {
+    const node = this.nodes.find((candidate) => candidate.index === index && candidate.growGoal > 0);
+    if (!node || !this.water) return;
+    let place = this.places.get(picture);
+    if (place === undefined) {
+      place = this.places.size + 1;
+      if (place > MAX_PICTURES) {
+        const [oldest, free] = this.places.entries().next().value!;
+        this.places.delete(oldest);
+        place = free;
+      }
+      this.water.setPicture(place, picture);
+    } else this.places.delete(picture);
+    // Now it is the newest.
+    this.places.set(picture, place);
+    node.picture = place;
     this.wake();
   }
 
@@ -333,9 +363,9 @@ export class Droplets {
       if (same) {
         // The same drop goes on, with a new size and place.
         kept.add(same);
-        const { position, speed, wobble, ripple, phase } = same;
+        const { position, speed, wobble, ripple, phase, picture } = same;
         const grown = (same.grown * same.radius) / node.radius;
-        Object.assign(node, { position, speed, wobble, ripple, phase, grown, delay: 0 });
+        Object.assign(node, { position, speed, wobble, ripple, phase, picture, grown, delay: 0 });
       } else if (outOf) {
         // The folder above appears around the drop that it contains.
         node.position = node.goal.map((value) => value * 0.8) as Vector;
@@ -377,6 +407,7 @@ export class Droplets {
       wobble: 0.1,
       ripple: 0,
       phase: noise(key) * 2 * Math.PI,
+      picture: 0,
     };
   }
 
@@ -609,6 +640,7 @@ export class Droplets {
       phase: node.phase,
       ripple: node.ripple,
       blur: far * 0.35,
+      picture: node.picture,
     };
   }
 
@@ -669,7 +701,7 @@ export class Droplets {
     context.lineCap = context.lineJoin = "round";
     shown.forEach((item, position) => {
       const { node, x, y, radius } = item;
-      if (radius < 11) return;
+      if (radius < 11 || node.picture > 0) return;
       // A nearer drop covers it.
       if (shown.some((other, index) => index > position && Math.hypot(other.x - x, other.y - y) < other.radius)) return;
       const size = (radius * (node.center ? 0.62 : 0.85)) / 24;

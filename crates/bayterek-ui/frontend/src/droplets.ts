@@ -72,6 +72,10 @@ interface Node {
   phase: number;
   /** See `Drop`. */
   picture: number;
+  /** Factor for the size, near the pointer for example. It eases to `scaleFor`. */
+  scale: number;
+  /** Whether the last picture had its name. */
+  named: boolean;
 }
 
 interface Shown extends Drop {
@@ -98,7 +102,9 @@ const PITCH = 0.1;
 const MAX_TURN = 0.95;
 const MAX_LABELS = 90;
 /** The space that a drop with its name needs on the screen. */
-const CELL = 104 * 88;
+const CELL = 124 * 104;
+/** Of more chosen drops, only those with space show their names. */
+const MANY_CHOSEN = 8;
 /** Presses right after a change were meant for the old picture. */
 const PRESS_DELAY = 350;
 /** More strands than this would hide each other. */
@@ -203,6 +209,8 @@ export class Droplets {
   private goal: View = { ...this.view };
   private readonly still = matchMedia("(prefers-reduced-motion: reduce)");
   private lively = 0;
+  /** How far the drops float now. It follows `life`, so waking up does not move them at once. */
+  private breath = 0;
   private time = 0;
   /** How much the camera moves on its own. It stops under the pointer. */
   private sway = 0;
@@ -497,7 +505,7 @@ export class Droplets {
       hidden: item?.hidden ?? false,
       locked: item?.locked ?? true,
       version: item?.version ?? "",
-      radius: item ? mix(22, item.kind === "folder" ? 40 : 36, item.size) : CENTER_RADIUS,
+      radius: item ? mix(26, item.kind === "folder" ? 44 : 40, item.size) : CENTER_RADIUS,
       position: [0, 0, 0],
       speed: [0, 0, 0],
       goal: item ? place(number, item.key, this.stretch) : [0, 0, 0],
@@ -509,6 +517,8 @@ export class Droplets {
       ripple: 0,
       phase: noise(key) * 2 * Math.PI,
       picture: 0,
+      scale: 1,
+      named: false,
     };
   }
 
@@ -691,6 +701,7 @@ export class Droplets {
     for (const node of this.nodes) {
       node.wobble *= Math.exp(-elapsed * 1.5);
       node.ripple *= Math.exp(-elapsed * 1.7);
+      node.scale = mix(node.scale, this.scaleFor(node), 1 - Math.exp(-elapsed / 0.07));
       if (node.delay > 0) {
         node.delay -= elapsed;
         continue;
@@ -708,6 +719,7 @@ export class Droplets {
     }
     this.nodes = this.nodes.filter((node) => node.growGoal > 0 || node.grown > 0.02);
 
+    this.breath = mix(this.breath, this.life, 1 - Math.exp(-elapsed / 0.5));
     this.sway = mix(this.sway, this.pointerInside || this.drag ? 0 : this.life, 1 - Math.exp(-elapsed / 0.6));
     const part = 1 - Math.exp(-elapsed / 0.16);
     const { view, goal } = this;
@@ -720,7 +732,7 @@ export class Droplets {
   }
 
   private project(node: Node, width: number, height: number): Shown | null {
-    const { life, time } = this;
+    const { breath, time } = this;
     const { target, distance } = this.view;
     const yaw = this.view.yaw + Math.sin(time * 0.3) * 0.1 * this.sway;
     const pitch = this.view.pitch + Math.sin(time * 0.23 + 1) * 0.05 * this.sway;
@@ -728,15 +740,13 @@ export class Droplets {
     const floating = node.center ? 1.5 : 3;
     const [x, y, z] = difference(node.position, target);
     const [across, up, away] = turn(
-      [x + Math.sin(time * 0.7 + node.phase) * floating * life, y + Math.cos(time * 0.9 + node.phase) * floating * life, z],
+      [x + Math.sin(time * 0.7 + node.phase) * floating * breath, y + Math.cos(time * 0.9 + node.phase) * floating * breath, z],
       yaw,
       pitch,
     );
     const depth = away + distance;
     if (depth < NEAR_PLANE) return null;
     const scale = height / depth;
-    const receives = this.carried !== null && node === this.hovered;
-    const large = receives ? 1.28 : node === this.hovered || this.isChosen(node) ? 1.1 : 1;
     const matches = !this.found || node.center || (node.index !== null && this.found.has(node.index));
     const far = clamp((depth - this.goal.distance) / 900, 0, 1);
     return {
@@ -744,15 +754,22 @@ export class Droplets {
       depth,
       x: width / 2 + across * scale,
       y: height / 2 - RAISED - up * scale,
-      radius: Math.max(0.01, node.radius * node.grown * large * scale),
+      radius: Math.max(0.01, node.radius * node.grown * node.scale * scale),
       color: this.colors.drops[node.kind],
       alpha: mix(1, 0.72, far) * (node.hidden ? 0.5 : 1) * (matches ? 1 : 0.16) * clamp(node.grown * 1.6, 0, 1) * clamp((depth - NEAR_PLANE) / 150, 0, 1),
-      wobble: node.wobble + 0.016 * life,
+      wobble: node.wobble + 0.016 * breath,
       phase: node.phase,
       ripple: node.ripple,
       blur: far * 0.35,
       picture: node.picture,
     };
+  }
+
+  private scaleFor(node: Node): number {
+    // The target must stay visible below the dragged drop.
+    if (node === this.carried?.node) return this.hovered ? 0.55 : 1.05;
+    if (node === this.hovered) return this.carried ? 1.28 : 1.1;
+    return this.isChosen(node) ? 1.1 : 1;
   }
 
   private isChosen(node: Node): boolean {
@@ -772,7 +789,8 @@ export class Droplets {
       if (!center || to === center || to.node.growGoal === 0) continue;
       const strong = to.node === this.hovered || to.node === this.carried?.node || this.isChosen(to.node);
       const alpha = strong ? 1 : this.shown.length > MANY_STRANDS ? 0.4 : 0.62;
-      strands.push({ from: center, to, alpha: to.alpha * alpha, quiet: !strong });
+      // Many strong strands would hide the center.
+      strands.push({ from: center, to, alpha: to.alpha * alpha, quiet: !strong || (this.chosen.size > MANY_CHOSEN && this.isChosen(to.node)) });
     }
     // Water pulls the dragged drop into the folder below it.
     const carried = this.shown.find(({ node }) => node === this.carried?.node);
@@ -847,9 +865,9 @@ export class Droplets {
     for (const { node, x, y, radius } of shown) {
       if (!this.isChosen(node) || node.growGoal === 0) continue;
       const main = node.index === this.selected;
-      context.lineWidth = main && document.activeElement === this.canvas ? 3.5 : main ? 2.5 : 2;
+      context.lineWidth = main && document.activeElement === this.canvas ? 3.5 : main ? 2.5 : 1.5;
       context.beginPath();
-      context.arc(x, y, radius + 5, 0, 2 * Math.PI);
+      context.arc(x, y, radius + (main ? 5 : 3), 0, 2 * Math.PI);
       context.stroke();
     }
   }
@@ -859,39 +877,56 @@ export class Droplets {
     const { context, colors } = this;
     const rank = ({ node, radius }: Shown) => {
       if (node === this.hovered || node === this.carried?.node || (node.index !== null && node.index === this.selected)) return 1e6;
-      return node.center ? 1e5 : radius;
+      // A name that is there stays, or names would flicker while the water moves.
+      return node.center ? 1e5 : node.named ? radius + 1000 : radius;
     };
     const named = ({ node, radius }: Shown) => node.growGoal > 0 && radius > 5 && (node.center || node.index !== null);
     const items = this.shown.filter(named).sort((a, b) => rank(b) - rank(a));
     const taken: [number, number, number, number][] = [];
+    for (const node of this.nodes) node.named = false;
     context.textAlign = "center";
     context.textBaseline = "top";
     for (const item of items.slice(0, MAX_LABELS)) {
       const { node, radius } = item;
+      // The dragged drop names its target.
+      if (this.carried && node === this.hovered) continue;
       const strong = rank(item) >= 1e5;
-      const size = node.center ? 16 : strong ? 14 : Math.round(clamp(radius * 0.5, 12, 13));
+      const size = node.center ? 16 : strong ? 13 : Math.round(clamp(radius * 0.5, 12, 13));
       context.font = `${strong ? 600 : 500} ${size}px system-ui, sans-serif`;
       const others = node === this.carried?.node && this.isChosen(node) ? this.chosen.size - 1 : 0;
-      const label = others > 0 ? `${node.label} +${others}` : strong ? node.label : this.shorten(node.label, clamp(Math.round((radius * 3) / 8) * 8, 88, 128));
+      const target = node === this.carried?.node && this.hovered ? ` → ${this.hovered.label}` : "";
+      const label = others > 0 || target ? `${node.label}${others > 0 ? ` +${others}` : ""}${target}` : strong ? node.label : this.shorten(node.label, clamp(Math.round((radius * 3) / 8) * 8, 88, 128));
       const half = context.measureText(label).width / 2 + 5;
       const x = clamp(item.x, half, Math.max(half, width - half));
-      const y = Math.min(item.y + radius + (strong && !node.center ? 11 : 7), height - size - 4);
-      const free = !taken.some((b) => x - half < b[2] && b[0] < x + half && y < b[3] && b[1] < y + size + 2);
-      const covers = items.some(
-        (other) =>
-          other !== item &&
-          Math.abs(other.x - x) < half + other.radius * 0.7 &&
-          Math.abs(other.y - y - size / 2) < size / 2 + other.radius * 0.7,
-      );
-      if ((!free || covers) && !strong) continue;
+      const below = Math.min(item.y + radius + (this.isChosen(node) ? 11 : 7), height - size - 4);
+      const above = item.y - radius - size - 7;
+      const fits = (y: number) =>
+        y > 4 &&
+        !taken.some((b) => x - half < b[2] && b[0] < x + half && y < b[3] && b[1] < y + size + 2) &&
+        !items.some(
+          (other) =>
+            other !== item &&
+            Math.abs(other.x - x) < half - 3 + other.radius &&
+            Math.abs(other.y - y - size / 2) < size / 2 + other.radius - 2,
+        );
+      const y = strong || fits(below) ? below : above;
+      if (!strong && y === above && !fits(above) && !(this.isChosen(node) && this.chosen.size <= MANY_CHOSEN)) continue;
+      node.named = true;
       taken.push([x - half, y, x + half, y + size + 2]);
       context.globalAlpha = strong ? 1 : clamp(item.alpha + 0.2, 0, 0.95) * clamp(node.grown, 0, 1);
       // A plate in the color of the background keeps names readable.
       const chosen = this.isChosen(node);
-      context.fillStyle = chosen ? colors.accent : css(colors.backdrop.center, 1, strong ? 0.92 : 0.74);
-      context.beginPath();
-      context.roundRect(x - half, y - 3, half * 2, size + 6, 6);
-      context.fill();
+      if (chosen) {
+        context.fillStyle = colors.accent;
+        context.beginPath();
+        context.roundRect(x - half, y - 3, half * 2, size + 6, 6);
+        context.fill();
+      } else {
+        context.lineJoin = "round";
+        context.lineWidth = 4;
+        context.strokeStyle = css(colors.backdrop.center, 1, 0.9);
+        context.strokeText(label, x, y);
+      }
       context.fillStyle = chosen ? css(colors.backdrop.center, 1, 1) : colors.text;
       context.fillText(label, x, y);
     }

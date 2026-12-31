@@ -7,7 +7,7 @@ import { ask, isAsking } from "./ask.js";
 import { type Child, byId, el, visible } from "./dom.js";
 import { type DropItem, Droplets, type Way } from "./droplets.js";
 import { fold, formatSize, language, t } from "./i18n.js";
-import { type EntryKind, KINDS, icon, kindOf, sign } from "./kinds.js";
+import { type EntryKind, KINDS, icon, kindOf, sign, type Sign } from "./kinds.js";
 import { List, type SelectMode } from "./list.js";
 import { type MenuItem, closeMenu, isMenuOpen, showMenu } from "./menu.js";
 import { hasPicture, loadPicture } from "./pictures.js";
@@ -52,6 +52,16 @@ function sizeText(entry: api.Entry): string {
 
 const dateText = (seconds: number) =>
   new Date(seconds * 1000).toLocaleString(language(), { dateStyle: "medium", timeStyle: "short" });
+
+/** Short enough for the list. */
+function shortDate({ modified }: api.Entry): string {
+  if (modified === null) return "";
+  const date = new Date(modified * 1000);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString(language(), { timeStyle: "short" });
+  const isRecent = Math.abs(now.getTime() - date.getTime()) < 300 * 24 * 3600 * 1000;
+  return date.toLocaleDateString(language(), isRecent ? { day: "numeric", month: "short" } : { dateStyle: "short" });
+}
 
 /** Like `ls` writes them. */
 const modeText = (mode: number) =>
@@ -98,13 +108,14 @@ export class Files {
   private changing = false;
   /** The entries that wait to be moved or copied. */
   private taken: { copy: boolean; folder: string; items: { key: string; name: string }[] } | null = null;
+  private searching = 0;
   /** A change did not read the folder again, because somebody left it. */
   private outdated = false;
   private waiting: "slow" | "very-slow" | null = null;
   private request = 0;
   private hiddenShown = false;
   /** Names of the folders for downloads, pictures and so on. */
-  private places: string[] = [];
+  private places: string[][] = [];
   /** The newest request goes to another folder. */
   private traveling = false;
   private started = false;
@@ -224,23 +235,33 @@ export class Files {
   }
 
   private renderPlaces(): void {
-    const button = (name: string, picture: SVGElement, open: () => Promise<api.Listing>) => {
+    const button = (folder: string[], name: string, picture: SVGElement, open: () => Promise<api.Listing>) => {
       const item = el("button", "", picture, el("span", "", name));
       item.type = "button";
       item.title = name;
+      item.dataset.place = keyOf(folder);
       item.onclick = () => this.load(open, "travel");
       return item;
     };
     const { places } = this.ui;
     // New buttons would lose the focus.
-    const state = [language(), ...this.places].join("\n");
-    if (places.dataset.state === state) return;
+    const state = [language(), ...this.places.map(keyOf)].join("\n");
+    if (places.dataset.state === state) return this.markPlace();
     places.dataset.state = state;
     places.setAttribute("aria-label", t("files.places"));
     places.replaceChildren(
-      button(t("files.home"), sign("home"), () => api.openParent(0)),
-      ...this.places.map((name, place) => button(visible(name), icon("folder"), () => api.openPlace(place))),
+      button([], t("files.home"), sign("home"), () => api.openParent(0)),
+      ...this.places.map((names, place) => button(names, visible(names.at(-1) ?? ""), icon("folder"), () => api.openPlace(place))),
     );
+    this.markPlace();
+  }
+
+  private markPlace(): void {
+    const here = this.listing ? this.place() : null;
+    for (const button of this.ui.places.querySelectorAll("button")) {
+      if (button.dataset.place === here) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
   }
 
   refresh(): void {
@@ -664,21 +685,21 @@ export class Files {
   }
 
   /** The actions that change something. */
-  private changesFor(): MenuItem[] {
+  private changesFor(): (MenuItem & { picture?: Sign })[] {
     const items = this.chosenItems();
     if (items.length === 0) {
       return [
-        { label: t("files.newFolder"), key: "Ctrl+Shift+N", run: () => void this.askForFolder() },
-        { label: t(this.taken?.copy ? "files.paste.copy" : "files.paste"), key: "Ctrl+V", run: () => this.paste(), disabled: !this.taken },
+        { label: t("files.newFolder"), key: "Ctrl+Shift+N", picture: "newFolder", run: () => void this.askForFolder() },
+        { label: t(this.taken?.copy ? "files.paste.copy" : "files.paste"), key: "Ctrl+V", picture: "paste", run: () => this.paste(), disabled: !this.taken },
       ];
     }
     const disabled = items.every((item) => item.entry.locked);
-    const rename = { label: t("files.rename"), key: "F2", run: () => void this.askForName(), disabled };
+    const rename = { label: t("files.rename"), key: "F2", picture: "rename" as const, run: () => void this.askForName(), disabled };
     return [
       ...(items.length === 1 ? [rename] : []),
-      { label: t("files.cut"), key: "Ctrl+X", run: () => this.takeChosen(false), disabled },
-      { label: t("files.copy"), key: "Ctrl+C", run: () => this.takeChosen(true) },
-      { label: t("files.discard"), key: t("files.key.delete"), run: () => void this.askToDiscard(), disabled },
+      { label: t("files.cut"), key: "Ctrl+X", picture: "cut", run: () => this.takeChosen(false), disabled },
+      { label: t("files.copy"), key: "Ctrl+C", picture: "copy", run: () => this.takeChosen(true) },
+      { label: t("files.discard"), key: t("files.key.delete"), picture: "discard", run: () => void this.askToDiscard(), disabled },
     ];
   }
 
@@ -937,7 +958,10 @@ export class Files {
             this.compareNames(a, b),
         ),
     };
-    const all = this.order.items;
+    const { items: ordered } = this.order;
+    // Not every drop has space, but those that the search finds come first.
+    const searches = this.ui.search.value.trim() !== "";
+    const all = searches ? [...ordered.filter((item) => this.matches(item)), ...ordered.filter((item) => !this.matches(item))] : ordered;
     const drawn = all.slice(0, this.dropCount());
     const chosen = all.find((item) => item.index === this.selected);
     if (chosen && !drawn.includes(chosen)) drawn[drawn.length - 1] = chosen;
@@ -977,6 +1001,14 @@ export class Files {
       this.setChosen(chosen, this.selected !== null && rows.has(this.selected) ? this.selected : (chosen[0] ?? null));
     }
     this.highlight();
+    // Redrawing for every letter would be restless.
+    clearTimeout(this.searching);
+    const { listing } = this;
+    if (listing && this.items.length > this.drawn.size) {
+      this.searching = setTimeout(() => {
+        if (this.listing === listing && !this.traveling) this.drawDrops("refresh");
+      }, 180);
+    }
     this.list.scrollToTop();
     this.renderList();
     this.renderNote();
@@ -1064,7 +1096,7 @@ export class Files {
           icon(item.kind),
           el("span", "name", visible(item.entry.name)),
           el("span", "spoken", t(`files.kind.${item.kind}`)),
-          el("span", "size", sizeText(item.entry)),
+          this.sort === "modified" ? el("span", "size", shortDate(item.entry)) : el("span", "size", sizeText(item.entry)),
         ],
       })),
     );
@@ -1077,6 +1109,8 @@ export class Files {
           ? t("files.noMatch")
           : t("files.onlyHidden");
     this.ui.empty.textContent = items.length === 0 ? text : "";
+    // An empty list would push the text down, but it keeps its focus.
+    this.ui.list.classList.toggle("empty", items.length === 0);
   }
 
   /** New contents for the panel. A button that had the focus keeps it. */
@@ -1094,7 +1128,19 @@ export class Files {
       button.onclick = () => this.open(item.index);
       buttons.push(button);
     }
-    const more = el("button", "", `${t("files.more")} ▾`);
+    // The menu says the same with words.
+    for (const { label, key, run, disabled, picture } of this.changesFor()) {
+      if (!picture) continue;
+      const button = el("button", "tool", sign(picture));
+      button.title = key ? `${label} (${key})` : label;
+      button.setAttribute("aria-label", label);
+      button.disabled = disabled ?? false;
+      button.onclick = run;
+      buttons.push(button);
+    }
+    const more = el("button", "tool", sign("more"));
+    more.title = t("files.more");
+    more.setAttribute("aria-label", more.title);
     more.setAttribute("aria-haspopup", "menu");
     more.onclick = () => {
       const { left, bottom } = more.getBoundingClientRect();

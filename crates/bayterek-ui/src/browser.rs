@@ -128,11 +128,14 @@ impl Browser {
         self.visit(folder)
     }
 
-    /// The names of the folders for downloads, pictures and so on.
-    pub fn places(&self) -> Result<Vec<String>, ErrorView> {
+    /// The folders for downloads, pictures and so on, as names below the home
+    /// directory.
+    pub fn places(&self) -> Result<Vec<Vec<String>>, ErrorView> {
         let places = App::from_env()?.places();
-        let names = places.iter().filter_map(|place| place.last());
-        let names = names.map(|name| text(name)).collect();
+        let names = places
+            .iter()
+            .map(|place| place.iter().map(|name| text(name)).collect());
+        let names = names.collect();
         self.lock().places = places;
         Ok(names)
     }

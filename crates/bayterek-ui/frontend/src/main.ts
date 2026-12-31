@@ -409,7 +409,9 @@ function renderHistory(): Child[] {
     };
   });
   const changes = state.changes.map((change): Entry => {
-    const kind = t(`history.${change.kind}`);
+    // A stopped copy left it, and nobody wants it back.
+    const isPart = change.kind === "discard" && /\/\.bayterek-copy-\d+$/.test(change.path);
+    const kind = t(isPart ? "history.part" : `history.${change.kind}`);
     return {
       time: change.time,
       what: change.isUndo ? t("history.undo", { kind }) : kind,
@@ -418,7 +420,7 @@ function renderHistory(): Child[] {
         change.state === "failed"
           ? t("state.failed", { reason: failureText(change) })
           : t(change.undone ? "state.undone" : `state.${change.state}`),
-      undo: change.canUndo ? () => undo(change) : null,
+      undo: change.canUndo && !isPart ? () => undo(change) : null,
     };
   });
   // Both lists are in order, so equal times keep their order, too.
@@ -549,7 +551,7 @@ function render(): void {
   }
   ui.scan.textContent = t("scan");
   ui.scan.disabled = state.busy !== null;
-  ui.scan.hidden = state.tab === "files";
+  ui.scan.hidden = state.tab !== "folders";
   ui.language.value = language();
   byId("language-label").textContent = `${t("language")} `;
   byId("theme-label").textContent = `${t("theme")} `;

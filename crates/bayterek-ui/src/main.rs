@@ -70,7 +70,7 @@ async fn open_folder(
 }
 
 #[tauri::command]
-async fn places(browser: State<'_, Arc<Browser>>) -> Result<Vec<String>, ErrorView> {
+async fn places(browser: State<'_, Arc<Browser>>) -> Result<Vec<Vec<String>>, ErrorView> {
     browse(&browser, |browser| browser.places()).await
 }
 

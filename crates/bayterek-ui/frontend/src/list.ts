@@ -118,7 +118,8 @@ export class List {
     this.space.replaceChildren(
       ...this.rows.slice(first, last).map((row, offset) => {
         const position = first + offset;
-        const element = el("div", `row ${row.className}`, ...row.fill());
+        const lead = row.index === this.selected ? "lead" : "";
+        const element = el("div", `row ${row.className} ${lead}`, ...row.fill());
         element.id = `row-${row.index}`;
         element.dataset.index = String(row.index);
         element.setAttribute("role", "option");

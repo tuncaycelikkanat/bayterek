@@ -76,6 +76,10 @@ async function run(busy: Key, work: () => Promise<void>): Promise<void> {
   }
   state.busy = null;
   render();
+  // Rendering may have removed or disabled the element that had the focus.
+  if (document.activeElement === document.body) {
+    (ui.message.hidden ? ui.tabs[state.tab] : ui.message).focus();
+  }
   showHistory();
 }
 
@@ -173,7 +177,8 @@ function renderList(scan: api.Scan): Child[] {
     const text = t("problem", { source: t(`source.${problem.source}`), reason });
     return el("p", "warning", `⚠ ${text}${problem.detail ? ` (${visible(problem.detail)})` : ""}`);
   });
-  if (scan.leftovers.length === 0) items.push(el("p", "", t("list.empty")));
+  if (scan.problems.length > 0) items.push(el("p", "", t("list.incomplete")));
+  else if (scan.leftovers.length === 0) items.push(el("p", "", t("list.empty")));
   scan.leftovers.forEach((leftover, index) => {
     const button = el(
       "button",
@@ -228,7 +233,7 @@ function renderDetail(scan: api.Scan): Child[] {
     ...warnings(leftover),
     ...(leftover.blocked ? [el("p", "warning", `⚠ ${failureText(leftover.blocked)}`)] : []),
     button,
-    el("h3", "", t("confidence.note")),
+    el("p", "muted note", t("confidence.note")),
   ];
 }
 

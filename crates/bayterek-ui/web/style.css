@@ -36,6 +36,7 @@ main { flex: 1; min-height: 0; }
 .item .name { overflow-wrap: anywhere; font-weight: 600; }
 .item .note { grid-column: 1 / -1; font-size: 0.85rem; opacity: 0.85; }
 .muted { color: var(--muted); }
+p.note { margin-top: 1rem; font-size: 0.85rem; }
 .path { font-family: ui-monospace, monospace; font-size: 0.9rem; overflow-wrap: anywhere; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; margin: 1rem 0; }
 dt { color: var(--muted); }

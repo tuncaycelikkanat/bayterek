@@ -1,5 +1,6 @@
 import * as api from "./api.js";
 import { diagram } from "./diagram.js";
+import { Graph, type Kind } from "./graph.js";
 import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
 
 type Child = Node | string;
@@ -27,16 +28,19 @@ const visible = (text: string) =>
   text.replace(/[\p{C}\u2028\u2029]/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
 
 const ui = {
-  tabs: { leftovers: byId("tab-leftovers"), history: byId("tab-history") },
-  views: { leftovers: byId("leftovers"), history: byId("history") },
+  tabs: { folders: byId("tab-folders"), history: byId("tab-history") },
+  views: { folders: byId("folders"), history: byId("history") },
   scan: byId<HTMLButtonElement>("scan"),
   language: byId<HTMLSelectElement>("language"),
+  theme: byId<HTMLSelectElement>("theme"),
   message: byId("message"),
   search: byId<HTMLInputElement>("search"),
   status: byId<HTMLSelectElement>("status"),
   place: byId<HTMLSelectElement>("place"),
   list: byId("list"),
   detail: byId("detail"),
+  graph: byId<HTMLCanvasElement>("graph-canvas"),
+  graphAll: byId<HTMLButtonElement>("graph-all"),
   confirm: byId<HTMLDialogElement>("confirm"),
   confirmBody: byId("confirm-body"),
   confirmYes: byId<HTMLButtonElement>("confirm-yes"),
@@ -46,7 +50,7 @@ const ui = {
 type Tab = keyof typeof ui.tabs;
 
 const state = {
-  tab: "leftovers" as Tab,
+  tab: "folders" as Tab,
   busy: null as Key | null,
   scan: null as api.Scan | null,
   /** Position in the folders of the scan. */
@@ -206,7 +210,11 @@ function renderList(scan: api.Scan): Child[] {
   return items;
 }
 
-const statusOf = (folder: api.Folder) => (folder.leftover === null ? folder.origin : "leftover");
+/** All kinds of evidence for an installed package have the same status. */
+function statusOf(folder: api.Folder): string {
+  if (folder.leftover !== null) return "leftover";
+  return folder.origin.startsWith("installed-") ? "installed" : folder.origin;
+}
 
 function matches(folder: api.Folder): boolean {
   if (ui.status.value && ui.status.value !== statusOf(folder)) return false;
@@ -217,9 +225,21 @@ function matches(folder: api.Folder): boolean {
     .every((word) => text.includes(word));
 }
 
-function select(index: number): void {
+const isFiltered = () => ui.search.value.trim() !== "" || ui.status.value !== "" || ui.place.value !== "";
+
+const items = () => [...ui.list.querySelectorAll<HTMLButtonElement>(".item")];
+
+function select(index: number | null): void {
   state.selected = index;
   render();
+  ui.list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+}
+
+/** Tab reaches the list once. The arrow keys move inside it. */
+function enterList(item: HTMLButtonElement | undefined): void {
+  if (!item) return;
+  for (const other of items()) other.tabIndex = other === item ? 0 : -1;
+  item.focus();
 }
 
 function renderItem(scan: api.Scan, folder: api.Folder, index: number): HTMLElement {
@@ -262,9 +282,21 @@ function originText(folder: api.Folder): string {
   return tCode("origin", code, { package: visible(folder.package ?? "") });
 }
 
+/** Counts the folders by status while none is selected. */
+function summary(scan: api.Scan): Child[] {
+  const counts = new Map<string, number>();
+  for (const status of scan.folders.map(statusOf)) counts.set(status, (counts.get(status) ?? 0) + 1);
+  const rows = [...counts].sort((a, b) => b[1] - a[1]);
+  return [
+    el("h2", "", t("summary", { count: scan.folders.length })),
+    el("dl", "counts", ...rows.flatMap(([status, count]) => [el("dt", "", tCode("status", status)), el("dd", "", String(count))])),
+    el("p", "muted", t("detail.empty")),
+  ];
+}
+
 function renderDetail(scan: api.Scan): Child[] {
   const folder = state.selected === null ? undefined : scan.folders[state.selected];
-  if (!folder) return scan.folders.length > 0 ? [el("p", "muted", t("detail.empty"))] : [];
+  if (!folder) return scan.folders.length > 0 ? summary(scan) : [];
   const title = el("h2", "", visible(folder.name));
   title.tabIndex = -1;
   const head = [title, el("p", "path", visible(folder.path))];
@@ -277,7 +309,10 @@ function renderDetail(scan: api.Scan): Child[] {
 function programOf(folder: api.Folder): { title: string; notes: string[] } {
   if (folder.origin === "unknown") return { title: t("relations.unknown"), notes: [] };
   if (folder.origin === "plasma") return { title: t("relations.kde"), notes: [] };
-  const notes = [tCode("status", folder.origin)];
+  if (folder.origin === "shared" || folder.origin === "bayterek") {
+    return { title: tCode("status", folder.origin), notes: [] };
+  }
+  const notes = [tCode("status", folder.origin.startsWith("installed-") ? "installed" : folder.origin)];
   if (folder.removedAt !== null) {
     const date = new Date(folder.removedAt * 1000).toLocaleDateString(language());
     notes.push(t("relations.removed", { date }));
@@ -327,7 +362,7 @@ function folderDetail(folder: api.Folder): Child[] {
   if (folder.skipped && !["app", "plasma"].includes(folder.origin)) {
     rows.push(["detail.notLeftover", tCode("skip", folder.skipped)]);
   }
-  const byName = ["installed", "program", "removed"].includes(folder.origin);
+  const byName = folder.origin.startsWith("installed") || ["shortcut", "program", "removed", "known", "available"].includes(folder.origin);
   return [
     definitions(rows),
     ...(byName ? [el("p", "muted note", t("info.name"))] : []),
@@ -383,9 +418,54 @@ function renderHistory(): Child[] {
   return [el("table", "", el("thead", "", el("tr", "", ...head, el("th"))), el("tbody", "", ...rows))];
 }
 
+const graph = new Graph(ui.graph, select);
+/** The scan that the graph shows now. */
+let drawn: api.Scan | null = null;
+
+function kindOf(folder: api.Folder): Kind {
+  const status = statusOf(folder);
+  if (status === "leftover" || status === "unknown") return status;
+  return ["installed", "app", "program", "bayterek"].includes(status) ? "installed" : "known";
+}
+
+function renderGraph(scan: api.Scan | null): void {
+  ui.graph.setAttribute("aria-label", t("graph.label"));
+  byId("graph-legend").replaceChildren(
+    ...(["installed", "known", "unknown", "leftover"] as const).map((kind) => el("li", kind, t(`graph.${kind}`))),
+  );
+  if (scan !== drawn) {
+    drawn = scan;
+    const folders = scan?.folders ?? [];
+    graph.setFolders(
+      folders.map((folder) => ({
+        name: visible(folder.name),
+        place: visible(folder.place),
+        group: folder.group,
+        kind: kindOf(folder),
+      })),
+    );
+  }
+  const found = scan?.folders.flatMap((folder, index) => (matches(folder) ? [index] : []));
+  graph.highlight(found && isFiltered() ? new Set(found) : null);
+  graph.select(state.selected);
+  byId("graph-hint").textContent = t("graph.hint");
+  ui.graphAll.textContent = t("graph.all");
+  ui.graphAll.hidden = state.selected === null;
+}
+
+type Theme = "light" | "dark";
+const THEME_KEY = "theme";
+
+/** The page is light unless the user chose the dark theme. */
+function applyTheme(theme: Theme): void {
+  document.documentElement.dataset.theme = theme;
+  ui.theme.value = theme;
+  graph.updateColors();
+}
+
 function render(): void {
   document.documentElement.lang = language();
-  for (const tab of ["leftovers", "history"] as const) {
+  for (const tab of ["folders", "history"] as const) {
     ui.tabs[tab].textContent = t(`tab.${tab}`);
     ui.tabs[tab].setAttribute("aria-current", String(state.tab === tab));
     ui.views[tab].hidden = state.tab !== tab;
@@ -394,6 +474,8 @@ function render(): void {
   ui.scan.disabled = state.busy !== null;
   ui.language.value = language();
   byId("language-label").textContent = `${t("language")} `;
+  byId("theme-label").textContent = `${t("theme")} `;
+  for (const option of ui.theme.options) option.textContent = t(`theme.${option.value as Theme}`);
   byId("confirm-title").textContent = t("confirm.title");
   ui.confirmNo.textContent = t("confirm.no");
   ui.confirmYes.textContent = t("confirm.yes");
@@ -413,16 +495,20 @@ function render(): void {
     renderFilter(ui.place, scan.folders.map((folder) => folder.place), visible);
   }
   ui.list.replaceChildren(...(scan ? renderList(scan) : state.busy ? [] : [el("p", "", t("list.failed"))]));
+  const reachable = items();
+  const first = reachable.find((item) => item.getAttribute("aria-current") === "true") ?? reachable[0];
+  for (const item of reachable) item.tabIndex = item === first ? 0 : -1;
   ui.detail.replaceChildren(...(scan ? renderDetail(scan) : []));
+  renderGraph(scan);
   ui.views.history.replaceChildren(...renderHistory());
 }
 
 ui.scan.onclick = () => {
-  state.tab = "leftovers";
+  if (state.tab === "history") state.tab = "folders";
   void scan();
 };
-ui.tabs.leftovers.onclick = () => {
-  state.tab = "leftovers";
+ui.tabs.folders.onclick = () => {
+  state.tab = "folders";
   render();
 };
 ui.tabs.history.onclick = () => {
@@ -436,10 +522,51 @@ ui.language.onchange = () => {
   setLanguage(ui.language.value);
   render();
 };
-byId("filters").onsubmit = (event) => event.preventDefault();
+ui.theme.onchange = () => {
+  const theme: Theme = ui.theme.value === "dark" ? "dark" : "light";
+  localStorage.setItem(THEME_KEY, theme);
+  applyTheme(theme);
+};
+ui.graphAll.onclick = () => {
+  select(null);
+  // The button is hidden now.
+  ui.graph.focus();
+};
+byId("filters").onsubmit = (event) => {
+  event.preventDefault();
+  items()[0]?.click();
+};
+ui.search.onkeydown = (event) => {
+  if (event.key !== "ArrowDown") return;
+  event.preventDefault();
+  enterList(items()[0]);
+};
+ui.list.onkeydown = (event) => {
+  const all = items();
+  const at = all.indexOf(document.activeElement as HTMLButtonElement);
+  const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[event.key];
+  if (at < 0 || next === undefined) return;
+  event.preventDefault();
+  if (next < 0) ui.search.focus();
+  else enterList(all[next]);
+};
+document.onkeydown = (event) => {
+  if (ui.confirm.open || state.tab !== "folders") return;
+  if (event.ctrlKey && event.key.toLowerCase() === "f") {
+    event.preventDefault();
+    ui.search.focus();
+    ui.search.select();
+  } else if (event.key === "Escape" && !(event.target instanceof HTMLSelectElement) && event.target !== ui.search) {
+    if (state.selected === null) return;
+    select(null);
+    // Rendering may have removed the element that had the focus.
+    if (document.activeElement === document.body) ui.graph.focus();
+  }
+};
 ui.search.oninput = render;
 ui.status.onchange = render;
 ui.place.onchange = render;
 ui.confirmNo.onclick = () => ui.confirm.close();
 
+applyTheme(localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light");
 void scan();

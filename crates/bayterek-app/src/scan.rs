@@ -3,7 +3,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use bayterek_core::{PackageState, Programs, ScanError, ScanResult, scan_flatpak, scan_pacman};
+use bayterek_core::{
+    KnownFiles, PackageFile, PackageState, Programs, ScanError, ScanResult, scan_flatpak,
+    scan_pacman,
+};
 use bayterek_providers::{Flatpak, PackageProvider, Pacman, ProviderError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,10 +35,7 @@ pub(crate) fn run(home: &Path) -> Scan {
     // Without a reliable list of installed packages a source has no results.
     let flatpak_apps = Flatpak.installed();
     let pacman = pacman(home, &flatpak_apps);
-    let flatpak = flatpak_apps
-        .map_err(Problem::Provider)
-        .and_then(|installed| scan_flatpak(home, &installed).map_err(Problem::Scan))
-        .map(|result| (result, Vec::new()));
+    let flatpak = flatpak(home, flatpak_apps).map(|result| (result, Vec::new()));
 
     let mut scan = Scan {
         results: Vec::new(),
@@ -57,6 +57,24 @@ pub(crate) fn run(home: &Path) -> Scan {
     scan
 }
 
+fn flatpak(
+    home: &Path,
+    apps: Result<BTreeSet<String>, ProviderError>,
+) -> Result<ScanResult, Problem> {
+    let (installed, missing) = match apps {
+        Ok(installed) => (installed, None),
+        Err(error @ ProviderError::CommandNotFound { .. }) => (BTreeSet::new(), Some(error)),
+        Err(error) => return Err(Problem::Provider(error)),
+    };
+    let result = scan_flatpak(home, &installed).map_err(Problem::Scan)?;
+    match missing {
+        // Without Flatpak nothing can be said about its directories. If there
+        // are none, nothing is missing from the result either.
+        Some(error) if !result.folders.is_empty() => Err(Problem::Provider(error)),
+        _ => Ok(result),
+    }
+}
+
 fn pacman(
     home: &Path,
     flatpak_apps: &Result<BTreeSet<String>, ProviderError>,
@@ -70,12 +88,25 @@ fn pacman(
         Err(_) => return Err(Problem::FlatpakNeeded),
     };
     let removed = Pacman.removed(&installed).map_err(Problem::Provider)?;
+    let files = Pacman
+        .owned(&KnownFiles::DIRECTORIES)
+        .map_err(Problem::Provider)?
+        .into_iter()
+        .map(|file| PackageFile {
+            package: file.package,
+            path: file.path,
+            directory: file.directory,
+        })
+        .collect();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let state = PackageState {
         programs: Programs::find(home, &path, flatpak_apps).map_err(Problem::Scan)?,
         installed,
         removed_at: removed.removed_at,
         provided: removed.provided,
+        files: KnownFiles::find(home, files),
+        // Only a hint, so the scan is complete without it.
+        available: Pacman.available().unwrap_or_default(),
     };
     Ok(scan_pacman(home, &state))
 }

@@ -7,6 +7,8 @@ use std::time::SystemTime;
 
 use crate::contents::{ContentKind, read_tree};
 use crate::directory;
+use crate::files::KnownFiles;
+use crate::known;
 use crate::model::{
     Evidence, Folder, Leftover, Origin, ScanError, ScanResult, SkipReason, Skipped,
 };
@@ -31,6 +33,10 @@ pub struct PackageState {
     /// Removed packages that another installed package provides.
     pub provided: BTreeSet<String>,
     pub programs: Programs,
+    /// Used only for [`Folder::origin`], never for leftovers.
+    pub files: KnownFiles,
+    /// Packages in the repositories. Used like `files`, and may be empty.
+    pub available: BTreeSet<String>,
 }
 
 /// Scans the application directories under `home`. Only directories whose name
@@ -49,19 +55,21 @@ pub fn scan_pacman(home: &Path, state: &PackageState) -> (ScanResult, Vec<ScanEr
                 continue;
             }
         };
+        let place = components.join("/");
         for entry in entries {
             let inspected = rules.inspect(&entry, kind);
             // Symbolic links are not directories here.
             if inspected.is_some() || entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 let skipped = inspected.as_ref().and_then(|result| result.as_ref().err());
-                result.folders.push(rules.folder(&entry, skipped.copied()));
+                result
+                    .folders
+                    .push(rules.folder(&entry, &place, skipped.copied()));
             }
             match inspected {
                 Some(Ok(leftover)) => result.leftovers.push(leftover),
                 Some(Err(reason)) => {
-                    let path = components.iter().collect::<std::path::PathBuf>();
                     result.skipped.push(Skipped {
-                        name: path.join(entry.file_name()).into_os_string(),
+                        name: Path::new(&place).join(entry.file_name()).into_os_string(),
                         reason,
                     });
                 }
@@ -136,18 +144,18 @@ impl<'a> Rules<'a> {
         }
     }
 
-    fn folder(&self, entry: &DirEntry, skipped: Option<SkipReason>) -> Folder {
+    fn folder(&self, entry: &DirEntry, place: &str, skipped: Option<SkipReason>) -> Folder {
         let name = entry.file_name().to_string_lossy().into_owned();
         let group = base_name(&name);
         Folder {
             path: entry.path(),
-            origin: self.origin(&name, &group),
+            origin: self.origin(place, &name, &group),
             group,
             skipped,
         }
     }
 
-    fn origin(&self, name: &str, base: &str) -> Origin {
+    fn origin(&self, place: &str, name: &str, base: &str) -> Origin {
         if let Some(packages) = self.installed.get(base) {
             let same_name = packages.contains(&name);
             return Origin::Installed {
@@ -168,8 +176,19 @@ impl<'a> Rules<'a> {
                 same_name: package == name,
                 time,
             },
-            None => Origin::Unknown,
+            None => known::shared(place, name)
+                .or_else(|| self.state.files.origin(name))
+                .or_else(|| known::program(place, name))
+                .or_else(|| self.available(name))
+                .unwrap_or(Origin::Unknown),
         }
+    }
+
+    fn available(&self, name: &str) -> Option<Origin> {
+        let package = self.state.available.get(&name.to_lowercase())?;
+        Some(Origin::Available {
+            package: package.clone(),
+        })
     }
 
     /// Returns `None` if the entry has nothing to do with a removed package.

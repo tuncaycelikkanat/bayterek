@@ -227,6 +227,47 @@ fn lists_pacman_leftovers() {
 }
 
 #[test]
+fn works_without_flatpak() {
+    let home = Home::new("no-flatpak");
+    let log = "[2100-01-01T00:00:00+0000] [ALPM] removed gone-app (1-1)\n\
+               [2100-01-01T00:00:00+0000] [ALPM] removed moved-app (1-1)\n";
+    fs::write(home.0.join("pacman.log"), log).unwrap();
+    fs::create_dir_all(home.0.join(".config/gone-app")).unwrap();
+    fs::create_dir_all(home.0.join(".config/moved-app")).unwrap();
+    // An AppImage in a translated download directory.
+    let line = "XDG_DOWNLOAD_DIR=\"$HOME/İndirilenler\"\n";
+    fs::write(home.0.join(".config/user-dirs.dirs"), line).unwrap();
+    fs::create_dir(home.0.join("İndirilenler")).unwrap();
+    fs::write(home.0.join("İndirilenler/Moved-App-2.0.AppImage"), "").unwrap();
+    // The same fake commands, but no flatpak. The system may have a real one.
+    let bin = home.0.join("only-pacman");
+    fs::create_dir(&bin).unwrap();
+    for name in ["pacman", "pacman-conf"] {
+        let source = FAKE_PATH.split(':').next().unwrap();
+        symlink(Path::new(source).join(name), bin.join(name)).unwrap();
+    }
+    symlink("/bin/cat", bin.join("cat")).unwrap();
+
+    let output = home.scan(bin.to_str().unwrap());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    let (listed, skipped) = text.split_once("Not listed as leftovers:").unwrap();
+    assert!(listed.contains(".config/gone-app\n"), "{text}");
+    assert!(!listed.contains("moved-app"), "{text}");
+    assert!(
+        skipped.contains("outside pacman (1):\n    .config/moved-app"),
+        "{text}"
+    );
+
+    // With Flatpak data, something is missing from the result.
+    home.launch("org.example.Gone");
+    let output = home.scan(bin.to_str().unwrap());
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("Flatpak scan is incomplete"), "{error}");
+}
+
+#[test]
 fn pacman_problem_keeps_flatpak_results() {
     let home = Home::new("one-source");
     home.launch("org.example.Gone");

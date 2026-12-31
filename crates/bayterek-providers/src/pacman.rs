@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::{PackageProvider, ProviderError, command};
@@ -23,6 +23,14 @@ pub struct RemovedPackages {
     pub provided: BTreeSet<String>,
 }
 
+/// A file or directory that an installed package owns.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OwnedPath {
+    pub package: String,
+    pub path: PathBuf,
+    pub directory: bool,
+}
+
 impl PackageProvider for Pacman {
     fn installed(&self) -> Result<BTreeSet<String>, ProviderError> {
         let output = command::run(COMMAND, &["-Qq"])?;
@@ -36,6 +44,20 @@ impl PackageProvider for Pacman {
 }
 
 impl Pacman {
+    /// Everything that installed packages own directly inside `directories`.
+    pub fn owned(&self, directories: &[&str]) -> Result<Vec<OwnedPath>, ProviderError> {
+        let output = command::run(COMMAND, &["-Ql"])?;
+        let text = command::output_text(COMMAND, &output)?;
+        Ok(parse_owned(&text, directories))
+    }
+
+    /// Packages in the repositories. A system without synchronized repositories
+    /// has none.
+    pub fn available(&self) -> Result<BTreeSet<String>, ProviderError> {
+        let output = command::run(COMMAND, &["-Slq"])?;
+        parse_list(&command::output_text(COMMAND, &output)?)
+    }
+
     /// The log can be short or rotated, so packages may be missing here.
     pub fn removed(&self, installed: &BTreeSet<String>) -> Result<RemovedPackages, ProviderError> {
         let output = command::run(CONFIG_COMMAND, &["LogFile"])?;
@@ -134,6 +156,26 @@ fn parse_list(text: &str) -> Result<BTreeSet<String>, ProviderError> {
                     line: line.to_owned(),
                 })
             }
+        })
+        .collect()
+}
+
+/// Reads lines like `zip /usr/bin/zip`. Directories end with a slash. Lines that
+/// we do not understand are not evidence, so they are ignored.
+fn parse_owned(text: &str, directories: &[&str]) -> Vec<OwnedPath> {
+    text.lines()
+        .filter_map(|line| {
+            let (package, path) = line.split_once(' ')?;
+            let file = path.strip_suffix('/').unwrap_or(path);
+            let (parent, _) = file.rsplit_once('/')?;
+            if !directories.contains(&parent) || !is_package_name(package) {
+                return None;
+            }
+            Some(OwnedPath {
+                package: package.to_owned(),
+                path: Path::new(file).to_owned(),
+                directory: path.ends_with('/'),
+            })
         })
         .collect()
 }
@@ -275,6 +317,31 @@ Replaces        : None
             ["atk", "old", "wrapped"]
         );
         assert_eq!(fields, 2);
+    }
+
+    #[test]
+    fn owned_paths_are_direct_entries_of_the_directories() {
+        let text = "\
+a /usr/share/
+a /usr/share/a b/
+a /usr/share/a b/file
+a /usr/share/file
+a /usr/bin/a
+/usr/share/x
+-b /usr/share/b
+";
+        let owned = |path: &str, directory| OwnedPath {
+            package: "a".to_owned(),
+            path: path.into(),
+            directory,
+        };
+        assert_eq!(
+            parse_owned(text, &["/usr/share", "/opt"]),
+            [
+                owned("/usr/share/a b", true),
+                owned("/usr/share/file", false)
+            ]
+        );
     }
 
     #[test]

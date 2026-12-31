@@ -118,6 +118,17 @@ pub struct Skipped {
     pub reason: SkipReason,
 }
 
+/// Which file of an installed package has the name of the directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileEvidence {
+    /// An entry in the application menu.
+    Menu,
+    /// A program that the desktop or another program starts.
+    Program,
+    /// The data directory of a package with a similar name.
+    Data,
+}
+
 /// What the name of a directory tells about where it came from. A matching name
 /// is a hint, it does not prove that the program owns the directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +138,13 @@ pub enum Origin {
         package: String,
         same_name: bool,
     },
+    /// An installed package has another name, but owns a file with this name.
+    InstalledFile {
+        package: String,
+        evidence: FileEvidence,
+    },
+    /// The user has a menu entry with this name. The program may be gone.
+    Shortcut,
     /// A command or AppImage that does not have the name of a package.
     Program,
     /// A package that pacman removed.
@@ -141,6 +159,20 @@ pub enum Origin {
     },
     /// Another program creates such directories.
     CreatedBy(KnownWriter),
+    /// This program is known to use such a directory. Nothing shows whether it
+    /// is or was installed.
+    KnownProgram {
+        program: &'static str,
+    },
+    /// The repositories have a package with this name that is not installed.
+    /// Nothing shows that it ever was.
+    Available {
+        package: String,
+    },
+    /// Many programs use the directory together.
+    Shared,
+    /// The data of Bayterek itself.
+    Bayterek,
     Unknown,
 }
 

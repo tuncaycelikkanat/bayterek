@@ -20,6 +20,16 @@ fn prints_version() {
 }
 
 #[test]
+fn prints_help() {
+    for flag in ["--help", "-h"] {
+        let output = bayterek(&[flag]);
+        assert!(output.status.success());
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("bayterek restore <id>"), "{text}");
+    }
+}
+
+#[test]
 fn rejects_missing_and_unknown_arguments() {
     for args in [&[][..], &["--unknown"], &["--version", "extra"]] {
         let output = bayterek(args);

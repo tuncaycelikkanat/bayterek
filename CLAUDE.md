@@ -28,7 +28,6 @@ Linux için açık kaynak, güvenilir bir temizlik aracı. Şu soruya gerekçeli
 
 **Yok (sonraya bırakıldı)**
 
-- 3D graph (ilişki graph'ı Aşama 4'te değerlendirilir)
 - Kalıcı silme
 - Ev dizini dışındaki dosyalar ve root yetkisi
 - dpkg, rpm, Snap
@@ -106,6 +105,10 @@ Kalıntı olmayan klasörlerin kaynağı yalnızca bilgi olarak gösterilir:
 
 - Ad eşleşmesi ipucudur, sahiplik kanıtı değildir; ekranda da böyle yazar.
 - Bu klasörlerde çöpe gönderme düğmesi çıkmaz. "Kaynağı bilinmiyor" silinebilir demek değildir.
+- Kaynak şu sırayla aranır: kurulu paket, program, kaldırılmış paket, ortak masaüstü klasörü, kurulu paketin dosyaları (menü kaydı, `/usr/lib` içindeki program, adı uyan paketin veri klasörü), kullanıcının menü kısayolu, bilinen klasörler tablosu, depodaki paket adı.
+- Paket dosyasında yalnızca adın geçmesi yetmez: ad birden çok pakette varsa veya klasörün sahibi başka adlı bir paketse kanıt sayılmaz.
+- Bilinen klasörler tablosuna (`known.rs`) yalnızca programın kaynak kodunda veya belgesinde görülen ad, kaynağıyla birlikte eklenir. Tablo programın kurulu olduğunu söylemez.
+- Depoda aynı adlı paket olması "kaldırılmış" demek değildir; ekranda da böyle yazar.
 - Kalıntıyı engellemek için kullanılan gevşek eşleşmeler (İndirilenler'deki bir dosya adı gibi) "program var" diye gösterilmez.
 
 Her öğede yol, kapladığı alan, kanıt, güven düzeyi ve içerik türü gösterilir:
@@ -127,6 +130,8 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 | 2 | Çöpe gönderme, geri alma, günlük | Koruma testleri geçici dizinlerde geçer |
 | 3 | Tauri arayüzü: liste, ayrıntı paneli, onay ekranı | Tüm akış arayüzden tamamlanır |
 | 4 | Arama ve ilişki graph'ı | Seçili öğenin bağlantıları görünür |
+| 5 | 3D graph arayüzü: solda arama, ortada graph, sağda özellikler | Tüm akış yeni arayüzden tamamlanır |
+| 6 | 0.1.0 yayını: Arch paketi, belgeler, lisans bildirimleri | Paket temiz bir sistemde derlenir, kurulur ve çalışır |
 
 Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düzeltilir.
 
@@ -136,7 +141,7 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 
 - [x] Lisans seçimi: GPL-3.0-or-later
 - [x] Git deposu ve Cargo workspace iskeleti
-- [ ] CI: biçim, lint, test, lisans (dosya hazır, GitHub'da henüz çalıştırılmadı)
+- [x] CI: biçim, lint, test, lisans
 
 **Aşama 1**
 
@@ -169,3 +174,22 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Arama ve filtre
 - [x] Seçili öğenin bağlantı listesi ve 2D şeması
 - [x] Gerçek sistemde örneklerin elle doğrulanması
+- [x] Bilinmeyen klasörler için ek kaynak kanıtları
+
+**Aşama 5**
+
+- [x] 3D graph denemesi (ayrı sekme, kütüphanesiz)
+- [x] Proje sahibi görünümü onaylar
+- [x] Üç bölümlü beyaz arayüz, koyu tema seçeneği
+- [x] Seçim, kamera ve arama sonucunu vurgulama
+- [x] Hareketi azaltma ve çöp akışının gerçek pencerede denenmesi
+- [x] Klavyenin gerçek pencerede denenmesi
+
+**Aşama 6**
+
+- [x] Menü kaydı, simge, uygulama bilgisi ve kılavuz sayfası
+- [x] Üçüncü taraf lisans metinleri (`packaging/third-party-licenses.mjs`)
+- [x] Arch paketi (`packaging/arch/PKGBUILD`) ve CI'da kurulum denemesi
+- [x] README ve değişiklik günlüğü
+- [x] Proje sahibi lisansı gözden geçirir, depoyu herkese açar
+- [ ] `v0.1.0` etiketi ve GitHub yayını

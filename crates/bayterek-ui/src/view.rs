@@ -5,7 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bayterek_app::{App, AppError, Problem, Scan, Source};
 use bayterek_core::{
-    Confidence, Evidence, Folder, KnownWriter, Leftover, Origin, ScanError, SkipReason, Usage,
+    Confidence, Evidence, FileEvidence, Folder, KnownWriter, Leftover, Origin, ScanError,
+    SkipReason, Usage,
 };
 use bayterek_providers::ProviderError;
 use bayterek_safety::{Action, ActionKind, ActionState, Failure};
@@ -163,6 +164,7 @@ impl LeftoverView {
 
 impl FolderView {
     fn new(source: &'static str, home: &Path, folder: &Folder, leftover: Option<usize>) -> Self {
+        let known;
         let (origin, package, same_name, removed_at) = match &folder.origin {
             Origin::Installed { package, same_name } => {
                 let code = if source == "flatpak" {
@@ -172,6 +174,15 @@ impl FolderView {
                 };
                 (code, Some(package), *same_name, None)
             }
+            Origin::InstalledFile { package, evidence } => {
+                let code = match evidence {
+                    FileEvidence::Menu => "installed-menu",
+                    FileEvidence::Program => "installed-program",
+                    FileEvidence::Data => "installed-data",
+                };
+                (code, Some(package), false, None)
+            }
+            Origin::Shortcut => ("shortcut", None, false, None),
             Origin::Program => ("program", None, false, None),
             Origin::Removed {
                 package,
@@ -182,6 +193,13 @@ impl FolderView {
             Origin::CreatedBy(KnownWriter::PlasmaBrowserIntegration) => {
                 ("plasma", None, false, None)
             }
+            Origin::KnownProgram { program } => {
+                known = (*program).to_owned();
+                ("known", Some(&known), false, None)
+            }
+            Origin::Available { package } => ("available", Some(package), false, None),
+            Origin::Shared => ("shared", None, true, None),
+            Origin::Bayterek => ("bayterek", None, true, None),
             Origin::Unknown => ("unknown", None, false, None),
         };
         let parent = folder.path.parent().unwrap_or(&folder.path);
@@ -389,11 +407,19 @@ mod tests {
             "origin.app",
             "origin.installed",
             "origin.installed.similar",
+            "origin.installed-menu",
+            "origin.installed-program",
+            "origin.installed-data",
+            "origin.shortcut",
             "origin.removed.similar",
             "origin.program",
             "origin.removed",
             "origin.not-installed",
             "origin.plasma",
+            "origin.known",
+            "origin.available",
+            "origin.shared",
+            "origin.bayterek",
             "origin.unknown",
             "evidence.flatpak-launched",
             "evidence.pacman-same-name",

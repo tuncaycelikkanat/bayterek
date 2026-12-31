@@ -1,0 +1,65 @@
+.TH BAYTEREK 1 2026-12-31 "bayterek 0.1.0"
+.SH NAME
+bayterek \- find leftovers of removed programs, with evidence
+.SH SYNOPSIS
+.B bayterek scan
+.br
+.B bayterek trash
+.I path
+.br
+.B bayterek history
+.br
+.B bayterek restore
+.I id
+.br
+.B bayterek \-\-help
+|
+.B \-\-version
+.SH DESCRIPTION
+.B bayterek
+lists folders in the home directory that belonged to removed Flatpak apps and
+pacman packages. It explains each result and says how sure it is.
+.PP
+It never deletes anything for good. It refuses to run as root.
+.SH COMMANDS
+.TP
+.B scan
+List the leftovers. This changes nothing.
+.TP
+.BI trash " path"
+Move one listed leftover to the trash. It shows the details first and needs the
+answer
+.BR yes ,
+so it works only in a terminal.
+.TP
+.B history
+List what was moved and restored, including failed attempts.
+.TP
+.BI restore " id"
+Move a trashed leftover back.
+.I id
+is its number in the history.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Something failed. After
+.BR scan ,
+this can also mean that the list is incomplete.
+.TP
+.B 2
+Wrong arguments.
+.SH FILES
+.TP
+.I ~/.local/state/bayterek/journal.sqlite
+The history.
+.TP
+.I ~/.local/share/Trash
+The trash that file managers use too.
+.SH SEE ALSO
+.BR bayterek\-ui ,
+the desktop interface.
+.br
+https://github.com/tuncaycelikkanat/bayterek

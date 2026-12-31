@@ -32,3 +32,31 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check licenses sources
+
+  package:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm cargo desktop-file-utils appstream git namcap nodejs npm webkit2gtk-4.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: desktop-file-validate packaging/linux/*.desktop
+      - run: appstreamcli validate --no-net packaging/linux/*.metainfo.xml
+      # makepkg refuses to run as root. The tag may not exist yet, so the
+      # package is built from this commit.
+      - name: Build the package
+        run: |
+          useradd --create-home builder
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" switch --quiet --create package
+          git clone --quiet --bare --branch package "file://$GITHUB_WORKSPACE" /home/builder/source.git
+          sed "s|^source=.*|source=('bayterek::git+file:///home/builder/source.git#branch=package')|" \
+            packaging/arch/PKGBUILD >/home/builder/PKGBUILD
+          grep -q source.git /home/builder/PKGBUILD
+          chown -R builder: /home/builder
+          cd /home/builder
+          runuser -u builder -- makepkg
+          namcap PKGBUILD ./*.pkg.tar.zst
+          pacman -U --noconfirm ./*.pkg.tar.zst
+          runuser -u builder -- bayterek --version

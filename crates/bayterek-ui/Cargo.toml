@@ -15,7 +15,7 @@ bayterek-core = { path = "../bayterek-core" }
 bayterek-providers = { path = "../bayterek-providers" }
 bayterek-safety = { path = "../bayterek-safety" }
 serde = { version = "1", features = ["derive"] }
-tauri = { version = "2", default-features = false, features = ["wry"] }
+tauri = { version = "2", default-features = false, features = ["custom-protocol", "wry"] }
 
 [lints]
 workspace = true

@@ -27,7 +27,22 @@ export interface Leftover {
   blocked: Failure | null;
 }
 
-export type Origin = "installed" | "app" | "program" | "removed" | "not-installed" | "plasma" | "unknown";
+export type Origin =
+  | "installed"
+  | "installed-menu"
+  | "installed-program"
+  | "installed-data"
+  | "shortcut"
+  | "app"
+  | "program"
+  | "removed"
+  | "not-installed"
+  | "plasma"
+  | "known"
+  | "available"
+  | "shared"
+  | "bayterek"
+  | "unknown";
 
 /** Any directory in the scanned places, for information only. */
 export interface Folder {

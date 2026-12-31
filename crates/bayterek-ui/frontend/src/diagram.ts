@@ -16,9 +16,9 @@ export interface Branch {
 }
 
 const NAMESPACE = "http://www.w3.org/2000/svg";
-const WIDTH = 440;
-const CENTER = { width: 170, height: 72 };
-const BRANCH = { x: 230, width: 206, height: 44, gap: 12 };
+const WIDTH = 340;
+const CENTER = { width: 138, height: 72 };
+const BRANCH = { x: 174, width: 162, height: 44, gap: 12 };
 const PADDING = 4;
 
 function svg(tag: string, attributes: Record<string, string | number>, ...children: (Node | string)[]): SVGElement {
@@ -54,7 +54,7 @@ function box(x: number, y: number, width: number, height: number, className: str
           "text-anchor": "middle",
           "dominant-baseline": "central",
         },
-        shorten(line, Math.floor(width / (index === 0 ? 8 : 7))),
+        shorten(line, Math.floor(width / (index === 0 ? 9 : 7.5))),
       ),
     ),
   );

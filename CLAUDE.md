@@ -78,15 +78,21 @@ Paketler `crates/` altında `bayterek-` ön ekiyle durur ve ihtiyaç duyulan aş
 | Kanıt | Güven |
 | --- | --- |
 | `~/.var/app/<id>` içinde çalıştırılma izi var, uygulama hiçbir Flatpak kurulumunda (sistem veya kullanıcı) yok | Yüksek |
-| Klasör adı, `pacman.log`'da kaldırıldığı görülen ve şu an kurulu olmayan paketin adıyla birebir eşleşiyor | Yüksek |
-| Kaldırılmış bir paketle yalnızca ad benzerliği var | Tahmin |
+| Klasör adı, `pacman.log`'da kaldırıldığı görülen ve şu an kurulu olmayan paketin adıyla birebir eşleşiyor, engel yok | Yüksek |
+| Ad, kaldırılmış paketten yalnızca büyük/küçük harf veya `-bin`, `-git`, `-desktop` ekiyle ayrılıyor, engel yok | Tahmin |
+| Ad, kaldırılmış paketin adını yalnızca içeriyor | Listelenmez |
 | Kaldırıldığına dair kanıt yok | Listelenmez |
 
 - Flatpak'ta çalıştırılma izi, `cache`, `config` ve `data` klasörlerinin birlikte bulunmasıdır. Yalnızca klasörün var olması kanıt değildir: KDE'nin `plasma-browser-integration` paketi, hiç kurulmamış tarayıcılar için de `~/.var/app/<id>` oluşturur.
 - Flatpak'ta elenen klasörler nedeniyle sayılır: kurulu, başka program oluşturmuş, belirsiz veya okunamıyor.
 - Flatpak içerik türleri: `cache` ve `.ld.so` önbellek, `config` ayar, geri kalan her şey kullanıcı verisidir.
 - Paketi olmayan dosya kendiliğinden kalıntı değildir. Program AppImage, pip, cargo, npm veya elle kurulmuş olabilir.
-- Aynı uygulama başka bir yoldan (pacman, Flatpak, AppImage, `~/.local/bin`) hâlâ kuruluysa güven düşürülür veya öğe listelenmez.
+- pacman eşleşmesini listelemeyi engelleyenler:
+  - Paket, başka bir sürümü (`-git` gibi) veya yerine geçen bir paket kurulu.
+  - Aynı adlı program `PATH`'te, Flatpak'ta veya AppImage olarak duruyor.
+  - Klasörde paketin kaldırılmasından sonra değişmiş dosya var veya klasörün tamamı okunamıyor.
+- Flatpak listesi okunamazsa pacman sonucu da verilmez, çünkü engellerden biri ona dayanır.
+- pacman içerik türleri: `~/.cache` önbellek, `~/.config` ayar, `~/.local/share` ve `~/.local/state` kullanıcı verisidir.
 - Paket sonradan yeniden kurulmuş, yeniden adlandırılmış veya başka paketle değiştirilmiş olabilir. Yalnızca günlükteki kaldırma satırına değil, şu anki duruma da bak.
 - `pacman.log` kısa olabilir veya eksik kalabilir. Günlükte görünmeyen paket için kaldırılma iddiasında bulunma.
 - Pacman araması ilk aşamada `~/.config`, `~/.cache`, `~/.local/share` ve `~/.local/state` altındaki uygulama klasörleriyle sınırlıdır.

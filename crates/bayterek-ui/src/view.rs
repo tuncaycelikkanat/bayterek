@@ -307,6 +307,19 @@ impl ErrorView {
     }
 }
 
+/// For a folder of the file browser.
+impl From<ScanError> for ErrorView {
+    fn from(error: ScanError) -> Self {
+        match error {
+            ScanError::NotADirectory(_) => Self::new("not-a-folder"),
+            ScanError::Io(_, error) => Self {
+                code: "folder",
+                detail: error.to_string(),
+            },
+        }
+    }
+}
+
 impl From<AppError> for ErrorView {
     fn from(error: AppError) -> Self {
         match error {
@@ -317,11 +330,6 @@ impl From<AppError> for ErrorView {
             AppError::TrashLocation => Self::new("trash-location"),
             AppError::NotListed(_) => Self::new("not-listed"),
             AppError::Incomplete => Self::new("incomplete"),
-            AppError::Folder(ScanError::NotADirectory(_)) => Self::new("not-a-folder"),
-            AppError::Folder(ScanError::Io(_, error)) => Self {
-                code: "folder",
-                detail: error.to_string(),
-            },
             AppError::Failure(failure) => Self {
                 code: failure.code(),
                 detail: failure.detail().to_owned(),
@@ -457,6 +465,9 @@ mod tests {
         .map(|reason| format!("skip.{}", skip_code(reason)));
         let others = [
             "error.stale-scan",
+            "error.stale-listing",
+            "error.not-a-folder",
+            "error.folder",
             "origin.app",
             "origin.installed",
             "origin.installed.similar",

@@ -1,6 +1,8 @@
 // Draws the home directory, the scanned places and their folders in 3D. It uses
 // a plain canvas: a few hundred points need no library and no WebGL.
 
+import { type Vector, clamp, difference, mix, move, noise, turn } from "./space.js";
+
 export type Kind = "installed" | "known" | "unknown" | "leftover";
 
 export interface GraphFolder {
@@ -9,8 +11,6 @@ export interface GraphFolder {
   group: string;
   kind: Kind;
 }
-
-type Vector = [number, number, number];
 
 /** Home and the places have their own color. */
 type Tone = Kind | "hub";
@@ -82,26 +82,6 @@ const MAX_LABELS = 34;
 const TURN_TIME = 25_000;
 const TURN_SPEED = 0.00012;
 
-const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
-const mix = (from: number, to: number, part: number) => from + (to - from) * part;
-const difference = (a: Vector, b: Vector): Vector => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const move = (a: Vector, direction: Vector, length: number): Vector => [
-  a[0] + direction[0] * length,
-  a[1] + direction[1] * length,
-  a[2] + direction[2] * length,
-];
-
-/** Turns a point into the view of the camera: to the right, up and away. */
-function turn([x, y, z]: Vector, yaw: number, pitch: number): Vector {
-  const across = x * Math.cos(yaw) - z * Math.sin(yaw);
-  const away = x * Math.sin(yaw) + z * Math.cos(yaw);
-  return [
-    across,
-    y * Math.cos(pitch) - away * Math.sin(pitch),
-    y * Math.sin(pitch) + away * Math.cos(pitch),
-  ];
-}
-
 const zoomOf = (width: number, height: number) => Math.min(height, width * 0.85);
 
 /** Spreads `count` points evenly over a sphere. */
@@ -110,13 +90,6 @@ function direction(index: number, count: number): Vector {
   const ring = Math.sqrt(1 - y * y);
   const angle = index * Math.PI * (3 - Math.sqrt(5));
   return [Math.cos(angle) * ring, y, Math.sin(angle) * ring];
-}
-
-/** A number from 0 to 1 that is always the same for a text. */
-function noise(text: string): number {
-  let hash = 2166136261;
-  for (const letter of text) hash = Math.imul(hash ^ (letter.codePointAt(0) ?? 0), 16777619);
-  return ((hash >>> 0) % 1000) / 1000;
 }
 
 /** Positions depend only on the folders, so the picture is the same each time. */

@@ -24,8 +24,6 @@ pub enum AppError {
     NotListed(Vec<(Source, Problem)>),
     /// A part of the contents could not be checked.
     Incomplete,
-    /// A folder cannot be listed.
-    Folder(ScanError),
     Failure(Failure),
 }
 
@@ -61,8 +59,8 @@ impl App {
 
     /// Lists a folder for the file browser. `folder` has the names that lead to
     /// it from the home directory.
-    pub fn list_folder(&self, folder: &[OsString]) -> Result<Vec<Entry>, AppError> {
-        bayterek_core::list_folder(&self.home, folder).map_err(AppError::Folder)
+    pub fn list_folder(&self, folder: &[OsString]) -> Result<Vec<Entry>, ScanError> {
+        bayterek_core::list_folder(&self.home, folder)
     }
 
     /// Finds the leftover at `path` and checks that it may be moved. Interfaces

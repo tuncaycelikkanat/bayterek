@@ -215,7 +215,7 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 
 **Aşama 7**
 
-- [ ] Klasör içeriğini salt okunur veren komut
-- [ ] WebGL2 ile su damlası çizimi ve klasör geçişi
-- [ ] Gerçek pencerede akıcılık ölçümü
+- [x] Klasör içeriğini salt okunur veren komut
+- [x] WebGL2 ile su damlası çizimi ve klasör geçişi
+- [x] Gerçek pencerede akıcılık ölçümü
 - [ ] Proje sahibi görünümü onaylar

@@ -1,35 +1,13 @@
 import * as api from "./api.js";
 import { diagram } from "./diagram.js";
+import { type Child, byId, el, visible } from "./dom.js";
+import { Files } from "./files.js";
 import { Graph, type Kind } from "./graph.js";
 import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
 
-type Child = Node | string;
-
-function byId<T extends HTMLElement>(id: string): T {
-  const element = document.getElementById(id);
-  if (!element) throw new Error(`#${id} is missing`);
-  return element as T;
-}
-
-/** Creates an element. Strings become text, never HTML. */
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = "",
-  ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  element.append(...children);
-  return element;
-}
-
-/** Makes invisible characters visible, so that a file name cannot mislead. */
-const visible = (text: string) =>
-  text.replace(/[\p{C}\u2028\u2029]/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
-
 const ui = {
-  tabs: { folders: byId("tab-folders"), history: byId("tab-history") },
-  views: { folders: byId("folders"), history: byId("history") },
+  tabs: { folders: byId("tab-folders"), files: byId("tab-files"), history: byId("tab-history") },
+  views: { folders: byId("folders"), files: byId("files"), history: byId("history") },
   scan: byId<HTMLButtonElement>("scan"),
   language: byId<HTMLSelectElement>("language"),
   theme: byId<HTMLSelectElement>("theme"),
@@ -418,6 +396,7 @@ function renderHistory(): Child[] {
   return [el("table", "", el("thead", "", el("tr", "", ...head, el("th"))), el("tbody", "", ...rows))];
 }
 
+const files = new Files(failureText);
 const graph = new Graph(ui.graph, select);
 /** The scan that the graph shows now. */
 let drawn: api.Scan | null = null;
@@ -461,11 +440,12 @@ function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
   ui.theme.value = theme;
   graph.updateColors();
+  files.updateColors();
 }
 
 function render(): void {
   document.documentElement.lang = language();
-  for (const tab of ["folders", "history"] as const) {
+  for (const tab of ["folders", "files", "history"] as const) {
     ui.tabs[tab].textContent = t(`tab.${tab}`);
     ui.tabs[tab].setAttribute("aria-current", String(state.tab === tab));
     ui.views[tab].hidden = state.tab !== tab;
@@ -500,16 +480,22 @@ function render(): void {
   for (const item of reachable) item.tabIndex = item === first ? 0 : -1;
   ui.detail.replaceChildren(...(scan ? renderDetail(scan) : []));
   renderGraph(scan);
+  files.render();
   ui.views.history.replaceChildren(...renderHistory());
 }
 
 ui.scan.onclick = () => {
-  if (state.tab === "history") state.tab = "folders";
+  state.tab = "folders";
   void scan();
 };
 ui.tabs.folders.onclick = () => {
   state.tab = "folders";
   render();
+};
+ui.tabs.files.onclick = () => {
+  state.tab = "files";
+  render();
+  files.start();
 };
 ui.tabs.history.onclick = () => {
   state.tab = "history";

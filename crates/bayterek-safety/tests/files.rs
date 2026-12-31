@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
@@ -705,4 +706,161 @@ fn holes_in_files_stay_holes() {
     // Filesystems without holes, or with shared data, are fine, too.
     let used = |path| fs::metadata(home.at(path)).unwrap().blocks();
     assert!(used("b/image") <= used("a/image"));
+}
+
+#[test]
+fn undo_of_a_copy_never_takes_protected_things_along() {
+    let home = Home::new("copy-undo-protected");
+    fs::create_dir_all(home.at("b/.config")).unwrap();
+    // It could not leave that place again.
+    let refused = home.copy("b/.config", "").map(|(_, name)| name);
+    assert_eq!(refused, Err(Failure::Path(PathError::Protected)));
+
+    fs::create_dir_all(home.at("b/.gnome")).unwrap();
+    let (id, _) = home.copy("b/.gnome", "").unwrap();
+    fs::remove_dir(home.at(".gnome")).unwrap();
+    fs::create_dir(home.at(".gnome")).unwrap();
+    assert!(home.store().undo(id).is_err(), "another folder");
+    assert!(home.at(".gnome").exists());
+}
+
+#[test]
+fn a_file_that_grows_during_the_copy_ends_it() {
+    let home = Home::new("copy-grows");
+    fs::write(home.at("log"), vec![1; 1024 * 1024]).unwrap();
+    let mut written = 0;
+    let result = home.copy_with("log", "b", |more| {
+        written += more;
+        let mut log = fs::File::options()
+            .append(true)
+            .open(home.at("log"))
+            .unwrap();
+        log.write_all(&[1; 64 * 1024]).unwrap();
+        written < 50 * 1024 * 1024
+    });
+    assert_eq!(result, Err(Failure::Changed));
+    assert_eq!(fs::read_dir(home.at("b")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_copy_of_a_locked_folder_can_be_undone() {
+    let home = Home::new("copy-read-only");
+    fs::set_permissions(home.at("a"), fs::Permissions::from_mode(0o555)).unwrap();
+    let copy = home.copy("a", "b");
+    fs::set_permissions(home.at("a"), fs::Permissions::from_mode(0o755)).unwrap();
+    home.store().undo(copy.unwrap().0).unwrap();
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn a_target_that_moves_during_the_copy_gets_nothing() {
+    let home = Home::new("copy-target-moves");
+    let mut is_first = true;
+    let result = home.copy_with("note", "b", |_| {
+        if std::mem::take(&mut is_first) {
+            fs::rename(home.at("b"), home.at("c")).unwrap();
+        }
+        true
+    });
+    assert_eq!(result, Err(Failure::Changed));
+    assert_eq!(fs::read_dir(home.at("c")).unwrap().count(), 0);
+    assert_eq!(home.trashed(), [1, 1]);
+}
+
+#[test]
+fn a_name_that_is_taken_during_the_copy_stays() {
+    let home = Home::new("copy-name-taken");
+    let (id, name) = home
+        .copy_with("note", "b", |bytes| {
+            if bytes > 0 {
+                fs::write(home.at("b/note"), "other").unwrap();
+            }
+            true
+        })
+        .unwrap();
+    assert_eq!(name, "note (2)");
+    assert_eq!(fs::read(home.at("b/note")).unwrap(), b"other");
+    assert_eq!(home.last().kind, ChangeKind::Copy(home.at("b/note (2)")));
+    home.store().undo(id).unwrap();
+    assert!(!home.at("b/note (2)").exists());
+}
+
+#[test]
+fn a_copy_needs_a_trash() {
+    let home = Home::new("copy-no-trash");
+    fs::create_dir_all(home.at(".local/share")).unwrap();
+    symlink("/nowhere", home.at(".local/share/Trash")).unwrap();
+    let result = home.copy("note", "b");
+    assert!(
+        matches!(result, Err(Failure::TrashUnusable(_))),
+        "{result:?}"
+    );
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn a_very_deep_tree_is_refused() {
+    let home = Home::new("copy-deep");
+    let deep = "d/".repeat(230);
+    fs::create_dir_all(home.at("a").join(&deep)).unwrap();
+    assert_eq!(home.copy("a", "b"), Err(Failure::TooDeep));
+    assert_eq!(fs::read_dir(home.at("b")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_part_without_a_record_is_found() {
+    let home = Home::new("copy-no-mark");
+    let (id, _) = home.copy("a", "b").unwrap();
+    fs::remove_dir_all(home.at("b/a")).unwrap();
+    let part = format!("b/.bayterek-copy-{id}");
+    let reset = "UPDATE changes SET state = 'pending', inode = 0, type = 0, born = 0";
+
+    // Bayterek had no time to put anything into it, so this is somebody else's.
+    fs::create_dir_all(home.at(&part).join("full")).unwrap();
+    home.sql(reset);
+    assert_eq!(home.last().state, ActionState::Failed(Failure::Interrupted));
+    assert!(home.at(&part).exists());
+
+    fs::remove_dir(home.at(&part).join("full")).unwrap();
+    home.sql(reset);
+    drop(home.store());
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn history_can_be_read_during_a_change() {
+    let home = Home::new("history-busy");
+    home.rename("note", "x").unwrap();
+    let store = home.store();
+    assert_eq!(bayterek_safety::changes(&home.0).unwrap().len(), 1);
+    assert_eq!(bayterek_safety::history(&home.0).unwrap(), []);
+    drop(store);
+}
+
+#[test]
+fn a_table_of_a_development_version_is_replaced() {
+    let home = Home::new("old-table");
+    home.rename("note", "x").unwrap();
+    home.rename("x", "note").unwrap();
+    // The first one had no marks, the second one no copies.
+    for columns in [
+        "",
+        "type INTEGER NOT NULL DEFAULT 7, born INTEGER NOT NULL DEFAULT 7,",
+    ] {
+        home.sql(&format!(
+            "DROP TABLE changes; CREATE TABLE changes (id INTEGER PRIMARY KEY AUTOINCREMENT, \
+             time TEXT NOT NULL DEFAULT 'now', kind TEXT NOT NULL CHECK (kind IN ('create', \
+             'move', 'trash', 'restore')), path BLOB NOT NULL, destination BLOB, \
+             inode INTEGER NOT NULL, {columns} trash_name BLOB, \
+             source INTEGER REFERENCES changes (id), state TEXT NOT NULL DEFAULT 'done', \
+             code TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT ''); \
+             INSERT INTO changes (id, kind, path, inode) VALUES (5, 'create', X'2F61', 3); \
+             INSERT INTO changes (kind, path, inode, source) VALUES ('trash', X'2F61', 3, 5);"
+        ));
+        let changes = home.store().changes().unwrap();
+        assert_eq!(changes.len(), 2);
+        assert!(changes[0].undone && changes[1].undoes == Some(5));
+        assert_eq!(home.copy("note", "b").unwrap().0, 7);
+        fs::remove_file(home.at("b/note")).unwrap();
+    }
 }

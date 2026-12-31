@@ -141,10 +141,17 @@ export interface Changed {
   folder: string[] | null;
 }
 
+/** What a change of several entries did. */
+export interface Changes {
+  done: Changed[];
+  /** `position` tells which of the entries it was. */
+  failed: { position: number; name: string; error: Failure }[];
+}
+
 export interface Change {
   id: number;
   time: string;
-  kind: "create" | "rename" | "move" | "discard" | "bring-back";
+  kind: "create" | "rename" | "move" | "copy" | "discard" | "bring-back";
   path: string;
   destination: string | null;
   isUndo: boolean;
@@ -162,9 +169,10 @@ export const take = (listing: number, items: number[], copy: boolean) => invoke<
 /** How many bytes the running copy has. */
 export const copied = () => invoke<number>("copied");
 export const stopCopy = () => invoke<null>("stop_copy");
-export const paste = (listing: number, position: number) => invoke<Changed>("paste", { listing, position });
-export const putInto = (listing: number, item: number, into: number) =>
-  invoke<Changed>("put_into", { listing, item, into });
-export const discard = (listing: number, item: number) => invoke<Changed>("discard", { listing, item });
-export const undo = (id: number) => invoke<Changed>("undo", { id });
+export const paste = (listing: number) => invoke<Changes>("paste", { listing });
+export const putInto = (listing: number, items: number[], into: number) =>
+  invoke<Changes>("put_into", { listing, items, into });
+export const discard = (listing: number, items: number[]) => invoke<Changes>("discard", { listing, items });
+/** Takes back changes in this order. */
+export const undo = (ids: number[]) => invoke<Changes>("undo", { ids });
 export const changes = () => invoke<Change[]>("changes");

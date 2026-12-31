@@ -9,9 +9,10 @@ mod scan;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use bayterek_core::{Entry, Leftover, ReadError, ScanError, names_below};
-use bayterek_safety::{Action, Change, ChangeKind, Failure, Progress, Seen, Store, check_path};
+use bayterek_core::{Entry, Leftover, ReadError, ScanError, names_below, read_mount_points};
+use bayterek_safety::{Action, Change, ChangeKind, Progress, Seen, Store, check_path};
 
+pub use bayterek_safety::Failure;
 pub use open::OpenError;
 pub use privilege::{PrivilegeError, refuse_root};
 pub use scan::{Problem, Scan, Source};
@@ -68,10 +69,20 @@ impl App {
     /// The folders of the user that exist, like the one for downloads. Links
     /// are left out, because they cannot be opened.
     pub fn places(&self) -> Vec<Vec<OsString>> {
+        // A disk that does not answer must not stop the browser.
+        let Ok(mounts) = read_mount_points() else {
+            return Vec::new();
+        };
         let mut places = Vec::new();
         for path in bayterek_safety::user_folders(&self.home).unwrap_or_default() {
-            let metadata = self.home.join(&path).symlink_metadata();
-            let place = names_below(&self.home, &self.home.join(&path));
+            let path = self.home.join(path);
+            let is_away =
+                |mount: &PathBuf| path.starts_with(mount) && !self.home.starts_with(mount);
+            if mounts.iter().any(is_away) {
+                continue;
+            }
+            let metadata = path.symlink_metadata();
+            let place = names_below(&self.home, &path);
             if let Some(place) = place
                 && metadata.is_ok_and(|metadata| metadata.is_dir())
                 && !places.contains(&place)
@@ -149,6 +160,7 @@ impl App {
         to: &[OsString],
         progress: Progress<'_>,
     ) -> Result<(i64, OsString), AppError> {
+        check_trash_location(&self.home)?;
         Ok(Store::open(&self.home)?.copy_into(seen(folder, entry), to, progress)?)
     }
 

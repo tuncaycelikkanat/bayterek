@@ -136,7 +136,7 @@ pub struct ActionView {
 pub struct ChangedView {
     pub id: i64,
     /// The name of the entry after the change.
-    name: String,
+    pub name: String,
     /// The names that lead to its folder, if the page cannot know them.
     folder: Option<Vec<String>>,
 }
@@ -446,6 +446,31 @@ impl EntryView {
     }
 }
 
+/// What a change of several entries did.
+#[derive(Debug, Default, Serialize)]
+pub struct ChangesView {
+    pub done: Vec<ChangedView>,
+    pub failed: Vec<FailedView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FailedView {
+    /// Which of the entries it was.
+    pub position: usize,
+    pub name: String,
+    pub error: ErrorView,
+}
+
+impl FailedView {
+    pub fn new(position: usize, name: impl AsRef<OsStr>, error: impl Into<ErrorView>) -> Self {
+        Self {
+            position,
+            name: text(name.as_ref()),
+            error: error.into(),
+        }
+    }
+}
+
 impl ChangedView {
     pub fn new(id: i64, name: impl AsRef<OsStr>) -> Self {
         Self {
@@ -589,6 +614,7 @@ mod tests {
             Failure::NoSpace,
             Failure::Cancelled,
             Failure::SpecialFile,
+            Failure::TooDeep,
             Failure::Io(text()),
         ]
         .map(AppError::Failure);

@@ -192,7 +192,7 @@ h2:focus { outline: none; }
 .menu kbd { font: inherit; font-size: 0.8rem; color: var(--muted); }
 .menu .line { height: 1px; margin: 0.3rem 0.4rem; background: var(--line); }
 #files-notes { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: 0.3rem 1.5rem; font-size: 0.85rem; color: var(--muted); min-height: 1.4rem; }
-#files-note button { padding: 0.1rem 0.6rem; margin-left: 0.4rem; }
+#files-note button, #files-stop { padding: 0.1rem 0.6rem; margin-left: 0.4rem; }
 #files-list .cut { opacity: 0.45; font-style: italic; }
 #files-note.error { color: var(--warn); }
 #files-legend { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 1rem; }

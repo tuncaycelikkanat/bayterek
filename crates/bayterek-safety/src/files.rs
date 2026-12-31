@@ -8,7 +8,7 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use bayterek_core::Identity;
-use rustix::fs::{Dir, Mode};
+use rustix::fs::{AtFlags, Dir, Mode, OFlags};
 use rustix::io::Errno;
 
 use crate::changes::{Change, ChangeKind, Changes};
@@ -69,6 +69,8 @@ const UNKNOWN: Mark = Mark {
 
 /// The type of a folder in a [`Mark`].
 const DIRECTORY: u32 = 0o040_000;
+const LINK: u32 = 0o120_000;
+const MAX_ATTEMPTS: u32 = 5;
 
 /// What happened to a change that has no result.
 enum Outcome {
@@ -160,7 +162,8 @@ impl Store {
         let result = ready.and_then(|()| {
             let expected = Expected::Same(seen.identity.ok_or(Failure::Mounted)?);
             Rules::load(&self.home_path)?.check_entry(&from)?;
-            self.put_in_trash(&change, &from, expected, before_check)
+            let parent = open_below(&self.home, &from.folder, false).map_err(gone)?;
+            self.put_in_trash(&change, &parent, &from.name, expected, before_check)
         });
         self.settle(&change, result)
     }
@@ -185,6 +188,8 @@ impl Store {
             }
             let parent = open_below(&self.home, &from.folder, false).map_err(gone)?;
             let target = open_below(&self.home, &to.folder, false).map_err(gone)?;
+            // Without a trash there, a copy could neither be stopped nor undone.
+            check_device(&self.open_trash(true)?, &target)?;
             Expected::Same(identity).check(&parent, &from.name)?;
             let is_folder = mark(&parent, &from.name)?.kind == DIRECTORY;
             let name = free_name(&target, &from.name, is_folder)?;
@@ -198,15 +203,11 @@ impl Store {
         let path = from.path(&self.home_path);
         let change = self.log().begin(&kind, &path, UNKNOWN, None, None)?;
         let result = looked.and_then(|(parent, target, _, identity)| {
-            Rules::load(&self.home_path)?.check_new(&to)?;
+            // It must be possible to move the copy away again.
+            Rules::load(&self.home_path)?.check_entry(&to)?;
             let expected = Expected::Same(identity);
-            self.copy(
-                &change,
-                (&parent, &from.name),
-                (&target, &to),
-                expected,
-                progress,
-            )
+            let source = (&parent, &*from.name);
+            self.copy(&change, source, (&target, &mut to), expected, progress)
         });
         Ok((self.settle(&change, result)?, to.name))
     }
@@ -216,7 +217,7 @@ impl Store {
         &self,
         change: &Change,
         (parent, name): (&OwnedFd, &OsStr),
-        (target, to): (&OwnedFd, &Place),
+        (target, to): (&OwnedFd, &mut Place),
         expected: Expected<'_>,
         progress: Progress<'_>,
     ) -> Result<(), Failure> {
@@ -229,6 +230,7 @@ impl Store {
                 made = Some(mark);
                 self.log().set_mark(change.id, mark)
             })),
+            fits: false,
         }
         .copy(parent, name, target, &part.name);
         let Some(mark) = made else {
@@ -236,24 +238,57 @@ impl Store {
         };
         let result = result
             .and_then(|()| expected.check(parent, name))
+            // The journal says "done" only about a copy that a power loss spares.
+            .and_then(|()| write_to_disk(target, &part.name, mark))
             .and_then(|()| {
-                let inode = mark.inode;
-                move_checked(target, &part.name, target, &to.name, inode, identify_entry)
-            });
+                // The folder itself can have moved during a long copy.
+                let now = open_below(&self.home, &to.folder, false).map_err(gone)?;
+                let what =
+                    |file: &OwnedFd| rustix::fs::fstat(file).map(|stat| (stat.st_dev, stat.st_ino));
+                if what(&now)? == what(target)? {
+                    Ok(())
+                } else {
+                    Err(Failure::Changed)
+                }
+            })
+            .and_then(|()| self.give_name(change, target, &part.name, mark, to));
         if result.is_err() {
             // The first failure matters more. History shows this one, too.
-            let _ = self.discard_part(&part, mark);
+            let _ = self.discard_part(target, &part, mark);
         }
         result
     }
 
+    /// Gives a complete copy its name, or the next free one if somebody took it.
+    fn give_name(
+        &self,
+        change: &Change,
+        folder: &OwnedFd,
+        part: &OsStr,
+        mark: Mark,
+        to: &mut Place,
+    ) -> Result<(), Failure> {
+        let inode = mark.inode;
+        for _ in 0..MAX_ATTEMPTS {
+            match move_checked(folder, part, folder, &to.name, inode, identify_entry) {
+                Err(Failure::PathTaken) => {
+                    to.name = free_name(folder, &to.name, mark.kind == DIRECTORY)?;
+                    let path = to.path(&self.home_path);
+                    self.log().set_destination(change.id, &path)?;
+                }
+                result => return result,
+            }
+        }
+        Err(Failure::PathTaken)
+    }
+
     /// An incomplete copy goes to the trash, because nothing is ever deleted.
-    fn discard_part(&self, part: &Place, mark: Mark) -> Result<i64, Failure> {
+    fn discard_part(&self, folder: &OwnedFd, part: &Place, mark: Mark) -> Result<i64, Failure> {
         let path = part.path(&self.home_path);
         let change = self
             .log()
             .begin(&ChangeKind::Trash, &path, mark, None, None)?;
-        let result = self.put_in_trash(&change, part, Expected::Marked(mark), || ());
+        let result = self.put_in_trash(&change, folder, &part.name, Expected::Marked(mark), || ());
         self.settle(&change, result)
     }
 
@@ -306,14 +341,19 @@ impl Store {
                 let result = Place::from_path(home, path)
                     .map_err(Failure::from)
                     .and_then(|place| {
-                        // Some folders must stay, but not an empty new one.
-                        Rules::load(home)?.check_new(&place)?;
+                        let rules = Rules::load(home)?;
+                        if is_copy {
+                            rules.check_entry(&place)?;
+                        } else {
+                            // Some folders must stay, but not an empty new one.
+                            rules.check_new(&place)?;
+                        }
                         let parent = open_below(&self.home, &place.folder, false).map_err(gone)?;
                         expected.check(&parent, &place.name)?;
                         if !is_copy && !is_empty(&parent, &place.name)? {
                             return Err(Failure::NotEmpty);
                         }
-                        self.put_in_trash(&change, &place, expected, || ())
+                        self.put_in_trash(&change, &parent, &place.name, expected, || ())
                     });
                 (change, result)
             }
@@ -376,29 +416,26 @@ impl Store {
     fn put_in_trash(
         &self,
         change: &Change,
-        from: &Place,
+        parent: &OwnedFd,
+        from: &OsStr,
         expected: Expected<'_>,
         before_check: impl FnOnce(),
     ) -> Result<(), Failure> {
-        let parent = open_below(&self.home, &from.folder, false).map_err(gone)?;
         let trash = self.open_trash(true)?;
-        let device = |file: &OwnedFd| rustix::fs::fstat(file).map(|stat| stat.st_dev);
-        if device(&trash.files)? != device(&parent)? {
-            return Err(Failure::OtherFilesystem);
-        }
-        let name = trash.reserve(&from.name, &record(change).text())?;
+        check_device(&trash, parent)?;
+        let name = trash.reserve(from, &record(change).text())?;
         let result = self
             .log()
             .set_trash_name(change.id, &name)
             .and_then(|()| {
                 before_check();
                 // Writing the records took a while.
-                expected.check(&parent, &from.name)
+                expected.check(parent, from)
             })
             .and_then(|()| {
                 move_checked(
-                    &parent,
-                    &from.name,
+                    parent,
+                    from,
                     &trash.files,
                     &name,
                     change.mark.inode,
@@ -471,6 +508,37 @@ impl Store {
         Ok(())
     }
 
+    /// After a copy that did not end, moves its part to the trash.
+    fn discard_left_part(&self, rules: &Rules, change: &Change, to: &Place) -> Result<(), Failure> {
+        let part = part_of(change.id, to);
+        if rules.is_mounted(&part.folder) {
+            return Err(Failure::Mounted);
+        }
+        let Ok(folder) = open_below(&self.home, &part.folder, false) else {
+            return Ok(());
+        };
+        let Ok(found) = mark(&folder, &part.name) else {
+            return Ok(());
+        };
+        // It can have stopped before it could record what it made. Then the
+        // part is still empty.
+        let is_new = change.mark.inode == 0
+            && match found.kind {
+                DIRECTORY => is_empty(&folder, &part.name)?,
+                _ => {
+                    identify_entry(&folder, &part.name).is_ok() && {
+                        let flags = AtFlags::SYMLINK_NOFOLLOW;
+                        rustix::fs::statat(&folder, &part.name, flags)?.st_size == 0
+                    }
+                }
+            };
+        if found == change.mark || is_new {
+            // It may stay there. The original is not affected.
+            let _ = self.discard_part(&folder, &part, found);
+        }
+        Ok(())
+    }
+
     fn outcome(&self, rules: &Rules, change: &Change) -> Result<Outcome, Failure> {
         let is_at = |path: &Path| -> Result<bool, Failure> {
             let Ok(place) = Place::from_path(&self.home_path, path) else {
@@ -507,11 +575,7 @@ impl Store {
                     return Ok(Outcome::Done);
                 }
                 if let Ok(to) = Place::from_path(&self.home_path, to) {
-                    let part = part_of(change.id, &to);
-                    if is_at(&part.path(&self.home_path))? {
-                        // It may stay there. The original is not affected.
-                        let _ = self.discard_part(&part, change.mark);
-                    }
+                    self.discard_left_part(rules, change, &to)?;
                 }
                 Outcome::NotDone
             }
@@ -535,9 +599,7 @@ impl Store {
                     if is_in_trash(&trash, name, change)? {
                         return Ok(Outcome::Done);
                     }
-                    if is_at_start {
-                        trash.forget(name, &record(change));
-                    }
+                    trash.forget(name, &record(change));
                 }
                 or_unclear(is_at_start, Outcome::NotDone)
             }
@@ -551,6 +613,29 @@ fn part_of(change: i64, to: &Place) -> Place {
         folder: to.folder.clone(),
         name: format!(".bayterek-copy-{change}").into(),
     }
+}
+
+fn check_device(trash: &Trash, folder: &OwnedFd) -> Result<(), Failure> {
+    let device = |file: &OwnedFd| rustix::fs::fstat(file).map(|stat| stat.st_dev);
+    if device(&trash.files)? == device(folder)? {
+        Ok(())
+    } else {
+        Err(Failure::OtherFilesystem)
+    }
+}
+
+fn write_to_disk(folder: &OwnedFd, name: &OsStr, mark: Mark) -> Result<(), Failure> {
+    match mark.kind {
+        // One call for the whole disk is faster than one for each file.
+        DIRECTORY => rustix::fs::syncfs(folder)?,
+        LINK => {}
+        _ => {
+            let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            let file = rustix::fs::openat(folder, name, flags, Mode::empty()).map_err(gone)?;
+            rustix::fs::fsync(&file)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether the trash still has exactly the entry of this change.

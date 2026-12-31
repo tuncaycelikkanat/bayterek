@@ -280,6 +280,7 @@ fn failure(failure: &Failure) -> String {
         Failure::Mounted => "another disk or a network folder is there",
         Failure::NoSpace => "there is not enough space on the disk",
         Failure::Cancelled => "it was stopped",
+        Failure::TooDeep => "the folders are nested too deeply",
         Failure::SpecialFile => "sockets, pipes and devices cannot be copied",
         Failure::Journal(_) => "nothing was moved, because the history cannot be used",
         Failure::NotRecorded(_) => {

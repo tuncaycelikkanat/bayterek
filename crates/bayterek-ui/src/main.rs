@@ -16,7 +16,9 @@ use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 use bayterek_app::App;
 use browser::{Browser, Purpose, Step};
 use session::Session;
-use view::{ActionView, ChangeView, ChangedView, ErrorView, ListingView, ScanView};
+use view::{
+    ActionView, ChangeView, ChangedView, ChangesView, ErrorView, FailedView, ListingView, ScanView,
+};
 
 const WIDTH: f64 = 1280.0;
 const HEIGHT: f64 = 800.0;
@@ -190,23 +192,19 @@ fn stop_copy(browser: State<'_, Arc<Browser>>) {
 }
 
 #[tauri::command]
-async fn paste(
-    browser: State<'_, Arc<Browser>>,
-    listing: u32,
-    position: usize,
-) -> Result<ChangedView, ErrorView> {
-    browse(&browser, move |browser| browser.paste(listing, position)).await
+async fn paste(browser: State<'_, Arc<Browser>>, listing: u32) -> Result<ChangesView, ErrorView> {
+    browse(&browser, move |browser| browser.paste(listing)).await
 }
 
 #[tauri::command]
 async fn put_into(
     browser: State<'_, Arc<Browser>>,
     listing: u32,
-    item: usize,
+    items: Vec<usize>,
     into: usize,
-) -> Result<ChangedView, ErrorView> {
+) -> Result<ChangesView, ErrorView> {
     browse(&browser, move |browser| {
-        browser.put_into(listing, item, into)
+        browser.put_into(listing, &items, into)
     })
     .await
 }
@@ -215,16 +213,29 @@ async fn put_into(
 async fn discard(
     browser: State<'_, Arc<Browser>>,
     listing: u32,
-    item: usize,
-) -> Result<ChangedView, ErrorView> {
-    browse(&browser, move |browser| browser.discard(listing, item)).await
+    items: Vec<usize>,
+) -> Result<ChangesView, ErrorView> {
+    browse(&browser, move |browser| browser.discard(listing, &items)).await
 }
 
+/// Takes back changes in this order.
 #[tauri::command(async)]
-fn undo(id: i64) -> Result<ChangedView, ErrorView> {
+fn undo(ids: Vec<i64>) -> Result<ChangesView, ErrorView> {
     let app = App::from_env()?;
-    let change = app.undo(id)?;
-    Ok(ChangedView::of(app.home(), &change))
+    let known = app.changes()?;
+    let mut changes = ChangesView::default();
+    for (position, id) in ids.into_iter().enumerate() {
+        match app.undo(id) {
+            Ok(change) => changes.done.push(ChangedView::of(app.home(), &change)),
+            Err(error) => {
+                let change = known.iter().find(|change| change.id == id);
+                let name = change.map(|change| ChangedView::of(app.home(), change).name);
+                let name = name.unwrap_or_default();
+                changes.failed.push(FailedView::new(position, name, error));
+            }
+        }
+    }
+    Ok(changes)
 }
 
 #[tauri::command(async)]

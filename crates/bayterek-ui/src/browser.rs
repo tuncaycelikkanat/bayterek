@@ -6,10 +6,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use bayterek_app::App;
+use bayterek_app::{App, AppError, Failure};
 use bayterek_core::{Entry, EntryKind, names_below};
 
-use crate::view::{ChangedView, ErrorView, ListingView, text};
+use crate::view::{ChangedView, ChangesView, ErrorView, FailedView, ListingView, text};
 
 const MAX_VISITS: usize = 200;
 const MAX_PICTURE: u64 = 24 * 1024 * 1024;
@@ -39,9 +39,16 @@ struct State {
     /// Visited folders, and the position of the one that is shown.
     visits: Vec<Folder>,
     position: usize,
-    /// Entries that should move or be copied, with their folder.
-    taken: Vec<Option<(Folder, Entry)>>,
-    taken_for: Purpose,
+    taken: Taken,
+}
+
+/// Entries that should move or be copied, with their folder.
+#[derive(Clone, Default)]
+struct Taken {
+    /// Grows with every [`Browser::take`].
+    number: u32,
+    purpose: Purpose,
+    entries: Vec<(Folder, Entry)>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -195,41 +202,53 @@ impl Browser {
 
     /// Remembers entries for [`Self::paste`]. Nothing moves yet.
     pub fn take(&self, listing: u32, items: &[usize], purpose: Purpose) -> Result<(), ErrorView> {
-        let taken = items.iter().map(|&item| self.entry(listing, item));
-        let taken = taken.collect::<Result<Vec<_>, _>>()?;
+        let entries = self.entries(listing, items)?;
         let mut state = self.lock();
-        state.taken = taken.into_iter().map(Some).collect();
-        state.taken_for = purpose;
+        let number = state.taken.number.wrapping_add(1);
+        state.taken = Taken {
+            number,
+            purpose,
+            entries,
+        };
         Ok(())
     }
 
-    /// Copies the entry with this position in the last [`Self::take`] into the
-    /// shown folder, or moves it there. Moving works once.
-    pub fn paste(&self, listing: u32, position: usize) -> Result<ChangedView, ErrorView> {
+    /// Copies or moves the entries of the last [`Self::take`] into the shown
+    /// folder. What could not move can be tried again.
+    pub fn paste(&self, listing: u32) -> Result<ChangesView, ErrorView> {
         let (to, _) = self.optional_entry(listing, None)?;
-        let (taken, purpose) = {
-            let state = self.lock();
-            (state.taken.get(position).cloned(), state.taken_for)
-        };
-        let (folder, entry) = taken
-            .flatten()
-            .ok_or_else(|| ErrorView::new("nothing-cut"))?;
+        let taken = self.lock().taken.clone();
+        if taken.entries.is_empty() {
+            return Err(ErrorView::new("nothing-cut"));
+        }
         let app = App::from_env()?;
-        if purpose == Purpose::Copy {
+        if taken.purpose == Purpose::Copy {
             let Copying { bytes, stop } = &self.copy;
             bytes.store(0, Relaxed);
             stop.store(false, Relaxed);
-            let (id, name) = app.copy_entry(&folder, &entry, &to, &mut |more| {
-                bytes.fetch_add(more, Relaxed);
-                !stop.load(Relaxed)
-            })?;
-            return Ok(ChangedView::new(id, name));
+            return Ok(change_all(&taken.entries, |(folder, entry)| {
+                if stop.load(Relaxed) {
+                    return Err(Failure::Cancelled.into());
+                }
+                let (id, name) = app.copy_entry(folder, entry, &to, &mut |more| {
+                    bytes.fetch_add(more, Relaxed);
+                    !stop.load(Relaxed)
+                })?;
+                Ok(ChangedView::new(id, name))
+            }));
         }
-        let id = app.move_entry(&folder, &entry, &to)?;
-        if let Some(taken) = self.lock().taken.get_mut(position) {
-            *taken = None;
+        let changes = change_all(&taken.entries, |(folder, entry)| {
+            let id = app.move_entry(folder, entry, &to)?;
+            Ok(ChangedView::new(id, &entry.name))
+        });
+        let mut state = self.lock();
+        // Somebody can have taken other entries in the meantime.
+        if state.taken.number == taken.number {
+            let failed = changes.failed.iter();
+            let left = failed.filter_map(|failed| taken.entries.get(failed.position).cloned());
+            state.taken.entries = left.collect();
         }
-        Ok(ChangedView::new(id, &entry.name))
+        Ok(changes)
     }
 
     /// How many bytes the running copy has.
@@ -241,25 +260,40 @@ impl Browser {
         self.copy.stop.store(true, Relaxed);
     }
 
-    /// Moves an entry into a folder of the same listing.
+    /// Moves entries into a folder of the same listing.
     pub fn put_into(
         &self,
         listing: u32,
-        item: usize,
+        items: &[usize],
         into: usize,
-    ) -> Result<ChangedView, ErrorView> {
-        let (folder, entry) = self.entry(listing, item)?;
-        let mut to = folder.clone();
+    ) -> Result<ChangesView, ErrorView> {
+        let entries = self.entries(listing, items)?;
+        let (mut to, _) = self.optional_entry(listing, None)?;
         to.push(self.lock().folder_at(listing, into)?);
-        let id = App::from_env()?.move_entry(&folder, &entry, &to)?;
-        Ok(ChangedView::new(id, &entry.name))
+        let app = App::from_env()?;
+        Ok(change_all(&entries, |(folder, entry)| {
+            let id = app.move_entry(folder, entry, &to)?;
+            Ok(ChangedView::new(id, &entry.name))
+        }))
     }
 
-    /// Moves an entry to the trash.
-    pub fn discard(&self, listing: u32, item: usize) -> Result<ChangedView, ErrorView> {
-        let (folder, entry) = self.entry(listing, item)?;
-        let id = App::from_env()?.discard(&folder, &entry)?;
-        Ok(ChangedView::new(id, &entry.name))
+    /// Moves entries to the trash.
+    pub fn discard(&self, listing: u32, items: &[usize]) -> Result<ChangesView, ErrorView> {
+        let entries = self.entries(listing, items)?;
+        let app = App::from_env()?;
+        Ok(change_all(&entries, |(folder, entry)| {
+            let id = app.discard(folder, entry)?;
+            Ok(ChangedView::new(id, &entry.name))
+        }))
+    }
+
+    /// All entries that a change is about. Nobody may look them up again during
+    /// the change, because the page can show another folder by then.
+    fn entries(&self, listing: u32, items: &[usize]) -> Result<Vec<(Folder, Entry)>, ErrorView> {
+        items
+            .iter()
+            .map(|&item| self.entry(listing, item))
+            .collect()
     }
 
     fn optional_entry(
@@ -346,6 +380,30 @@ impl Browser {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Changes entries one after the other. One that fails does not stop the
+/// others, but nothing starts after somebody stopped a copy.
+fn change_all(
+    entries: &[(Folder, Entry)],
+    change: impl Fn(&(Folder, Entry)) -> Result<ChangedView, AppError>,
+) -> ChangesView {
+    let mut changes = ChangesView::default();
+    for (position, entry) in entries.iter().enumerate() {
+        match change(entry) {
+            Ok(changed) => changes.done.push(changed),
+            Err(error) => {
+                let is_stopped = matches!(error, AppError::Failure(Failure::Cancelled));
+                changes
+                    .failed
+                    .push(FailedView::new(position, &entry.1.name, error));
+                if is_stopped {
+                    break;
+                }
+            }
+        }
+    }
+    changes
 }
 
 impl State {
@@ -512,37 +570,45 @@ mod tests {
             let item = view.entries.iter().position(|entry| entry.name == name);
             (view.listing, item.unwrap_or(usize::MAX))
         };
-        let code = |result: Result<ChangedView, ErrorView>| result.err().map(|error| error.code);
+        // The error of the whole change, or else the one of its first entry.
+        let code = |result: Result<ChangesView, ErrorView>| match result {
+            Ok(changes) => changes.failed.first().map(|failed| failed.error.code),
+            Err(error) => Some(error.code),
+        };
         let undo = |id| App::from_env().unwrap().undo(id).unwrap();
 
         // The journal makes a new folder, so the numbers change once.
         drop(App::from_env().unwrap().create_folder(&[], "folder"));
         let (listing, note) = look("note");
         let folder = look("folder").1;
-        assert_eq!(code(browser.discard(listing, note)), Some("stale-listing"));
-        let (listing, _) = look("note");
-        assert_eq!(code(browser.paste(listing, 0)), Some("nothing-cut"));
         assert_eq!(
-            code(browser.put_into(listing, note, note)),
+            code(browser.discard(listing, &[note])),
+            Some("stale-listing")
+        );
+        let (listing, _) = look("note");
+        assert_eq!(code(browser.paste(listing)), Some("nothing-cut"));
+        assert_eq!(
+            code(browser.put_into(listing, &[note], note)),
             Some("not-a-folder")
         );
         assert_eq!(
-            code(browser.put_into(listing, folder, folder)),
+            code(browser.put_into(listing, &[folder], folder)),
             Some("into-itself")
         );
         assert_eq!(
-            code(browser.discard(listing, look(".ssh").1)),
+            code(browser.discard(listing, &[look(".ssh").1])),
             Some("stale-listing")
         );
         let (listing, keys) = look(".ssh");
-        assert_eq!(code(browser.discard(listing, keys)), Some("protected"));
-        assert_eq!(code(browser.rename(listing, note, "a/b")), Some("bad-name"));
+        assert_eq!(code(browser.discard(listing, &[keys])), Some("protected"));
+        let renamed = browser.rename(listing, note, "a/b");
+        assert_eq!(renamed.unwrap_err().code, "bad-name");
 
-        let moved = browser.put_into(listing, note, folder).unwrap();
+        let moved = browser.put_into(listing, &[note], folder).unwrap();
         assert_eq!(fs::read(home.join("folder/note")).unwrap(), b"text");
         // The old listing still names an entry that is gone.
-        assert_eq!(code(browser.discard(listing, note)), Some("changed"));
-        undo(moved.id);
+        assert_eq!(code(browser.discard(listing, &[note])), Some("changed"));
+        undo(moved.done[0].id);
 
         let (listing, note) = look("note");
         let renamed = browser.rename(listing, note, "yazı").unwrap();
@@ -552,16 +618,39 @@ mod tests {
         browser.create_folder(listing, "new").unwrap();
         let (listing, new) = look("new");
         let inside = browser.go(Step::Into { listing, item: new }).unwrap();
-        browser.paste(inside.listing, 0).unwrap();
+        browser.paste(inside.listing).unwrap();
         assert_eq!(fs::read(home.join("new/note")).unwrap(), b"text");
-        assert_eq!(code(browser.paste(inside.listing, 0)), Some("nothing-cut"));
+        assert_eq!(code(browser.paste(inside.listing)), Some("nothing-cut"));
 
         browser.go(Step::Up { depth: 0 }).unwrap();
         let (listing, new) = look("new");
-        let trashed = browser.discard(listing, new).unwrap();
+        let trashed = browser.discard(listing, &[new]).unwrap();
         assert!(!home.join("new").exists());
-        undo(trashed.id);
+        undo(trashed.done[0].id);
         assert!(home.join("new/note").exists());
+
+        // One of them fails, and only that one can be tried again.
+        let (listing, new) = look("new");
+        let (folder, kind) = (look("folder").1, look("gio-type").1);
+        assert_eq!(
+            code(browser.discard(listing, &[kind])),
+            Some("stale-listing")
+        );
+        let (listing, _) = look("new");
+        browser
+            .take(listing, &[folder, kind], Purpose::Move)
+            .unwrap();
+        let inside = browser
+            .go(Step::Into { listing, item: new })
+            .unwrap()
+            .listing;
+        fs::create_dir(home.join("new/folder")).unwrap();
+        let changes = browser.paste(inside).unwrap();
+        assert_eq!(changes.done.len(), 1);
+        assert_eq!(changes.failed[0].name, "folder");
+        fs::remove_dir(home.join("new/folder")).unwrap();
+        assert_eq!(browser.paste(inside).unwrap().done[0].name, "folder");
+        assert_eq!(code(browser.paste(inside)), Some("nothing-cut"));
     }
 
     #[test]

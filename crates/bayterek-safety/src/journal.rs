@@ -83,9 +83,23 @@ impl Journal {
             VERSION => {}
             version => return Err(Failure::Journal(format!("unknown version {version}"))),
         }
-        transaction.execute_batch(changes::SCHEMA)?;
+        changes::prepare(&transaction)?;
         transaction.commit()?;
         Ok(Self(connection))
+    }
+
+    /// Changes nothing, so it also works while another process has the lock.
+    pub(crate) fn open_to_read(path: &Path) -> Result<Self, Failure> {
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        match connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
+            VERSION => Ok(Self(connection)),
+            version => Err(Failure::Journal(format!("unknown version {version}"))),
+        }
     }
 
     pub(crate) fn connection(&self) -> &Connection {

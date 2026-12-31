@@ -378,7 +378,9 @@ interface Entry {
 const undo = (change: api.Change) =>
   run("restore.running", async () => {
     try {
-      await api.undo(change.id);
+      const { failed } = await api.undo([change.id]);
+      if (failed[0]) throw failed[0].error;
+      files.tookBack(change.id);
     } finally {
       state.history = null;
     }
@@ -484,7 +486,14 @@ function lookInside(scan: api.Scan, index: number): HTMLElement {
   return el("p", "look", button);
 }
 
-const files = new Files({ failureText, explain, changed: () => (state.history = null) });
+const files = new Files({
+  failureText,
+  explain,
+  changed: () => {
+    state.history = null;
+    if (state.tab === "history") showHistory();
+  },
+});
 const graph = new Graph(ui.graph, select);
 /** The scan that the graph shows now. */
 let drawn: api.Scan | null = null;

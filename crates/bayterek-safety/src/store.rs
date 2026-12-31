@@ -15,7 +15,7 @@ use bayterek_core::Identity;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 
-use crate::changes::Change;
+use crate::changes::{Change, Changes};
 use crate::directory::{identify, open_below, open_home, rename};
 use crate::failure::Failure;
 use crate::journal::{Action, ActionKind, ActionState, Journal};
@@ -62,28 +62,31 @@ type Identify = fn(&OwnedFd, &OsStr) -> Result<Identity, Errno>;
 
 /// Lists all actions, oldest first. Creates nothing if there is no journal.
 pub fn history(home: &Path) -> Result<Vec<Action>, Failure> {
-    match open_existing(home)? {
-        Some(store) => store.journal.all(),
-        None => Ok(Vec::new()),
-    }
+    read(home, Journal::all)
 }
 
 /// Lists what the file browser changed, oldest first. Creates nothing if there
 /// is no journal.
 pub fn changes(home: &Path) -> Result<Vec<Change>, Failure> {
-    match open_existing(home)? {
-        Some(store) => store.changes(),
-        None => Ok(Vec::new()),
-    }
+    read(home, |journal| Changes(journal.connection()).all())
 }
 
-fn open_existing(home: &Path) -> Result<Option<Store>, Failure> {
+fn read<T: Default>(
+    home: &Path,
+    read: impl FnOnce(&Journal) -> Result<T, Failure>,
+) -> Result<T, Failure> {
     let mut journal = home.to_owned();
     journal.extend(STATE);
     journal.push(JOURNAL_FILE);
     match journal.symlink_metadata() {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        _ => Store::open(home).map(Some),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(T::default()),
+        _ => {}
+    }
+    match Store::open(home) {
+        Ok(store) => read(&store.journal),
+        // A copy can take long. What it did so far can be shown already.
+        Err(Failure::Busy) => read(&Journal::open_to_read(&journal)?),
+        Err(error) => Err(error),
     }
 }
 

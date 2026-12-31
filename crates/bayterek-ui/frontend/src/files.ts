@@ -98,9 +98,8 @@ export class Files {
   private changing = false;
   /** The entries that wait to be moved or copied. */
   private taken: { copy: boolean; folder: string; items: { key: string; name: string }[] } | null = null;
-  /** How many bytes the running copy has. Null if there is none. */
-  private copied: number | null = null;
-  private stopped = false;
+  /** A change did not read the folder again, because somebody left it. */
+  private outdated = false;
   private waiting: "slow" | "very-slow" | null = null;
   private request = 0;
   private hiddenShown = false;
@@ -129,6 +128,9 @@ export class Files {
     detail: byId("files-detail"),
     note: byId("files-note"),
     spoken: byId("files-spoken"),
+    progress: byId("files-progress"),
+    copied: byId("files-copied"),
+    stop: byId<HTMLButtonElement>("files-stop"),
     legend: byId("files-legend"),
   };
 
@@ -190,6 +192,7 @@ export class Files {
       // The largest and the newest are what people look for.
       this.setDirection(this.sort === "size" || this.sort === "modified");
     };
+    ui.stop.onclick = () => void api.stopCopy();
     ui.direction.onclick = () => this.setDirection(!this.down);
   }
 
@@ -206,7 +209,7 @@ export class Files {
   openScanned(scan: number, folder: number): void {
     if (!this.started) this.loadPlaces();
     this.started = true;
-    this.load(() => api.openScanned(scan, folder), "refresh");
+    this.load(() => api.openScanned(scan, folder), "travel");
   }
 
   private loadPlaces(): void {
@@ -229,6 +232,10 @@ export class Files {
       return item;
     };
     const { places } = this.ui;
+    // New buttons would lose the focus.
+    const state = [language(), ...this.places].join("\n");
+    if (places.dataset.state === state) return;
+    places.dataset.state = state;
     places.setAttribute("aria-label", t("files.places"));
     places.replaceChildren(
       button(t("files.home"), sign("home"), () => api.openParent(0)),
@@ -238,7 +245,7 @@ export class Files {
 
   refresh(): void {
     // The numbers in an open question belong to the old listing.
-    if (this.listing && this.waiting === null && !this.changing && !isAsking()) this.load(() => api.refresh(), "refresh");
+    if (this.listing && this.waiting === null && !this.changing && !this.traveling && !isAsking()) this.load(() => api.refresh(), "refresh");
   }
 
   updateColors(): void {
@@ -366,69 +373,104 @@ export class Files {
     this.act(work, () => t("files.copied"));
   }
 
+  /** Tells why nothing new can start. */
+  private isBusy(): boolean {
+    if (this.changing) this.tell(() => t("files.busy"));
+    return this.changing;
+  }
+
   /**
-   * Changes files one after the other, then reads the folder again. The result
-   * is told at once, so it does not depend on the reading.
+   * Changes files, then reads the folder again. `work` is one command that names
+   * all entries, so nothing that the page shows in the meantime can mix them up.
+   * The result is told at once and does not depend on the reading.
    */
-  private async change<T extends { name: string }>(
-    items: T[],
-    work: (item: T) => Promise<api.Changed>,
+  private async change(
+    work: () => Promise<api.Changes>,
     news: (what: string) => string,
-    follow: (done: api.Changed[]) => string[],
+    /** What to choose afterwards. Null leaves the choice alone. */
+    follow: (changes: api.Changes) => string[] | null,
     remember = true,
-  ): Promise<void> {
-    if (this.changing || !this.listing || items.length === 0) return;
+  ): Promise<api.Changes | null> {
+    if (!this.listing || this.isBusy()) return null;
     this.changing = true;
-    const place = keyOf(this.listing.folder);
-    const done: api.Changed[] = [];
-    const failed: { name: string; error: unknown }[] = [];
-    for (const item of items) {
-      try {
-        done.push(await work(item));
-      } catch (error) {
-        failed.push({ name: item.name, error });
-      }
+    const place = this.place();
+    // An answer that is still on its way would show the folder as it was before.
+    if (!this.traveling) this.request += 1;
+    let changes: api.Changes | null = null;
+    let problem: unknown = null;
+    try {
+      changes = await work();
+    } catch (error) {
+      problem = error;
     }
     this.changing = false;
     this.options.changed();
+    const done = changes?.done ?? [];
+    const failed = changes?.failed ?? [];
     const ids = done.map(({ id }) => id);
     if (remember && ids.length > 0) this.undoable.push(ids);
-    if (done.length > 0) this.follow = { place, keys: follow(done) };
-    else this.droplets.takeBack();
+    if (changes) {
+      const keys = follow(changes);
+      if (keys) this.follow = { place, keys };
+    }
+    if (done.length === 0) this.droplets.takeBack();
 
     const first = failed[0];
-    const what = () => (done.length === 1 ? `“${visible(done[0]!.name)}”` : itemsText(done.length));
     this.clearNews();
-    if (done.length > 0) this.news = () => news(what());
+    if (done.length > 0) {
+      this.news = () => news(done.length === 1 ? `“${visible(done[0]!.name)}”` : itemsText(done.length));
+    }
     if (first) {
       this.error = () => {
         const reason = this.options.failureText(first.error);
-        if (items.length === 1) return reason;
-        return t("files.failed", { count: failed.length, name: visible(first.name), reason });
+        const isAlone = failed.length + done.length === 1 || first.error.code === "cancelled";
+        return isAlone ? reason : t("files.failed", { count: failed.length, name: visible(first.name), reason });
       };
-    }
+    } else if (problem) this.error = () => this.options.failureText(problem);
     this.newsUndo = remember && ids.length > 0 ? ids : null;
     this.renderNote();
-    // Somebody already goes to another folder, which is read anyway.
-    if (!this.traveling) this.load(() => api.refresh(), "refresh");
+    // Somebody already goes to another folder. If that fails, this one is read.
+    if (this.traveling) this.outdated = true;
+    else this.load(() => api.refresh(), "refresh");
+    return changes;
+  }
+
+  /** The same for one entry. */
+  private changeOne(work: () => Promise<api.Changed>, news: (what: string) => string): void {
+    void this.change(async () => ({ done: [await work()], failed: [] }), news, ({ done }) => done.map(({ name }) => name));
   }
 
   /** Takes back the changes of one action, the last one first. */
   private undo(ids: number[] | undefined): void {
-    if (!ids || this.changing) return;
+    if (!ids || this.isBusy()) return;
     // A failed undo would fail again and hide older ones. History still has it.
-    const at = this.undoable.indexOf(ids);
-    if (at >= 0) this.undoable.splice(at, 1);
-    const place = keyOf(this.listing?.folder ?? []);
-    const steps = [...ids].reverse().map((id) => ({ id, name: "" }));
-    const here = (changed: api.Changed) => changed.folder !== null && keyOf(changed.folder) === place;
+    this.forgetUndo(ids);
+    const place = this.place();
+    const here = ({ folder }: api.Changed) => folder !== null && keyOf(folder) === place;
     void this.change(
-      steps,
-      ({ id }) => api.undo(id),
+      () => api.undo([...ids].reverse()),
       (what) => t("files.undone", { what }),
-      (done) => done.filter(here).map(({ name }) => name),
+      ({ done }) => {
+        const names = done.filter(here).map(({ name }) => name);
+        return names.length > 0 ? names : null;
+      },
       false,
     );
+  }
+
+  private forgetUndo(ids: number[]): void {
+    const at = this.undoable.indexOf(ids);
+    if (at >= 0) this.undoable.splice(at, 1);
+  }
+
+  /** The history took back this change. */
+  tookBack(id: number): void {
+    for (const ids of [...this.undoable]) {
+      const at = ids.indexOf(id);
+      if (at >= 0) ids.splice(at, 1);
+      if (ids.length === 0) this.forgetUndo(ids);
+    }
+    this.clearNews();
   }
 
   /** The chosen entries that the list shows. The others stay untouched. */
@@ -445,10 +487,10 @@ export class Files {
    * Finds entries again after a question. The folder can be read again in the
    * meantime, so numbers are not enough. Null if it is another folder now.
    */
-  private again(place: string, items: Item[]): (Item & { name: string })[] | null {
+  private again(place: string, items: Item[]): Item[] | null {
     if (!this.listing || keyOf(this.listing.folder) !== place) return null;
     const keys = new Set(items.map((item) => item.key));
-    return this.items.filter((item) => keys.has(item.key)).map((item) => ({ ...item, name: item.entry.name }));
+    return this.items.filter((item) => keys.has(item.key));
   }
 
   private place(): string {
@@ -463,7 +505,7 @@ export class Files {
   }
 
   private async askForFolder(): Promise<void> {
-    if (!this.listing) return;
+    if (!this.listing || this.isBusy()) return;
     const place = this.place();
     const name = await ask({
       title: t("files.newFolder"),
@@ -472,17 +514,12 @@ export class Files {
       check: (value) => this.checkName(value, null),
     });
     if (name === null || !this.again(place, [])) return;
-    void this.change(
-      [{ name }],
-      () => api.createFolder(this.number(), name),
-      (what) => t("files.created", { what }),
-      (done) => done.map((changed) => changed.name),
-    );
+    this.changeOne(() => api.createFolder(this.number(), name), (what) => t("files.created", { what }));
   }
 
   private async askForName(): Promise<void> {
     const item = this.onlyItem();
-    if (!item) return;
+    if (!item || this.isBusy()) return;
     if (item.entry.locked) return this.tell(() => t("files.locked"));
     const place = this.place();
     const old = item.entry.name;
@@ -497,20 +534,15 @@ export class Files {
       selected: dot > 0 ? dot : old.length,
       check: (value) => this.checkName(value, old),
     });
-    const items = name === null ? null : this.again(place, [item]);
-    if (name === null || !items) return;
-    this.forgetCut(items);
-    void this.change(
-      items,
-      ({ index }) => api.rename(this.number(), index, name),
-      (what) => t("files.renamed", { what }),
-      (done) => done.map((changed) => changed.name),
-    );
+    const now = this.again(place, [item])?.[0];
+    if (name === null || !now) return;
+    this.forgetCut([now]);
+    this.changeOne(() => api.rename(this.number(), now.index, name), (what) => t("files.renamed", { what }));
   }
 
   private async askToDiscard(): Promise<void> {
     const chosen = this.chosenItems();
-    if (!this.listing || chosen.length === 0) return;
+    if (!this.listing || chosen.length === 0 || this.isBusy()) return;
     if (chosen.every((item) => item.entry.locked)) return this.tell(() => t("files.locked"));
     const place = this.place();
     const { folder } = this.listing;
@@ -528,30 +560,32 @@ export class Files {
       if (answer === null) return;
     }
     const items = this.again(place, chosen);
-    if (!items) return;
+    if (!items || items.length === 0) return;
     const rows = this.shownItems();
     const gone = new Set(items.map((item) => item.index));
     const last = rows.findLastIndex((row) => gone.has(row.index));
     const next = rows.slice(last + 1).find((row) => !gone.has(row.index)) ?? rows.slice(0, last).findLast((row) => !gone.has(row.index));
     this.forgetCut(items);
     void this.change(
-      items,
-      ({ index }) => api.discard(this.number(), index),
+      () => api.discard(this.number(), items.map((item) => item.index)),
       (what) => t("files.discarded", { what }),
       // What could not go stays chosen.
-      (done) => (done.length < items.length ? items.slice(0, 1).map((item) => item.key) : next ? [next.key] : []),
+      ({ failed }) => (failed.length > 0 ? failed.map(({ position }) => items[position]!.key) : next ? [next.key] : []),
     );
   }
 
   private takeChosen(copy: boolean): void {
     const chosen = this.chosenItems();
     const items = copy ? chosen : chosen.filter((item) => !item.entry.locked);
-    if (!this.listing || chosen.length === 0) return;
+    if (!this.listing || chosen.length === 0 || this.isBusy()) return;
     if (items.length === 0) return this.tell(() => t("files.locked"));
     const taken = { copy, folder: this.place(), items: items.map((item) => ({ key: item.key, name: item.entry.name })) };
+    // Until the answer comes, there is nothing to paste.
+    this.taken = null;
     const work = api.take(this.number(), items.map((item) => item.index), copy).then(() => {
       this.taken = taken;
       this.renderList();
+      this.renderNote();
     });
     this.act(work, () => t(copy ? "files.copy.done" : "files.cut.done", { what: this.takenText(taken.items) }));
   }
@@ -567,46 +601,32 @@ export class Files {
 
   private paste(): void {
     const { taken } = this;
-    if (!taken || this.changing) return;
-    if (taken.copy) return this.pasteCopies(taken.items);
-    this.taken = null;
-    void this.change(
-      taken.items.map((item, position) => ({ ...item, position })),
-      ({ position }) => api.paste(this.number(), position),
-      (what) => t("files.moved", { what }),
-      (done) => done.map((changed) => changed.name),
-    );
+    if (!taken || this.isBusy()) return;
+    const names = ({ done }: api.Changes) => done.map((changed) => changed.name);
+    if (taken.copy) return this.pasteCopies(names);
+    void this.change(() => api.paste(this.number()), (what) => t("files.moved", { what }), names).then((changes) => {
+      if (!changes || this.taken !== taken) return;
+      // What could not move still waits.
+      const items = changes.failed.map(({ position }) => taken.items[position]!);
+      this.taken = items.length > 0 ? { ...taken, items } : null;
+      this.renderList();
+      this.renderNote();
+    });
   }
 
-  private pasteCopies(items: { name: string }[]): void {
-    this.copied = 0;
-    this.stopped = false;
-    let finished = 0;
-    const watch = setInterval(() => {
-      void api.copied().then((bytes) => {
-        if (this.copied === null) return;
-        this.copied = finished + bytes;
-        this.renderNote();
-      });
-    }, 400);
-    const work = async (position: number) => {
-      if (this.stopped) throw { code: "cancelled", detail: "" } satisfies api.Failure;
-      try {
-        return await api.paste(this.number(), position);
-      } finally {
-        finished += await api.copied();
-      }
+  private pasteCopies(names: (changes: api.Changes) => string[]): void {
+    const show = (bytes: number) => {
+      this.ui.copied.textContent = t("files.copying", { size: formatSize(bytes) });
     };
-    this.renderNote();
-    void this.change(
-      items.map((item, position) => ({ ...item, position })),
-      ({ position }) => work(position),
-      (what) => t("files.copy.made", { what }),
-      (done) => done.map((changed) => changed.name),
-    ).finally(() => {
+    const watch = setInterval(() => void api.copied().then(show), 400);
+    this.ui.stop.textContent = t("files.copy.stop");
+    this.ui.progress.hidden = false;
+    show(0);
+    void this.change(() => api.paste(this.number()), (what) => t("files.copy.made", { what }), names).finally(() => {
       clearInterval(watch);
-      this.copied = null;
-      this.renderNote();
+      const hadFocus = document.activeElement === this.ui.stop;
+      this.ui.progress.hidden = true;
+      if (hadFocus) this.ui.list.focus();
     });
   }
 
@@ -614,15 +634,14 @@ export class Files {
   private putInto(index: number, into: number): void {
     const folder = this.items.find((item) => item.index === into);
     const together = this.chosen.has(index) ? this.chosenItems() : this.items.filter((item) => item.index === index);
-    const items = together.filter((item) => item.index !== into).map((item) => ({ ...item, name: item.entry.name }));
-    if (!folder || this.changing || items.length === 0) return this.droplets.takeBack();
+    const items = together.filter((item) => item.index !== into);
+    if (!folder || items.length === 0 || this.isBusy()) return this.droplets.takeBack();
     const target = visible(folder.entry.name);
     this.forgetCut(items);
     void this.change(
-      items,
-      (item) => api.putInto(this.number(), item.index, into),
+      () => api.putInto(this.number(), items.map((item) => item.index), into),
       (what) => t("files.movedInto", { what, folder: target }),
-      () => [],
+      ({ failed }) => failed.map(({ position }) => items[position]!.key),
     );
   }
 
@@ -650,7 +669,7 @@ export class Files {
     if (items.length === 0) {
       return [
         { label: t("files.newFolder"), key: "Ctrl+Shift+N", run: () => void this.askForFolder() },
-        { label: t("files.paste"), key: "Ctrl+V", run: () => this.paste(), disabled: !this.taken },
+        { label: t(this.taken?.copy ? "files.paste.copy" : "files.paste"), key: "Ctrl+V", run: () => this.paste(), disabled: !this.taken },
       ];
     }
     const disabled = items.every((item) => item.entry.locked);
@@ -728,7 +747,8 @@ export class Files {
         this.droplets.takeBack();
         this.fail(error);
         // The numbers of an old listing are useless, so get new ones.
-        if (isStale(error)) this.refresh();
+        if (isStale(error) || this.outdated) this.refresh();
+        this.outdated = false;
       },
     );
   }
@@ -737,6 +757,7 @@ export class Files {
     const old = this.listing;
     const { follow } = this;
     this.follow = null;
+    this.outdated = false;
     const place = keyOf(listing.folder);
     const same = old !== null && keyOf(old.folder) === place;
     if (same && !follow && JSON.stringify(old.entries) === JSON.stringify(listing.entries)) {
@@ -744,6 +765,9 @@ export class Files {
       this.listing = listing;
       this.renderSteps();
       this.renderNote();
+      // Requests with the old number failed.
+      this.loadPictures();
+      if (this.ui.detail.querySelector(".preview:empty")) this.renderDetail();
       return;
     }
     const way = this.wayTo(listing);
@@ -790,6 +814,9 @@ export class Files {
     const rows = mode === "range" ? this.shownItems() : [];
     const from = rows.findIndex((row) => row.index === this.anchor);
     const to = rows.findIndex((row) => row.index === index);
+    const item = this.items.find((candidate) => candidate.index === index);
+    // A drop that the search fades can still be clicked.
+    if (item && !this.matches(item)) this.clearSearch();
     if (index === null) this.setChosen([], null);
     else if (mode === "range" && from >= 0 && to >= 0) {
       const range = rows.slice(Math.min(from, to), Math.max(from, to) + 1);
@@ -943,6 +970,12 @@ export class Files {
   }
 
   private showSearch(): void {
+    const rows = new Set(this.shownItems().map((item) => item.index));
+    const chosen = [...this.chosen].filter((index) => rows.has(index));
+    // What the list does not show must not be chosen.
+    if (chosen.length < this.chosen.size) {
+      this.setChosen(chosen, this.selected !== null && rows.has(this.selected) ? this.selected : (chosen[0] ?? null));
+    }
     this.highlight();
     this.list.scrollToTop();
     this.renderList();
@@ -1161,20 +1194,7 @@ export class Files {
 
   private renderNote(): void {
     const { note, legend } = this.ui;
-    if (this.copied !== null) {
-      note.classList.remove("error");
-      // The button must stay the same one, or it would lose clicks and the focus.
-      const old = note.querySelector(".copying");
-      const text = t("files.copying", { size: formatSize(this.copied) });
-      if (old) return void (old.textContent = text);
-      const stop = el("button", "", t("files.copy.stop"));
-      stop.type = "button";
-      stop.onclick = () => {
-        this.stopped = true;
-        void api.stopCopy();
-      };
-      return note.replaceChildren(el("span", "copying", text), " ", stop);
-    }
+    const hadFocus = note.contains(document.activeElement);
     note.textContent = this.waiting ? t(`files.${this.waiting}`) : ([this.news?.(), this.error?.()].filter(Boolean).join(" ") || this.counts());
     const undo = this.newsUndo;
     if (undo !== null && !this.waiting) {
@@ -1184,6 +1204,7 @@ export class Files {
       button.onclick = () => this.undo(undo);
       note.append(" ", button);
     }
+    if (hadFocus) (note.querySelector("button") ?? this.ui.list).focus();
     note.classList.toggle("error", this.error !== null || this.waiting === "very-slow");
     const present = new Set(this.items.filter((item) => this.isShown(item)).map((item) => item.kind));
     legend.replaceChildren(...KINDS.filter((kind) => present.has(kind)).map((kind) => el("li", kind, t(`files.kind.${kind}`))));

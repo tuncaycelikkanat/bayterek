@@ -46,6 +46,8 @@ pub enum Failure {
     Cancelled,
     /// Sockets, pipes and devices cannot be copied.
     SpecialFile,
+    /// Folders are nested deeper than a copy can follow.
+    TooDeep,
     Io(String),
 }
 
@@ -75,6 +77,7 @@ impl Failure {
             Self::NoSpace => "no-space",
             Self::Cancelled => "cancelled",
             Self::SpecialFile => "special-file",
+            Self::TooDeep => "too-deep",
             Self::Io(_) => "io",
         }
     }
@@ -114,6 +117,7 @@ impl Failure {
             "no-space" => Self::NoSpace,
             "cancelled" => Self::Cancelled,
             "special-file" => Self::SpecialFile,
+            "too-deep" => Self::TooDeep,
             _ => Self::Io(detail),
         }
     }

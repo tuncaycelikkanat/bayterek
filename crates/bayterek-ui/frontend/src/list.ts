@@ -130,7 +130,7 @@ export class List {
       }),
     );
     // Screen readers read this row while the list itself has the focus.
-    if (this.position() >= 0) this.element.setAttribute("aria-activedescendant", `row-${this.selected}`);
+    if (this.space.querySelector(`#row-${this.selected}`)) this.element.setAttribute("aria-activedescendant", `row-${this.selected}`);
     else this.element.removeAttribute("aria-activedescendant");
   }
 

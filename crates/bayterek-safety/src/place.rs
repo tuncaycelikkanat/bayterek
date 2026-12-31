@@ -67,6 +67,7 @@ const FIXED: [&str; 23] = [
 
 const USER_DIRS: [&str; 2] = [".config", "user-dirs.dirs"];
 const MAX_NAME: usize = 255;
+const MAX_LINKS: u32 = 40;
 
 /// An entry below the home directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,7 +149,7 @@ impl Rules {
         let mut rules = Self::new(home, &mounts, &user_dirs);
         // Any of them can be a link, for example into a folder for dotfiles.
         let real = |path: &PathBuf| {
-            let real = home.join(path).canonicalize().ok()?;
+            let real = follow_links(home, path, &mounts)?;
             let real = real.strip_prefix(home).ok()?;
             (!real.as_os_str().is_empty()).then(|| lowercase(real))
         };
@@ -207,7 +208,7 @@ impl Rules {
             .collect()
     }
 
-    /// Whether something new may be made here.
+    /// Whether an empty folder may be made here.
     pub(crate) fn check_new(&self, place: &Place) -> Result<(), Failure> {
         self.check_inside(&place.relative())
     }
@@ -259,6 +260,48 @@ impl Rules {
         }
         Ok(())
     }
+}
+
+/// Finds the real place of a path below the home directory. Never looks at
+/// another disk or a network folder, because that could wait forever.
+fn follow_links(home: &Path, path: &Path, mounts: &BTreeSet<PathBuf>) -> Option<PathBuf> {
+    let split = |path: &Path| -> Vec<OsString> {
+        let names = path.components().rev();
+        names.map(|name| name.as_os_str().to_owned()).collect()
+    };
+    let mut current = home.to_owned();
+    let mut rest = split(path);
+    let mut links = 0;
+    while let Some(name) = rest.pop() {
+        match name.as_encoded_bytes() {
+            b"/" => current = PathBuf::from("/"),
+            b"." => {}
+            b".." => {
+                current.pop();
+            }
+            _ => {
+                current.push(&name);
+                // The home directory can be on a disk of its own.
+                if mounts.contains(&current) && !home.starts_with(&current) {
+                    return None;
+                }
+                match fs::read_link(&current) {
+                    Ok(target) => {
+                        links += 1;
+                        if links > MAX_LINKS {
+                            return None;
+                        }
+                        current.pop();
+                        rest.extend(split(&target));
+                    }
+                    // It is not a link.
+                    Err(error) if error.kind() == ErrorKind::InvalidInput => {}
+                    Err(_) => return None,
+                }
+            }
+        }
+    }
+    Some(current)
 }
 
 /// The folders of the user, like the one for downloads, relative to the home
@@ -397,6 +440,37 @@ mod tests {
             let result = entry(path);
             assert_eq!(result, Err(Failure::Path(PathError::NotAllowed)), "{path}");
         }
+    }
+
+    #[test]
+    fn links_are_followed_but_not_to_other_disks() {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .canonicalize()
+            .unwrap()
+            .join(format!("safety-links-{}", std::process::id()));
+        fs::create_dir_all(home.join("a/b")).unwrap();
+        for (target, link) in [
+            ("a/b".into(), "relative"),
+            (home.join("a"), "absolute"),
+            ("../absolute/./b".into(), "a/chain"),
+            ("loop".into(), "loop"),
+            ("disk/x".into(), "far"),
+            ("nowhere".into(), "broken"),
+        ] {
+            std::os::unix::fs::symlink::<PathBuf, _>(target, home.join(link)).unwrap();
+        }
+        let mounts = [PathBuf::from("/"), home.clone(), home.join("disk")].into();
+        let follow = |path: &str| follow_links(&home, Path::new(path), &mounts);
+        let found = ["a/b", "relative", "absolute/b", "a/chain"].map(follow);
+        let none = ["loop", "far", "broken", "disk", "missing"].map(follow);
+        fs::remove_dir_all(&home).unwrap();
+        assert!(
+            found
+                .iter()
+                .all(|path| path.as_deref() == Some(&*home.join("a/b")))
+        );
+        assert!(none.iter().all(Option::is_none), "{none:?}");
     }
 
     #[test]

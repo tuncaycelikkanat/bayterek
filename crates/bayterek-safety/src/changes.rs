@@ -13,7 +13,7 @@ use crate::directory::Mark;
 use crate::failure::Failure;
 use crate::journal::ActionState;
 
-pub(crate) const SCHEMA: &str = "
+const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')),
@@ -34,6 +34,35 @@ CREATE TABLE IF NOT EXISTS changes (
 const COLUMNS: &str = "id, time, kind, path, destination, inode, trash_name, source, state, code, \
     detail, EXISTS (SELECT 1 FROM changes u WHERE u.source = c.id AND u.state = 'done'), \
     type, born";
+
+/// Makes the table if it is missing. Development versions had tables that do not
+/// know copies, or not even what identifies an entry. Those get a new one.
+pub(crate) fn prepare(connection: &Connection) -> Result<(), Failure> {
+    let find = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'changes'";
+    let old: Option<String> = connection
+        .query_row(find, [], |row| row.get(0))
+        .optional()?;
+    let Some(old) = old.filter(|sql| !sql.contains("'copy'")) else {
+        connection.execute_batch(SCHEMA)?;
+        return Ok(());
+    };
+    connection.execute_batch("ALTER TABLE changes RENAME TO old_changes")?;
+    connection.execute_batch(SCHEMA)?;
+    // Without these, an entry never looks like the right one, so undo refuses.
+    let marks = if old.contains("born") {
+        "type, born"
+    } else {
+        "0, 0"
+    };
+    connection.execute_batch(&format!(
+        "INSERT INTO changes (id, time, kind, path, destination, inode, type, born, \
+         trash_name, source, state, code, detail) \
+         SELECT id, time, kind, path, destination, inode, {marks}, \
+         trash_name, source, state, code, detail FROM old_changes ORDER BY id; \
+         DROP TABLE old_changes;"
+    ))?;
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeKind {
@@ -116,6 +145,13 @@ impl Changes<'_> {
         let inode = mark.inode.cast_signed();
         self.0
             .execute(sql, params![inode, mark.kind, mark.born, id])?;
+        Ok(())
+    }
+
+    pub(crate) fn set_destination(&self, id: i64, path: &Path) -> Result<(), Failure> {
+        let sql = "UPDATE changes SET destination = ? WHERE id = ?";
+        let path = path.as_os_str().as_bytes();
+        self.0.execute(sql, params![path, id])?;
         Ok(())
     }
 

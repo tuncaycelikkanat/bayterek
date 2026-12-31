@@ -49,16 +49,30 @@
       <section id="detail" class="card" aria-live="polite"></section>
     </main>
     <main id="files" hidden>
-      <canvas id="files-water"></canvas>
-      <canvas id="files-canvas" role="application" tabindex="0"></canvas>
       <div id="files-bar">
+        <button id="files-back" type="button">←</button>
+        <button id="files-forward" type="button">→</button>
+        <button id="files-up" type="button">↑</button>
         <nav id="files-path" class="card"></nav>
-        <label class="card"><input id="files-hidden" type="checkbox" /><span id="files-hidden-label"></span></label>
+        <input id="files-search" type="search" autocomplete="off" spellcheck="false" />
+        <label><input id="files-hidden" type="checkbox" /> <span id="files-hidden-label"></span></label>
       </div>
+      <div id="files-side" class="card">
+        <div id="files-order">
+          <label><span id="files-sort-label"></span> <select id="files-sort"></select></label>
+          <button id="files-direction" type="button"></button>
+        </div>
+        <div id="files-list" role="listbox" tabindex="0"></div>
+        <p id="files-empty" class="muted"></p>
+      </div>
+      <div id="files-drops" class="card">
+        <canvas id="files-water"></canvas>
+        <canvas id="files-canvas" role="application" tabindex="0"></canvas>
+      </div>
+      <section id="files-detail" class="card"></section>
       <div id="files-notes">
         <p id="files-note" role="status"></p>
         <ul id="files-legend"></ul>
-        <p id="files-speed"></p>
       </div>
     </main>
     <main id="history" class="card" hidden></main>

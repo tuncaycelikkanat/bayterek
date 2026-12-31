@@ -96,9 +96,14 @@ export const restore = (id: number) => invoke<null>("restore", { id });
 /** A folder, a file or something else that the file browser shows. */
 export interface Entry {
   name: string;
-  kind: "folder" | "file" | "link" | "other";
+  kind: "folder" | "file" | "link" | "mount" | "other";
   /** Bytes of a file or entries of a folder. */
   size: number | null;
+  /** Seconds since the epoch. */
+  modified: number | null;
+  mode: number | null;
+  /** Where a symbolic link leads to. */
+  target: string | null;
 }
 
 export interface Listing {
@@ -106,7 +111,13 @@ export interface Listing {
   /** The names that lead to it from the home directory. */
   folder: string[];
   entries: Entry[];
+  canBack: boolean;
+  canForward: boolean;
 }
 
 export const openFolder = (listing: number, item: number) => invoke<Listing>("open_folder", { listing, item });
 export const openParent = (depth: number) => invoke<Listing>("open_parent", { depth });
+export const goBack = () => invoke<Listing>("go_back");
+export const goForward = () => invoke<Listing>("go_forward");
+export const refresh = () => invoke<Listing>("refresh");
+export const openScanned = (scan: number, folder: number) => invoke<Listing>("open_scanned", { scan, folder });

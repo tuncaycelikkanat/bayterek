@@ -1,177 +1,566 @@
-// The trial of the file browser. It only looks at folders.
+// The file browser: a list, the drops and the properties of one folder. All
+// three show the same selection. It only reads.
 
 import * as api from "./api.js";
-import { byId, el, visible } from "./dom.js";
-import { type DropItem, type DropKind, Droplets, KINDS, type Way } from "./droplets.js";
-import { formatSize, language, t } from "./i18n.js";
+import { type Child, byId, el, visible } from "./dom.js";
+import { type DropItem, Droplets, type Way } from "./droplets.js";
+import { fold, formatSize, language, t } from "./i18n.js";
+import { type EntryKind, KINDS, icon, kindOf } from "./kinds.js";
+import { List } from "./list.js";
 
-/** More drops would be too small to tell apart. */
-const MAX_DROPS = 150;
+const SORTS = ["name", "size", "modified", "kind"] as const;
+type Sort = (typeof SORTS)[number];
 
-const TYPES: Partial<Record<DropKind, string>> = {
-  document: "pdf txt md odt ods odp doc docx xls xlsx ppt pptx rtf tex epub csv log",
-  image: "png jpg jpeg gif webp svg bmp tif tiff heic avif ico xcf kra psd raw",
-  video: "mp4 mkv webm avi mov wmv m4v mpg mpeg",
-  audio: "mp3 flac ogg opus wav m4a aac wma mid",
-  code: "rs ts js py c h cpp hpp java kt go rb php sh bash zsh fish lua html css scss json toml yaml yml xml sql ipynb conf ini desktop",
-  archive: "zip tar gz xz zst bz2 7z rar iso img deb rpm appimage jar",
-};
-const KIND_OF = new Map(
-  Object.entries(TYPES).flatMap(([kind, endings]) => endings.split(" ").map((ending) => [ending, kind as DropKind])),
-);
+/** The program counts only so far. */
+const MAX_COUNT = 1000;
+const SLOW = 400;
+const VERY_SLOW = 8000;
 
-function kindOf(entry: api.Entry): DropKind {
-  if (entry.kind !== "file") return entry.kind;
-  return KIND_OF.get(/[^.]\.([^.]+)$/.exec(entry.name)?.[1]?.toLowerCase() ?? "") ?? "other";
+export interface FilesOptions {
+  failureText(error: unknown): string;
+  /** Tells where a folder comes from, for the names that lead to it. */
+  explain(folder: string[]): Child[];
+}
+
+interface Item {
+  index: number;
+  entry: api.Entry;
+  kind: EntryKind;
+  hidden: boolean;
+  /** Unique in the folder. */
+  key: string;
 }
 
 /** From 0 to 1. Each step means many times more, so small drops stay visible. */
-function sizeOf(entry: api.Entry): number {
+function sizeOf({ entry }: Item): number {
   if (entry.size === null) return 0.25;
-  const most = entry.kind === "folder" ? 1000 : 4 * 1024 ** 3;
+  const most = entry.kind === "folder" ? MAX_COUNT : 4 * 1024 ** 3;
   return Math.min(1, Math.log(1 + entry.size) / Math.log(1 + most));
 }
 
-const isHidden = (entry: api.Entry) => entry.name.startsWith(".");
+function sizeText(entry: api.Entry): string {
+  if (entry.size === null) return "";
+  if (entry.kind === "file") return formatSize(entry.size);
+  const count = entry.size >= MAX_COUNT ? `${MAX_COUNT}+` : String(entry.size);
+  return t("files.items", { count });
+}
+
+/** Like `ls` writes them. */
+const modeText = (mode: number) =>
+  [...mode.toString(8).padStart(3, "0").slice(-3)]
+    .map((digit) => [..."rwx"].map((letter, bit) => (Number(digit) & (4 >> bit) ? letter : "-")).join(""))
+    .join("");
+
+const keyOf = (folder: string[]) => folder.map((name) => `/${name}`).join("");
 
 export class Files {
   private listing: api.Listing | null = null;
-  private chosen: api.Entry | null = null;
+  private items: Item[] = [];
+  private drawn = new Set<number>();
+  private selected: number | null = null;
+  /** The key of the entry that was selected last in each folder. */
+  private readonly remembered = new Map<string, string>();
   private error: (() => string) | null = null;
-  private busy = false;
+  private waiting: "slow" | "very-slow" | null = null;
+  private request = 0;
+  private started = false;
+  private sort: Sort;
+  private down: boolean;
   private readonly droplets: Droplets;
-  private readonly path = byId("files-path");
-  private readonly note = byId("files-note");
-  private readonly hidden = byId<HTMLInputElement>("files-hidden");
-  private readonly speed = byId("files-speed");
+  private readonly list: List;
+  private readonly ui = {
+    back: byId<HTMLButtonElement>("files-back"),
+    forward: byId<HTMLButtonElement>("files-forward"),
+    up: byId<HTMLButtonElement>("files-up"),
+    path: byId("files-path"),
+    search: byId<HTMLInputElement>("files-search"),
+    hidden: byId<HTMLInputElement>("files-hidden"),
+    sort: byId<HTMLSelectElement>("files-sort"),
+    direction: byId<HTMLButtonElement>("files-direction"),
+    list: byId("files-list"),
+    empty: byId("files-empty"),
+    canvas: byId<HTMLCanvasElement>("files-canvas"),
+    detail: byId("files-detail"),
+    note: byId("files-note"),
+    legend: byId("files-legend"),
+  };
 
-  constructor(private readonly failureText: (error: unknown) => string) {
-    this.droplets = new Droplets(
-      byId<HTMLCanvasElement>("files-water"),
-      byId<HTMLCanvasElement>("files-canvas"),
-      (index) => this.choose(index),
-      () => this.openParent((this.listing?.folder.length ?? 0) - 1),
-    );
-    this.hidden.onchange = () => {
-      this.chosen = null;
-      this.draw("refresh");
+  constructor(private readonly options: FilesOptions) {
+    const { ui } = this;
+    const select = (index: number | null) => this.select(index);
+    const open = (index: number) => this.open(index);
+    this.droplets = new Droplets(byId<HTMLCanvasElement>("files-water"), ui.canvas, {
+      select,
+      open,
+      showRest: () => this.list.focus(),
+      resized: () => {
+        // Another number of drops may fit now.
+        if (this.listing && this.dropCount() !== this.drawn.size) this.drawDrops("refresh");
+      },
+    });
+    this.list = new List(ui.list, { select, open, touch: (index) => this.droplets.touch(index) });
+
+    const sort = localStorage.getItem("files.sort");
+    this.sort = SORTS.find((name) => name === sort) ?? "name";
+    this.down = localStorage.getItem("files.down") === "true";
+    ui.hidden.checked = localStorage.getItem("files.hidden") === "true";
+
+    ui.back.onclick = () => this.back();
+    ui.forward.onclick = () => this.forward();
+    ui.up.onclick = () => this.up();
+    ui.search.oninput = () => this.showSearch();
+    ui.search.onkeydown = (event) => {
+      const first = this.shownItems()[0];
+      if (event.key === "ArrowDown") this.list.focus();
+      else if (event.key === "Enter" && first) {
+        this.select(first.index);
+        this.list.focus();
+      } else return;
+      event.preventDefault();
     };
-    setInterval(() => this.showSpeed(), 500);
+    ui.hidden.onchange = () => {
+      localStorage.setItem("files.hidden", String(ui.hidden.checked));
+      const chosen = this.items.find((item) => item.index === this.selected);
+      if (chosen?.hidden && !ui.hidden.checked) this.selected = null;
+      this.drawDrops("refresh");
+      this.render();
+    };
+    ui.sort.onchange = () => {
+      this.sort = SORTS.find((name) => name === ui.sort.value) ?? "name";
+      // The largest and the newest are what people look for.
+      this.setDirection(this.sort === "size" || this.sort === "modified");
+    };
+    ui.direction.onclick = () => this.setDirection(!this.down);
   }
 
-  /** Opens the home directory the first time. */
+  /** Opens the home directory the first time, and looks for changes later. */
   start(): void {
-    if (!this.listing) this.openParent(0);
+    if (!this.started) {
+      this.started = true;
+      this.load(() => api.openParent(0), "refresh");
+    } else this.refresh();
+  }
+
+  /** Opens a folder of the last scan. */
+  openScanned(scan: number, folder: number): void {
+    this.started = true;
+    this.load(() => api.openScanned(scan, folder), "refresh");
+  }
+
+  refresh(): void {
+    if (this.listing && this.waiting === null) this.load(() => api.refresh(), "refresh");
   }
 
   updateColors(): void {
     this.droplets.updateColors();
   }
 
-  render(): void {
-    byId("files-hidden-label").textContent = ` ${t("files.hidden")}`;
-    byId("files-canvas").setAttribute("aria-label", t("files.label"));
-    byId("files-legend").replaceChildren(...KINDS.map((kind) => el("li", kind, t(`files.kind.${kind}`))));
-    const names = [t("files.home"), ...(this.listing?.folder.map(visible) ?? [])];
-    this.path.replaceChildren(
-      ...names.map((name, depth) => {
-        const button = el("button", "", name);
-        button.type = "button";
-        if (depth === names.length - 1) button.setAttribute("aria-current", "page");
-        button.onclick = () => this.openParent(depth);
-        return button;
-      }),
-    );
-    this.note.textContent = this.error?.() ?? this.description();
-    this.note.classList.toggle("error", this.error !== null);
+  /** Handles a key of the whole page. Returns whether it did something. */
+  key(event: KeyboardEvent): boolean {
+    const { ui } = this;
+    const writes = event.target === ui.search;
+    const only = (key: "ctrlKey" | "altKey") =>
+      event[key] && !event.metaKey && !event.shiftKey && !(key === "ctrlKey" ? event.altKey : event.ctrlKey);
+    const letter = event.key.toLowerCase();
+    if (only("altKey")) {
+      if (event.key === "ArrowLeft") this.back();
+      else if (event.key === "ArrowRight") this.forward();
+      else if (event.key === "ArrowUp") this.up();
+      else if (event.key === "Home") this.openParent(0);
+      else if (event.key === ".") ui.hidden.click();
+      else return false;
+    } else if (event.ctrlKey && !event.altKey && !event.metaKey) {
+      if (letter === "f") {
+        ui.search.focus();
+        ui.search.select();
+      } else if (letter === "h") ui.hidden.click();
+      else if (letter === "r") this.refresh();
+      else if (letter === "+" || letter === "=") this.droplets.zoom(0.85);
+      else if (letter === "-") this.droplets.zoom(1 / 0.85);
+      else if (letter === "0") this.droplets.resetView();
+      else return false;
+    } else if (event.key === "F5") this.refresh();
+    else if (event.key === "Escape") {
+      if (ui.search.value) this.clearSearch();
+      else this.select(null);
+      if (writes) this.ui.list.focus();
+    } else if (event.key === "Backspace" && !writes) this.up();
+    else {
+      const free = !(event.target instanceof HTMLSelectElement) && !writes;
+      // Writing anywhere starts a search. The letter goes into the field.
+      if (free && !event.altKey && !event.metaKey && /^[\p{L}\p{N}._-]$/u.test(event.key)) ui.search.focus();
+      return false;
+    }
+    return true;
   }
 
-  private description(): string {
-    const { chosen, listing } = this;
-    if (!chosen) {
-      const hidden = listing?.entries.filter(isHidden).length ?? 0;
-      return listing ? t("files.count", { count: listing.entries.length, hidden }) : "";
-    }
-    const parts = [visible(chosen.name), t(`files.kind.${kindOf(chosen)}`)];
-    if (chosen.kind === "file" && chosen.size !== null) parts.push(formatSize(chosen.size));
-    return parts.join(" · ");
+  back(): void {
+    if (this.listing?.canBack) this.load(() => api.goBack(), "travel");
   }
 
-  private choose(index: number | null): void {
-    const { listing } = this;
-    const entry = index === null ? undefined : listing?.entries[index];
-    if (!listing || !entry || index === null) return;
-    if (entry.kind === "folder") {
-      void this.load(() => api.openFolder(listing.listing, index), { into: index });
-      return;
-    }
-    this.chosen = entry;
-    this.error = null;
-    this.render();
+  forward(): void {
+    if (this.listing?.canForward) this.load(() => api.goForward(), "travel");
+  }
+
+  private up(): void {
+    this.openParent((this.listing?.folder.length ?? 0) - 1);
   }
 
   private openParent(depth: number): void {
-    const folder = this.listing?.folder ?? [];
-    if (depth < 0) return;
-    // The drop that we come out of.
-    const way: Way = depth < folder.length ? { outOf: `/${folder.slice(0, depth + 1).join("/")}` } : "refresh";
-    void this.load(() => api.openParent(depth), way);
+    const { folder } = this.listing ?? { folder: [] };
+    const left = folder[depth];
+    if (depth < 0 || left === undefined) return;
+    // The folder that we leave is selected there.
+    this.remembered.set(keyOf(folder.slice(0, depth)), left);
+    this.load(() => api.openParent(depth), "travel");
   }
 
-  /** Loads one folder at a time. After an error, the old one stays. */
-  private async load(open: () => Promise<api.Listing>, way: Way): Promise<void> {
-    if (this.busy) return;
-    this.busy = true;
-    try {
-      this.listing = await open();
-      this.chosen = this.error = null;
-      this.draw(way);
-    } catch (error) {
-      this.error = () => this.failureText(error);
+  private open(index: number): void {
+    const { listing } = this;
+    const entry = listing?.entries[index];
+    if (!listing || !entry) return;
+    this.select(index);
+    if (entry.kind === "folder") this.load(() => api.openFolder(listing.listing, index), "travel");
+    else if (entry.kind === "mount") this.fail({ code: "mount", detail: "" });
+    else if (entry.kind === "link") this.fail({ code: "not-a-folder", detail: "" });
+  }
+
+  private fail(error: unknown): void {
+    this.error = () => this.options.failureText(error);
+    this.renderNote();
+  }
+
+  /**
+   * The newest request wins, so a folder that does not answer never blocks the
+   * browser. After an error, the old folder stays.
+   */
+  private load(open: () => Promise<api.Listing>, kind: "travel" | "refresh"): void {
+    this.request += 1;
+    const { request } = this;
+    const isNewest = () => request === this.request;
+    this.waiting = null;
+    const timers = ([["slow", SLOW], ["very-slow", VERY_SLOW]] as const).map(([state, delay]) =>
+      setTimeout(() => {
+        if (!isNewest()) return;
+        this.waiting = state;
+        this.renderNote();
+      }, delay),
+    );
+    const finish = () => {
+      timers.forEach(clearTimeout);
+      if (isNewest()) this.waiting = null;
+      return isNewest();
+    };
+    open().then(
+      (listing) => {
+        if (finish()) this.show(listing, kind);
+      },
+      (error: unknown) => {
+        if (finish()) this.fail(error);
+        else return;
+        // The numbers of an old listing are useless, so get new ones.
+        if ((error as Partial<api.Failure>).code === "stale-listing") this.refresh();
+      },
+    );
+  }
+
+  private show(listing: api.Listing, kind: "travel" | "refresh"): void {
+    const old = this.listing;
+    const same = old !== null && keyOf(old.folder) === keyOf(listing.folder);
+    if (same && JSON.stringify(old.entries) === JSON.stringify(listing.entries)) {
+      // Only the number is new.
+      this.listing = listing;
+      if (kind === "travel") this.error = null;
+      this.render();
+      return;
     }
-    this.busy = false;
+    const way = this.wayTo(listing);
+    this.listing = listing;
+    this.error = null;
+    const seen = new Set<string>();
+    this.items = listing.entries.map((entry, index) => {
+      const key = seen.has(entry.name) ? `${entry.name}/${index}` : entry.name;
+      seen.add(key);
+      return { index, entry, kind: kindOf(entry), hidden: entry.name.startsWith("."), key };
+    });
+    const key = this.remembered.get(keyOf(listing.folder));
+    this.selected = this.items.find((item) => item.key === key && this.isShown(item))?.index ?? null;
+    if (!same) this.ui.search.value = "";
+    this.drawDrops(way);
+    if (!same) this.list.scrollToTop();
     this.render();
   }
 
-  /** Folders come first and are nearest to the center. */
-  private draw(way: Way): void {
+  /** How the drops of the new folder follow the old ones. */
+  private wayTo(listing: api.Listing): Way {
+    const from = this.listing?.folder;
+    const to = listing.folder;
+    if (!from) return "refresh";
+    const [before, after] = [keyOf(from), keyOf(to)];
+    if (before === after) return "refresh";
+    if (after.startsWith(`${before}/`)) {
+      const index = this.items.find((item) => item.key === to[from.length])?.index;
+      return index === undefined ? "jump" : { into: index };
+    }
+    if (before.startsWith(`${after}/`)) return { outOf: keyOf(from.slice(0, to.length + 1)) };
+    return "jump";
+  }
+
+  private select(index: number | null): void {
+    this.selected = index;
+    const item = this.items.find((candidate) => candidate.index === index);
+    if (this.listing) {
+      const key = keyOf(this.listing.folder);
+      if (item) this.remembered.set(key, item.key);
+      else this.remembered.delete(key);
+    }
+    this.error = null;
+    if (item && !this.drawn.has(item.index)) this.drawDrops("refresh");
+    this.droplets.select(index);
+    this.list.select(index);
+    this.renderDetail();
+    this.renderNote();
+  }
+
+  private isShown(item: Item): boolean {
+    return this.ui.hidden.checked || !item.hidden;
+  }
+
+  private matches(item: Item): boolean {
+    const text = fold(visible(item.entry.name));
+    return fold(this.ui.search.value)
+      .split(/\s+/)
+      .every((word) => text.includes(word));
+  }
+
+  private compareNames(a: Item, b: Item): number {
+    return a.entry.name.localeCompare(b.entry.name, language(), { numeric: true }) || a.index - b.index;
+  }
+
+  /** The rows of the list. */
+  private shownItems(): Item[] {
+    const isFolder = (item: Item) => Number(item.kind === "folder");
+    const value = ({ entry }: Item) => (this.sort === "size" ? entry.size : entry.modified);
+    const compare = (a: Item, b: Item): number => {
+      if (this.sort === "name") return this.compareNames(a, b);
+      if (this.sort === "kind") return KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind);
+      return (value(a) ?? 0) - (value(b) ?? 0);
+    };
+    return this.items
+      .filter((item) => this.isShown(item) && this.matches(item))
+      .sort((a, b) => {
+        const order = isFolder(b) - isFolder(a);
+        if (order) return order;
+        if (this.sort !== "name" && this.sort !== "kind") {
+          // Unknown values are last in both directions.
+          const unknown = Number(value(a) === null) - Number(value(b) === null);
+          if (unknown) return unknown;
+        }
+        return compare(a, b) * (this.down ? -1 : 1) || this.compareNames(a, b);
+      });
+  }
+
+  private dropCount(): number {
+    const count = this.items.filter((item) => this.isShown(item)).length;
+    const capacity = this.droplets.capacity();
+    return count > capacity ? capacity - 1 : count;
+  }
+
+  /**
+   * The order does not depend on the sorting of the list, and hidden entries
+   * are last, so that drops keep their places.
+   */
+  private drawDrops(way: Way): void {
     const { listing } = this;
     if (!listing) return;
-    const all = listing.entries
-      .map((entry, index) => ({ entry, index }))
-      .filter(({ entry }) => this.hidden.checked || !isHidden(entry))
+    const all = this.items
+      .filter((item) => this.isShown(item))
       .sort(
         (a, b) =>
-          Number(b.entry.kind === "folder") - Number(a.entry.kind === "folder") ||
-          Number(isHidden(a.entry)) - Number(isHidden(b.entry)) ||
-          a.entry.name.localeCompare(b.entry.name, language(), { numeric: true }),
+          Number(a.hidden) - Number(b.hidden) ||
+          Number(b.kind === "folder") - Number(a.kind === "folder") ||
+          this.compareNames(a, b),
       );
-    const drawn = all.length > MAX_DROPS ? all.slice(0, MAX_DROPS - 1) : all;
-    const items: DropItem[] = drawn.map(({ entry, index }) => ({
-      index,
-      key: entry.name,
-      label: visible(entry.name),
-      kind: kindOf(entry),
-      size: sizeOf(entry),
-      hidden: isHidden(entry),
+    const drawn = all.slice(0, this.dropCount());
+    const chosen = all.find((item) => item.index === this.selected);
+    if (chosen && !drawn.includes(chosen)) drawn[drawn.length - 1] = chosen;
+    this.drawn = new Set(drawn.map((item) => item.index));
+    const drops: DropItem[] = drawn.map((item) => ({
+      index: item.index,
+      key: item.key,
+      label: visible(item.entry.name),
+      kind: item.kind,
+      size: sizeOf(item),
+      hidden: item.hidden,
     }));
     if (all.length > drawn.length) {
       const label = `+${all.length - drawn.length}`;
       // No file name can contain a slash.
-      items.push({ index: null, key: "/", label, kind: "other", size: 1, hidden: false });
+      drops.push({ index: null, key: "/", label, kind: "other", size: 1, hidden: false });
     }
     const { folder } = listing;
-    const key = folder.map((name) => `/${name}`).join("");
-    this.droplets.show({ key, label: visible(folder.at(-1) ?? "~"), items }, way);
+    this.droplets.show({ key: keyOf(folder), label: visible(folder.at(-1) ?? t("files.home")), items: drops }, way);
+    this.droplets.select(this.selected);
+    this.highlight();
   }
 
-  /** Only for the trial. */
-  private showSpeed(): void {
-    const speed = this.droplets.speed();
-    const work = new Intl.NumberFormat(language(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-    const text = speed
-      ? t("files.speed", { frames: Math.round(speed.frames), work: work.format(speed.work) })
-      : t("files.resting");
-    if (this.speed.textContent !== text) this.speed.textContent = text;
+  private highlight(): void {
+    const found = this.items.filter((item) => this.matches(item)).map((item) => item.index);
+    this.droplets.highlight(this.ui.search.value.trim() ? new Set(found) : null);
+  }
+
+  private showSearch(): void {
+    this.highlight();
+    this.list.scrollToTop();
+    this.renderList();
+    this.renderNote();
+  }
+
+  private clearSearch(): void {
+    this.ui.search.value = "";
+    this.showSearch();
+  }
+
+  private setDirection(down: boolean): void {
+    this.down = down;
+    localStorage.setItem("files.sort", this.sort);
+    localStorage.setItem("files.down", String(down));
+    this.render();
+  }
+
+  render(): void {
+    const { ui, listing } = this;
+    for (const [button, key, enabled] of [
+      [ui.back, "files.back", listing?.canBack],
+      [ui.forward, "files.forward", listing?.canForward],
+      [ui.up, "files.up", (listing?.folder.length ?? 0) > 0],
+    ] as const) {
+      button.title = t(key);
+      button.setAttribute("aria-label", t(key));
+      button.disabled = !enabled;
+    }
+    ui.search.placeholder = t("files.search");
+    ui.search.setAttribute("aria-label", t("files.search"));
+    byId("files-hidden-label").textContent = t("files.hidden");
+    byId("files-sort-label").textContent = t("files.sort");
+    ui.sort.replaceChildren(
+      ...SORTS.map((name) => {
+        const option = el("option", "", t(`files.sort.${name}`));
+        option.value = name;
+        return option;
+      }),
+    );
+    ui.sort.value = this.sort;
+    ui.direction.textContent = this.down ? "↓" : "↑";
+    ui.direction.title = t(this.down ? "files.down" : "files.ascending");
+    ui.direction.setAttribute("aria-label", ui.direction.title);
+    ui.list.setAttribute("aria-label", t("files.list"));
+    ui.canvas.setAttribute("aria-label", t("files.label"));
+    this.renderPath();
+    this.renderList();
+    this.renderDetail();
+    this.renderNote();
+  }
+
+  private renderPath(): void {
+    const { path } = this.ui;
+    const hadFocus = path.contains(document.activeElement);
+    path.setAttribute("aria-label", t("files.path"));
+    const names = [t("files.home"), ...(this.listing?.folder.map(visible) ?? [])];
+    const buttons = names.map((name, depth) => {
+      const button = el("button", "", name);
+      button.type = "button";
+      if (depth === names.length - 1) button.setAttribute("aria-current", "page");
+      button.onclick = () => this.openParent(depth);
+      return button;
+    });
+    path.replaceChildren(...buttons);
+    path.scrollLeft = path.scrollWidth;
+    if (hadFocus) buttons.at(-1)?.focus();
+  }
+
+  private renderList(): void {
+    const items = this.shownItems();
+    this.list.set(
+      items.map((item) => ({
+        index: item.index,
+        className: item.hidden ? "hidden-file" : "",
+        fill: () => [
+          icon(item.kind),
+          el("span", "name", visible(item.entry.name)),
+          el("span", "size", sizeText(item.entry)),
+        ],
+      })),
+    );
+    this.list.select(this.selected);
+    const text = !this.listing
+      ? ""
+      : this.items.length === 0
+        ? t("files.empty")
+        : this.ui.search.value.trim()
+          ? t("files.noMatch")
+          : t("files.onlyHidden");
+    this.ui.empty.textContent = items.length === 0 ? text : "";
+  }
+
+  private renderDetail(): void {
+    const { listing } = this;
+    if (!listing) return this.ui.detail.replaceChildren();
+    const item = this.items.find((candidate) => candidate.index === this.selected);
+    const folder = item ? [...listing.folder, item.entry.name] : listing.folder;
+    const kind = item?.kind ?? "folder";
+    const rows: [string, string][] = [[t("files.type"), t(`files.kind.${kind}`)]];
+    if (item) {
+      const { entry } = item;
+      if (entry.size !== null) {
+        const exact = entry.kind === "file" && entry.size >= 1024;
+        const bytes = exact ? ` (${t("files.bytes", { count: entry.size.toLocaleString(language()) })})` : "";
+        rows.push([t(entry.kind === "file" ? "detail.size" : "files.inside"), sizeText(entry) + bytes]);
+      } else if (entry.kind === "folder") rows.push([t("files.inside"), t("files.unreadable")]);
+      if (entry.target !== null) rows.push([t("files.target"), visible(entry.target)]);
+      if (entry.modified !== null) {
+        rows.push([t("files.modified"), new Date(entry.modified * 1000).toLocaleString(language())]);
+      }
+      if (entry.mode !== null && entry.kind !== "link") rows.push([t("files.mode"), modeText(entry.mode)]);
+    } else {
+      const files = this.items.filter((other) => other.entry.kind === "file");
+      const bytes = files.reduce((sum, { entry }) => sum + (entry.size ?? 0), 0);
+      rows.push([t("files.inside"), t("files.items", { count: this.items.length })]);
+      rows.push([t("files.filesHere"), formatSize(bytes)]);
+    }
+    const path = ["~", ...folder.map(visible)].join("/");
+    const title = el("h2", "", item ? visible(item.entry.name) : visible(folder.at(-1) ?? t("files.home")));
+    const notes: Child[] = [];
+    if (kind === "mount") notes.push(el("p", "muted note", t("error.mount")));
+    if (kind === "link") notes.push(el("p", "muted note", t("files.linkNote")));
+    this.ui.detail.replaceChildren(
+      el("div", "head", icon(kind), title),
+      el("p", "path", path),
+      el("dl", "", ...rows.flatMap(([name, value]) => [el("dt", "", name), el("dd", "", value)])),
+      ...notes,
+      ...(kind === "folder" && folder.length > 0 ? this.options.explain(folder) : []),
+    );
+  }
+
+  private renderNote(): void {
+    const { note, legend } = this.ui;
+    note.textContent = this.waiting ? t(`files.${this.waiting}`) : (this.error?.() ?? this.counts());
+    note.classList.toggle("error", this.error !== null || this.waiting === "very-slow");
+    const present = new Set(this.items.filter((item) => this.isShown(item)).map((item) => item.kind));
+    legend.replaceChildren(...KINDS.filter((kind) => present.has(kind)).map((kind) => el("li", kind, t(`files.kind.${kind}`))));
+  }
+
+  private counts(): string {
+    if (!this.listing) return "";
+    const hidden = this.items.filter((item) => item.hidden && !this.ui.hidden.checked);
+    if (this.ui.search.value.trim()) {
+      const parts = [t("files.found", { count: this.shownItems().length })];
+      const more = hidden.filter((item) => this.matches(item)).length;
+      if (more > 0) parts.push(t("files.foundHidden", { count: more }));
+      return parts.join(" · ");
+    }
+    const parts = [t("files.items", { count: this.items.length - hidden.length })];
+    if (hidden.length > 0) parts.push(t("files.hiddenCount", { count: hidden.length }));
+    return parts.join(" · ");
   }
 }

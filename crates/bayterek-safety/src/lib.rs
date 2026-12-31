@@ -4,6 +4,7 @@
 //! deletes them.
 
 mod changes;
+mod copy;
 mod directory;
 mod failure;
 mod files;
@@ -13,6 +14,7 @@ mod protected;
 mod store;
 
 pub use changes::{Change, ChangeKind};
+pub use copy::Progress;
 pub use failure::Failure;
 pub use files::{Seen, locked};
 pub use journal::{Action, ActionKind, ActionState};

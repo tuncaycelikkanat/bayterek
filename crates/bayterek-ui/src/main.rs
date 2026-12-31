@@ -14,7 +14,7 @@ use tauri::ipc::Response;
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
 use bayterek_app::App;
-use browser::{Browser, Step};
+use browser::{Browser, Purpose, Step};
 use session::Session;
 use view::{ActionView, ChangeView, ChangedView, ErrorView, ListingView, ScanView};
 
@@ -163,12 +163,27 @@ async fn rename(
 }
 
 #[tauri::command]
-async fn cut(
+async fn take(
     browser: State<'_, Arc<Browser>>,
     listing: u32,
     items: Vec<usize>,
+    copy: bool,
 ) -> Result<(), ErrorView> {
-    browse(&browser, move |browser| browser.cut(listing, &items)).await
+    let purpose = if copy { Purpose::Copy } else { Purpose::Move };
+    browse(&browser, move |browser| {
+        browser.take(listing, &items, purpose)
+    })
+    .await
+}
+
+#[tauri::command]
+fn copied(browser: State<'_, Arc<Browser>>) -> u64 {
+    browser.copied()
+}
+
+#[tauri::command]
+fn stop_copy(browser: State<'_, Arc<Browser>>) {
+    browser.stop_copy();
 }
 
 #[tauri::command]
@@ -258,7 +273,9 @@ fn main() -> ExitCode {
             picture,
             create_folder,
             rename,
-            cut,
+            take,
+            copied,
+            stop_copy,
             paste,
             put_into,
             discard,

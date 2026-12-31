@@ -17,7 +17,7 @@ pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')),
-    kind TEXT NOT NULL CHECK (kind IN ('create', 'move', 'trash', 'restore')),
+    kind TEXT NOT NULL CHECK (kind IN ('create', 'move', 'copy', 'trash', 'restore')),
     path BLOB NOT NULL,
     destination BLOB,
     inode INTEGER NOT NULL,
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS changes (
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'done', 'failed')),
     code TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '',
-    CHECK ((kind = 'move') = (destination IS NOT NULL))
+    CHECK ((kind IN ('move', 'copy')) = (destination IS NOT NULL))
 ) STRICT;
 ";
 const COLUMNS: &str = "id, time, kind, path, destination, inode, trash_name, source, state, code, \
@@ -41,6 +41,8 @@ pub enum ChangeKind {
     Create,
     /// Moved or renamed an entry to this path.
     Move(PathBuf),
+    /// Copied an entry to this path.
+    Copy(PathBuf),
     /// Moved an entry to the trash.
     Trash,
     /// Moved an entry back from the trash.
@@ -53,14 +55,16 @@ pub struct Change {
     /// Local time in ISO 8601 format.
     pub time: String,
     pub kind: ChangeKind,
-    /// Where the entry was, or is again after [`ChangeKind::Restore`].
+    /// Where the entry was, or is again after [`ChangeKind::Restore`]. For a
+    /// copy, where the original is.
     pub path: PathBuf,
     /// The change that this one took back.
     pub undoes: Option<i64>,
     /// True if a later change took this one back.
     pub undone: bool,
     pub state: ActionState,
-    /// Its inode is 0 if it is not known yet.
+    /// Of the entry that moved, or of the new one. Its inode is 0 if it is not
+    /// known yet.
     pub(crate) mark: Mark,
     pub(crate) trash_name: Option<OsString>,
 }
@@ -84,7 +88,8 @@ impl Changes<'_> {
     ) -> Result<Change, Failure> {
         let (kind, destination) = match kind {
             ChangeKind::Create => ("create", None),
-            ChangeKind::Move(destination) => ("move", Some(destination.as_os_str().as_bytes())),
+            ChangeKind::Move(destination) => ("move", Some(destination)),
+            ChangeKind::Copy(destination) => ("copy", Some(destination)),
             ChangeKind::Trash => ("trash", None),
             ChangeKind::Restore => ("restore", None),
         };
@@ -94,7 +99,7 @@ impl Changes<'_> {
             params![
                 kind,
                 path.as_os_str().as_bytes(),
-                destination,
+                destination.map(|path| path.as_os_str().as_bytes()),
                 mark.inode.cast_signed(),
                 mark.kind,
                 mark.born,
@@ -168,6 +173,7 @@ fn read_change(row: &Row<'_>) -> rusqlite::Result<Change> {
         kind: match kind.as_str() {
             "create" => ChangeKind::Create,
             "move" => ChangeKind::Move(path(row.get(4)?)),
+            "copy" => ChangeKind::Copy(path(row.get(4)?)),
             "trash" => ChangeKind::Trash,
             "restore" => ChangeKind::Restore,
             kind => return Err(invalid(2, kind)),

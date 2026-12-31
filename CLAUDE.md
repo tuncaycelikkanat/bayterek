@@ -126,7 +126,7 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir sekmedir.
 
 - Yalnızca ev dizini gezilir. Diskler, USB ve ev dizini dışı sonraya kalır.
-- Sayfa yol gönderemez; yalnızca son listedeki bir öğenin numarasını, üst klasörün derinliğini veya kullanıcının yazdığı tek bir yeni adı söyler.
+- Sayfa yol gönderemez; yalnızca son listedeki bir öğenin numarasını, bir kısa yolun numarasını, üst klasörün derinliğini veya kullanıcının yazdığı tek bir yeni adı söyler.
 - Sembolik bağlar gösterilir ama içine girilmez. Klasörler adım adım, bağ takip etmeden açılır.
 - Başka bir disk veya ağ klasörü (bağlama noktası) gösterilir ama ona hiçbir şey sorulmaz, içine girilmez.
 - Klasör okunurken kilit tutulmaz ve en son istek geçerlidir; yanıt vermeyen klasör gezgini durdurmaz.
@@ -144,6 +144,9 @@ Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir s
 - Gezginin koruma kuralları `place.rs`, günlüğü `changes` tablosundadır; temizliğin `protected.rs` kuralları ve `actions` tablosu ayrıdır.
 - Anahtarlar, parola depoları, çöp, kurulu Flatpak'lar ve Bayterek'in kendi dosyaları değiştirilmez, içlerine bir şey konmaz. Bunları içeren klasörler, `~/.config` gibi ortak klasörler, `user-dirs.dirs` klasörleri ve bağlama noktaları taşınmaz.
 - Başka dosya sistemine taşıma başarısız sayılır. Kopyalayıp silmeye geçilmez.
+- Kopya, bitene kadar `.bayterek-copy-<no>` adıyla durur; ancak tamamlanınca asıl adını alır. Ad doluysa `ad (2).uzantı` olur. Yarım kalan kopya çöpe gönderilir. Anahtarlar ve parola depoları kopyalanmaz.
+- Birden çok öğeyle yapılan işlem tek adımda geri alınır; her öğenin sonucu günlüğe ayrı yazılır.
+- Basılı tutulan tuş işlemi yinelemez. Aramanın gizlediği seçili öğelere işlem uygulanmaz.
 - Yarıda kalan işlem sonraki açılışta sonuçlandırılır; anlaşılamayan kayıt temizliği durdurmaz.
 - Yeni klasörü geri almak, klasör boşsa onu çöpe gönderir.
 - Çöpe göndermede yalnızca gizli yerler için onay sorulur; diğerlerinde "Geri al" düğmesi çıkar.
@@ -252,5 +255,7 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Gezginin koruma kuralları ve testleri
 - [x] Yeni klasör, yeniden adlandırma, taşıma, çöp, geri alma
 - [x] Damlayı klasöre sürükleme
-- [ ] Kopyalama
+- [x] Kopyalama
+- [x] Çoklu seçim ve tek adımda geri alma
+- [x] Kısa yollar (`user-dirs.dirs` klasörleri)
 - [ ] Proje sahibi işlemleri dener

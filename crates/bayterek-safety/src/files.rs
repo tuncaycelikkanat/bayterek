@@ -12,6 +12,7 @@ use rustix::fs::{Dir, Mode};
 use rustix::io::Errno;
 
 use crate::changes::{Change, ChangeKind, Changes};
+use crate::copy::{Copier, Progress, free_name};
 use crate::directory::{Mark, identify_entry, mark, open_below};
 use crate::failure::Failure;
 use crate::journal::ActionState;
@@ -65,6 +66,9 @@ const UNKNOWN: Mark = Mark {
     kind: 0,
     born: 0,
 };
+
+/// The type of a folder in a [`Mark`].
+const DIRECTORY: u32 = 0o040_000;
 
 /// What happened to a change that has no result.
 enum Outcome {
@@ -161,6 +165,98 @@ impl Store {
         self.settle(&change, result)
     }
 
+    /// Copies an entry into a folder of the same filesystem. If its name is
+    /// taken, the copy gets a number. Returns the ID and the name of the copy.
+    pub fn copy_into(
+        &self,
+        seen: Seen<'_>,
+        folder: &[OsString],
+        progress: Progress<'_>,
+    ) -> Result<(i64, OsString), Failure> {
+        let from = Place::new(seen.folder, seen.name)?;
+        let mut to = Place::new(folder, seen.name)?;
+        let look = || {
+            let identity = seen.identity.ok_or(Failure::Mounted)?;
+            let rules = Rules::load(&self.home_path)?;
+            rules.check_original(&from)?;
+            rules.check_folder(&to.folder)?;
+            if from.contains(&to.folder) {
+                return Err(Failure::IntoItself);
+            }
+            let parent = open_below(&self.home, &from.folder, false).map_err(gone)?;
+            let target = open_below(&self.home, &to.folder, false).map_err(gone)?;
+            Expected::Same(identity).check(&parent, &from.name)?;
+            let is_folder = mark(&parent, &from.name)?.kind == DIRECTORY;
+            let name = free_name(&target, &from.name, is_folder)?;
+            Ok((parent, target, name, identity))
+        };
+        let looked = look();
+        if let Ok((_, _, name, _)) = &looked {
+            to.name.clone_from(name);
+        }
+        let kind = ChangeKind::Copy(to.path(&self.home_path));
+        let path = from.path(&self.home_path);
+        let change = self.log().begin(&kind, &path, UNKNOWN, None, None)?;
+        let result = looked.and_then(|(parent, target, _, identity)| {
+            Rules::load(&self.home_path)?.check_new(&to)?;
+            let expected = Expected::Same(identity);
+            self.copy(
+                &change,
+                (&parent, &from.name),
+                (&target, &to),
+                expected,
+                progress,
+            )
+        });
+        Ok((self.settle(&change, result)?, to.name))
+    }
+
+    /// The copy has a hidden name until it is complete.
+    fn copy(
+        &self,
+        change: &Change,
+        (parent, name): (&OwnedFd, &OsStr),
+        (target, to): (&OwnedFd, &Place),
+        expected: Expected<'_>,
+        progress: Progress<'_>,
+    ) -> Result<(), Failure> {
+        let part = part_of(change.id, to);
+        let mut made = None;
+        let result = Copier {
+            progress,
+            created: Some(Box::new(|| {
+                let mark = mark(target, &part.name)?;
+                made = Some(mark);
+                self.log().set_mark(change.id, mark)
+            })),
+        }
+        .copy(parent, name, target, &part.name);
+        let Some(mark) = made else {
+            return result;
+        };
+        let result = result
+            .and_then(|()| expected.check(parent, name))
+            .and_then(|()| {
+                let inode = mark.inode;
+                move_checked(target, &part.name, target, &to.name, inode, identify_entry)
+            });
+        if result.is_err() {
+            // The first failure matters more. History shows this one, too.
+            let _ = self.discard_part(&part, mark);
+        }
+        result
+    }
+
+    /// An incomplete copy goes to the trash, because nothing is ever deleted.
+    fn discard_part(&self, part: &Place, mark: Mark) -> Result<i64, Failure> {
+        let path = part.path(&self.home_path);
+        let change = self
+            .log()
+            .begin(&ChangeKind::Trash, &path, mark, None, None)?;
+        let result = self.put_in_trash(&change, part, Expected::Marked(mark), || ());
+        self.settle(&change, result)
+    }
+
     /// Records a change of an entry that the user saw. Also returns why it
     /// cannot start, because that must be recorded, too.
     fn begin(
@@ -187,8 +283,8 @@ impl Store {
         Ok((change, seen.map(|_| ())))
     }
 
-    /// Takes back a change, as a new change. A new folder must still be empty
-    /// and goes to the trash.
+    /// Takes back a change, as a new change. What it made goes to the trash. A
+    /// new folder must still be empty.
     pub fn undo(&self, id: i64) -> Result<i64, Failure> {
         let log = self.log();
         let done = log
@@ -201,16 +297,20 @@ impl Store {
         let (home, expected) = (&self.home_path, Expected::Marked(done.mark));
         let begin = |kind, path: &Path, name| log.begin(&kind, path, done.mark, name, Some(id));
         let (change, result) = match &done.kind {
-            ChangeKind::Create => {
-                let change = begin(ChangeKind::Trash, &done.path, None)?;
-                let result = Place::from_path(home, &done.path)
+            ChangeKind::Create | ChangeKind::Copy(_) => {
+                let (path, is_copy) = match &done.kind {
+                    ChangeKind::Copy(path) => (path, true),
+                    _ => (&done.path, false),
+                };
+                let change = begin(ChangeKind::Trash, path, None)?;
+                let result = Place::from_path(home, path)
                     .map_err(Failure::from)
                     .and_then(|place| {
                         // Some folders must stay, but not an empty new one.
                         Rules::load(home)?.check_new(&place)?;
                         let parent = open_below(&self.home, &place.folder, false).map_err(gone)?;
                         expected.check(&parent, &place.name)?;
-                        if !is_empty(&parent, &place.name)? {
+                        if !is_copy && !is_empty(&parent, &place.name)? {
                             return Err(Failure::NotEmpty);
                         }
                         self.put_in_trash(&change, &place, expected, || ())
@@ -402,6 +502,19 @@ impl Store {
             // A file can have two names, so the old one must be gone.
             ChangeKind::Move(to) if !is_at_start => or_unclear(is_at(to)?, Outcome::Done),
             ChangeKind::Move(_) => Outcome::NotDone,
+            ChangeKind::Copy(to) => {
+                if is_at(to)? {
+                    return Ok(Outcome::Done);
+                }
+                if let Ok(to) = Place::from_path(&self.home_path, to) {
+                    let part = part_of(change.id, &to);
+                    if is_at(&part.path(&self.home_path))? {
+                        // It may stay there. The original is not affected.
+                        let _ = self.discard_part(&part, change.mark);
+                    }
+                }
+                Outcome::NotDone
+            }
             ChangeKind::Restore if is_at_start => Outcome::Done,
             ChangeKind::Restore => {
                 let trashed = match change.undoes {
@@ -429,6 +542,14 @@ impl Store {
                 or_unclear(is_at_start, Outcome::NotDone)
             }
         })
+    }
+}
+
+/// The hidden name of a copy that is not complete.
+fn part_of(change: i64, to: &Place) -> Place {
+    Place {
+        folder: to.folder.clone(),
+        name: format!(".bayterek-copy-{change}").into(),
     }
 }
 

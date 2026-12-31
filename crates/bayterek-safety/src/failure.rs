@@ -40,6 +40,12 @@ pub enum Failure {
     NotEmpty,
     /// Another filesystem is there or below it.
     Mounted,
+    /// A copy does not fit on the disk.
+    NoSpace,
+    /// The user stopped it.
+    Cancelled,
+    /// Sockets, pipes and devices cannot be copied.
+    SpecialFile,
     Io(String),
 }
 
@@ -66,6 +72,9 @@ impl Failure {
             Self::IntoItself => "into-itself",
             Self::NotEmpty => "not-empty",
             Self::Mounted => "mounted",
+            Self::NoSpace => "no-space",
+            Self::Cancelled => "cancelled",
+            Self::SpecialFile => "special-file",
             Self::Io(_) => "io",
         }
     }
@@ -102,6 +111,9 @@ impl Failure {
             "into-itself" => Self::IntoItself,
             "not-empty" => Self::NotEmpty,
             "mounted" => Self::Mounted,
+            "no-space" => Self::NoSpace,
+            "cancelled" => Self::Cancelled,
+            "special-file" => Self::SpecialFile,
             _ => Self::Io(detail),
         }
     }

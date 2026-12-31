@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use bayterek_core::{Entry, Leftover, ReadError, ScanError, names_below};
-use bayterek_safety::{Action, Change, ChangeKind, Failure, Seen, Store, check_path};
+use bayterek_safety::{Action, Change, ChangeKind, Failure, Progress, Seen, Store, check_path};
 
 pub use open::OpenError;
 pub use privilege::{PrivilegeError, refuse_root};
@@ -139,6 +139,17 @@ impl App {
         to: &[OsString],
     ) -> Result<i64, AppError> {
         Ok(Store::open(&self.home)?.move_into(seen(folder, entry), to)?)
+    }
+
+    /// Copies a listed entry into a folder. Also returns the name of the copy.
+    pub fn copy_entry(
+        &self,
+        folder: &[OsString],
+        entry: &Entry,
+        to: &[OsString],
+        progress: Progress<'_>,
+    ) -> Result<(i64, OsString), AppError> {
+        Ok(Store::open(&self.home)?.copy_into(seen(folder, entry), to, progress)?)
     }
 
     /// Moves a listed entry to the trash.

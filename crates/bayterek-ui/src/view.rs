@@ -457,7 +457,7 @@ impl ChangedView {
 
     pub fn of(home: &Path, change: &Change) -> Self {
         let path = match &change.kind {
-            ChangeKind::Move(destination) => destination,
+            ChangeKind::Move(destination) | ChangeKind::Copy(destination) => destination,
             _ => &change.path,
         };
         let folder = path.parent().and_then(|folder| names_below(home, folder));
@@ -479,6 +479,7 @@ impl ChangeView {
             ChangeKind::Create => ("create", None),
             ChangeKind::Move(to) if to.parent() == change.path.parent() => ("rename", Some(to)),
             ChangeKind::Move(to) => ("move", Some(to)),
+            ChangeKind::Copy(to) => ("copy", Some(to)),
             ChangeKind::Trash => ("discard", None),
             ChangeKind::Restore => ("bring-back", None),
         };
@@ -585,6 +586,9 @@ mod tests {
             Failure::IntoItself,
             Failure::NotEmpty,
             Failure::Mounted,
+            Failure::NoSpace,
+            Failure::Cancelled,
+            Failure::SpecialFile,
             Failure::Io(text()),
         ]
         .map(AppError::Failure);

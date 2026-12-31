@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bayterek_app::App;
@@ -16,7 +17,17 @@ const MAX_PICTURE: u64 = 24 * 1024 * 1024;
 /// It has its own lock, so that browsing does not wait for a scan. Nothing
 /// holds the lock while it reads a folder, because that may take long.
 #[derive(Default)]
-pub struct Browser(Mutex<State>);
+pub struct Browser {
+    state: Mutex<State>,
+    copy: Copying,
+}
+
+/// What the page can ask or stop while a copy runs.
+#[derive(Default)]
+struct Copying {
+    bytes: AtomicU64,
+    stop: AtomicBool,
+}
 
 #[derive(Default)]
 struct State {
@@ -28,8 +39,16 @@ struct State {
     /// Visited folders, and the position of the one that is shown.
     visits: Vec<Folder>,
     position: usize,
-    /// Entries that should move, with their folder.
-    cut: Vec<Option<(Folder, Entry)>>,
+    /// Entries that should move or be copied, with their folder.
+    taken: Vec<Option<(Folder, Entry)>>,
+    taken_for: Purpose,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Purpose {
+    #[default]
+    Move,
+    Copy,
 }
 
 /// The names that lead from the home directory to a folder.
@@ -175,24 +194,51 @@ impl Browser {
     }
 
     /// Remembers entries for [`Self::paste`]. Nothing moves yet.
-    pub fn cut(&self, listing: u32, items: &[usize]) -> Result<(), ErrorView> {
-        let cut = items.iter().map(|&item| self.entry(listing, item));
-        let cut = cut.collect::<Result<Vec<_>, _>>()?;
-        self.lock().cut = cut.into_iter().map(Some).collect();
+    pub fn take(&self, listing: u32, items: &[usize], purpose: Purpose) -> Result<(), ErrorView> {
+        let taken = items.iter().map(|&item| self.entry(listing, item));
+        let taken = taken.collect::<Result<Vec<_>, _>>()?;
+        let mut state = self.lock();
+        state.taken = taken.into_iter().map(Some).collect();
+        state.taken_for = purpose;
         Ok(())
     }
 
-    /// Moves the entry with this position in the last [`Self::cut`] into the
-    /// shown folder. That works once.
+    /// Copies the entry with this position in the last [`Self::take`] into the
+    /// shown folder, or moves it there. Moving works once.
     pub fn paste(&self, listing: u32, position: usize) -> Result<ChangedView, ErrorView> {
         let (to, _) = self.optional_entry(listing, None)?;
-        let cut = self.lock().cut.get(position).cloned().flatten();
-        let (folder, entry) = cut.ok_or_else(|| ErrorView::new("nothing-cut"))?;
-        let id = App::from_env()?.move_entry(&folder, &entry, &to)?;
-        if let Some(cut) = self.lock().cut.get_mut(position) {
-            *cut = None;
+        let (taken, purpose) = {
+            let state = self.lock();
+            (state.taken.get(position).cloned(), state.taken_for)
+        };
+        let (folder, entry) = taken
+            .flatten()
+            .ok_or_else(|| ErrorView::new("nothing-cut"))?;
+        let app = App::from_env()?;
+        if purpose == Purpose::Copy {
+            let Copying { bytes, stop } = &self.copy;
+            bytes.store(0, Relaxed);
+            stop.store(false, Relaxed);
+            let (id, name) = app.copy_entry(&folder, &entry, &to, &mut |more| {
+                bytes.fetch_add(more, Relaxed);
+                !stop.load(Relaxed)
+            })?;
+            return Ok(ChangedView::new(id, name));
+        }
+        let id = app.move_entry(&folder, &entry, &to)?;
+        if let Some(taken) = self.lock().taken.get_mut(position) {
+            *taken = None;
         }
         Ok(ChangedView::new(id, &entry.name))
+    }
+
+    /// How many bytes the running copy has.
+    pub fn copied(&self) -> u64 {
+        self.copy.bytes.load(Relaxed)
+    }
+
+    pub fn stop_copy(&self) {
+        self.copy.stop.store(true, Relaxed);
     }
 
     /// Moves an entry into a folder of the same listing.
@@ -298,7 +344,7 @@ impl Browser {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -502,7 +548,7 @@ mod tests {
         let renamed = browser.rename(listing, note, "yazı").unwrap();
         undo(renamed.id);
         let (listing, note) = look("note");
-        browser.cut(listing, &[note]).unwrap();
+        browser.take(listing, &[note], Purpose::Move).unwrap();
         browser.create_folder(listing, "new").unwrap();
         let (listing, new) = look("new");
         let inside = browser.go(Step::Into { listing, item: new }).unwrap();

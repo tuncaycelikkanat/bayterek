@@ -96,8 +96,11 @@ export class Files {
   private readonly undoable: number[][] = [];
   /** One change at a time. */
   private changing = false;
-  /** The entries that wait for their new place. */
-  private cut: { folder: string; items: { key: string; name: string }[] } | null = null;
+  /** The entries that wait to be moved or copied. */
+  private taken: { copy: boolean; folder: string; items: { key: string; name: string }[] } | null = null;
+  /** How many bytes the running copy has. Null if there is none. */
+  private copied: number | null = null;
+  private stopped = false;
   private waiting: "slow" | "very-slow" | null = null;
   private request = 0;
   private hiddenShown = false;
@@ -265,9 +268,10 @@ export class Files {
         ui.search.select();
       } else if (event.shiftKey && letter === "c") this.copyPath();
       else if (event.shiftKey && letter === "n") void this.askForFolder();
-      else if (!event.shiftKey && !writes && ["a", "x", "v", "z"].includes(letter)) {
+      else if (!event.shiftKey && !writes && ["a", "c", "x", "v", "z"].includes(letter)) {
         if (letter === "a") this.selectAll();
-        else if (letter === "x" && once) this.cutChosen();
+        else if (letter === "x" && once) this.takeChosen(false);
+        else if (letter === "c" && once) this.takeChosen(true);
         else if (letter === "v" && once) this.paste();
         else if (letter === "z" && once) this.undo(this.undoable.at(-1));
       } else if (letter === "h") ui.hidden.click();
@@ -283,8 +287,8 @@ export class Files {
     else if (event.key === "Escape") {
       if (this.droplets.stopDrag()) return true;
       if (ui.search.value) this.clearSearch();
-      else if (this.selected === null && this.cut) {
-        this.cut = null;
+      else if (this.selected === null && this.taken) {
+        this.taken = null;
         this.renderList();
         this.renderNote();
       } else this.select(null);
@@ -539,37 +543,71 @@ export class Files {
     );
   }
 
-  private cutChosen(): void {
-    const items = this.chosenItems().filter((item) => !item.entry.locked);
-    if (!this.listing || this.chosen.size === 0) return;
+  private takeChosen(copy: boolean): void {
+    const chosen = this.chosenItems();
+    const items = copy ? chosen : chosen.filter((item) => !item.entry.locked);
+    if (!this.listing || chosen.length === 0) return;
     if (items.length === 0) return this.tell(() => t("files.locked"));
-    const cut = { folder: this.place(), items: items.map((item) => ({ key: item.key, name: item.entry.name })) };
-    const work = api.cut(this.number(), items.map((item) => item.index)).then(() => {
-      this.cut = cut;
+    const taken = { copy, folder: this.place(), items: items.map((item) => ({ key: item.key, name: item.entry.name })) };
+    const work = api.take(this.number(), items.map((item) => item.index), copy).then(() => {
+      this.taken = taken;
       this.renderList();
     });
-    this.act(work, () => t("files.cut.done", { what: this.cutText(cut.items) }));
+    this.act(work, () => t(copy ? "files.copy.done" : "files.cut.done", { what: this.takenText(taken.items) }));
   }
 
-  private cutText(items: { name: string }[]): string {
+  private takenText(items: { name: string }[]): string {
     return items.length === 1 ? `“${visible(items[0]!.name)}”` : itemsText(items.length);
   }
 
   /** An entry with a new name or place is not the one that was cut. */
   private forgetCut(items: Item[]): void {
-    if (this.cut && items.some((item) => this.isCut(item))) this.cut = null;
+    if (this.taken && items.some((item) => this.isCut(item))) this.taken = null;
   }
 
   private paste(): void {
-    const { cut } = this;
-    if (!cut || this.changing) return;
-    this.cut = null;
+    const { taken } = this;
+    if (!taken || this.changing) return;
+    if (taken.copy) return this.pasteCopies(taken.items);
+    this.taken = null;
     void this.change(
-      cut.items.map((item, position) => ({ ...item, position })),
+      taken.items.map((item, position) => ({ ...item, position })),
       ({ position }) => api.paste(this.number(), position),
       (what) => t("files.moved", { what }),
       (done) => done.map((changed) => changed.name),
     );
+  }
+
+  private pasteCopies(items: { name: string }[]): void {
+    this.copied = 0;
+    this.stopped = false;
+    let finished = 0;
+    const watch = setInterval(() => {
+      void api.copied().then((bytes) => {
+        if (this.copied === null) return;
+        this.copied = finished + bytes;
+        this.renderNote();
+      });
+    }, 400);
+    const work = async (position: number) => {
+      if (this.stopped) throw { code: "cancelled", detail: "" } satisfies api.Failure;
+      try {
+        return await api.paste(this.number(), position);
+      } finally {
+        finished += await api.copied();
+      }
+    };
+    this.renderNote();
+    void this.change(
+      items.map((item, position) => ({ ...item, position })),
+      ({ position }) => work(position),
+      (what) => t("files.copy.made", { what }),
+      (done) => done.map((changed) => changed.name),
+    ).finally(() => {
+      clearInterval(watch);
+      this.copied = null;
+      this.renderNote();
+    });
   }
 
   /** The dragged entry takes the other chosen ones with it. */
@@ -612,14 +650,15 @@ export class Files {
     if (items.length === 0) {
       return [
         { label: t("files.newFolder"), key: "Ctrl+Shift+N", run: () => void this.askForFolder() },
-        { label: t("files.paste"), key: "Ctrl+V", run: () => this.paste(), disabled: !this.cut },
+        { label: t("files.paste"), key: "Ctrl+V", run: () => this.paste(), disabled: !this.taken },
       ];
     }
     const disabled = items.every((item) => item.entry.locked);
     const rename = { label: t("files.rename"), key: "F2", run: () => void this.askForName(), disabled };
     return [
       ...(items.length === 1 ? [rename] : []),
-      { label: t("files.cut"), key: "Ctrl+X", run: () => this.cutChosen(), disabled },
+      { label: t("files.cut"), key: "Ctrl+X", run: () => this.takeChosen(false), disabled },
+      { label: t("files.copy"), key: "Ctrl+C", run: () => this.takeChosen(true) },
       { label: t("files.discard"), key: t("files.key.delete"), run: () => void this.askToDiscard(), disabled },
     ];
   }
@@ -1053,7 +1092,7 @@ export class Files {
   }
 
   private isCut(item: Item): boolean {
-    return this.cut !== null && this.listing !== null && this.cut.folder === keyOf(this.listing.folder) && this.cut.items.some(({ key }) => key === item.key);
+    return this.taken !== null && !this.taken.copy && this.listing !== null && this.taken.folder === keyOf(this.listing.folder) && this.taken.items.some(({ key }) => key === item.key);
   }
 
   private renderDetail(): void {
@@ -1122,6 +1161,20 @@ export class Files {
 
   private renderNote(): void {
     const { note, legend } = this.ui;
+    if (this.copied !== null) {
+      note.classList.remove("error");
+      // The button must stay the same one, or it would lose clicks and the focus.
+      const old = note.querySelector(".copying");
+      const text = t("files.copying", { size: formatSize(this.copied) });
+      if (old) return void (old.textContent = text);
+      const stop = el("button", "", t("files.copy.stop"));
+      stop.type = "button";
+      stop.onclick = () => {
+        this.stopped = true;
+        void api.stopCopy();
+      };
+      return note.replaceChildren(el("span", "copying", text), " ", stop);
+    }
     note.textContent = this.waiting ? t(`files.${this.waiting}`) : ([this.news?.(), this.error?.()].filter(Boolean).join(" ") || this.counts());
     const undo = this.newsUndo;
     if (undo !== null && !this.waiting) {
@@ -1146,7 +1199,7 @@ export class Files {
       return parts.join(" · ");
     }
     const parts = [this.chosenText() || itemsText(this.items.length - hidden.length)];
-    if (this.cut) parts.push(t("files.cut.waiting", { what: this.cutText(this.cut.items) }));
+    if (this.taken) parts.push(t(this.taken.copy ? "files.copy.waiting" : "files.cut.waiting", { what: this.takenText(this.taken.items) }));
     if (hidden.length > 0) parts.push(t("files.hiddenCount", { count: hidden.length }));
     return parts.join(" · ");
   }

@@ -158,7 +158,10 @@ export interface Change {
 export const createFolder = (listing: number, name: string) => invoke<Changed>("create_folder", { listing, name });
 export const rename = (listing: number, item: number, name: string) =>
   invoke<Changed>("rename", { listing, item, name });
-export const cut = (listing: number, items: number[]) => invoke<null>("cut", { listing, items });
+export const take = (listing: number, items: number[], copy: boolean) => invoke<null>("take", { listing, items, copy });
+/** How many bytes the running copy has. */
+export const copied = () => invoke<number>("copied");
+export const stopCopy = () => invoke<null>("stop_copy");
 export const paste = (listing: number, position: number) => invoke<Changed>("paste", { listing, position });
 export const putInto = (listing: number, item: number, into: number) =>
   invoke<Changed>("put_into", { listing, item, into });

@@ -219,6 +219,21 @@ impl Rules {
         self.mounts.iter().any(|mount| folder.starts_with(mount))
     }
 
+    /// Whether this entry may be copied, with everything in it. Copies of keys
+    /// would lie around where nobody protects them.
+    pub(crate) fn check_original(&self, place: &Place) -> Result<(), Failure> {
+        let path = place.relative();
+        self.check_inside(&path)?;
+        if self.mounts.iter().any(|mount| mount.starts_with(&path)) {
+            return Err(Failure::Mounted);
+        }
+        let path = lowercase(&path);
+        if self.closed.iter().any(|closed| closed.starts_with(&path)) {
+            return Err(PathError::Protected.into());
+        }
+        Ok(())
+    }
+
     /// Whether this entry may leave its place, with everything in it.
     pub(crate) fn check_entry(&self, place: &Place) -> Result<(), Failure> {
         let path = place.relative();

@@ -233,6 +233,7 @@ pub fn history(actions: &[Action], changes: &[Change]) -> String {
         let kind = match &change.kind {
             ChangeKind::Create => "new folder",
             ChangeKind::Move(_) => "move",
+            ChangeKind::Copy(_) => "copy",
             ChangeKind::Trash => "trash",
             ChangeKind::Restore => "restore",
         };
@@ -242,7 +243,9 @@ pub fn history(actions: &[Action], changes: &[Change]) -> String {
             ""
         };
         let to = match &change.kind {
-            ChangeKind::Move(to) => format!(" -> {}", printable(to.as_os_str())),
+            ChangeKind::Move(to) | ChangeKind::Copy(to) => {
+                format!(" -> {}", printable(to.as_os_str()))
+            }
             _ => String::new(),
         };
         let _ = writeln!(
@@ -275,6 +278,9 @@ fn failure(failure: &Failure) -> String {
         Failure::IntoItself => "a folder cannot move into itself",
         Failure::NotEmpty => "the folder is not empty any more",
         Failure::Mounted => "another disk or a network folder is there",
+        Failure::NoSpace => "there is not enough space on the disk",
+        Failure::Cancelled => "it was stopped",
+        Failure::SpecialFile => "sockets, pipes and devices cannot be copied",
         Failure::Journal(_) => "nothing was moved, because the history cannot be used",
         Failure::NotRecorded(_) => {
             "the files were moved, but the result could not be recorded; \

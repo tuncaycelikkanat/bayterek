@@ -74,6 +74,22 @@ impl Home {
         })
     }
 
+    fn copy(&self, path: &str, folder: &str) -> Result<(i64, OsString), Failure> {
+        self.copy_with(path, folder, |_| true)
+    }
+
+    fn copy_with(
+        &self,
+        path: &str,
+        folder: &str,
+        mut progress: impl FnMut(u64) -> bool,
+    ) -> Result<(i64, OsString), Failure> {
+        let to = names(folder);
+        seen(path, &self.identity(path), |seen| {
+            self.store().copy_into(seen, &to, &mut progress)
+        })
+    }
+
     fn create(&self, folder: &str, name: &str) -> Result<i64, Failure> {
         self.store().create_folder(&names(folder), name)
     }
@@ -553,4 +569,140 @@ fn another_filesystem_is_refused_and_recorded() {
     };
     assert_eq!(home.store().discard(seen), Err(Failure::Mounted));
     assert_eq!(home.last().state, ActionState::Failed(Failure::Mounted));
+}
+
+#[test]
+fn a_copy_has_everything_and_can_be_undone() {
+    let home = Home::new("copy");
+    symlink("nowhere", home.at("a/link")).unwrap();
+    fs::set_permissions(home.at("a/sub/file"), fs::Permissions::from_mode(0o4751)).unwrap();
+    let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::new(1000, 5);
+    fs::File::open(home.at("a/sub"))
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    let before = home.tree();
+
+    let mut bytes = 0;
+    let (id, name) = home
+        .copy_with("a", "b", |more| {
+            bytes += more;
+            true
+        })
+        .unwrap();
+    assert_eq!((name.to_str(), bytes), (Some("a"), 7));
+    assert_eq!(fs::read(home.at("b/a/sub/file")).unwrap(), b"content");
+    assert_eq!(
+        fs::read_link(home.at("b/a/link")).unwrap(),
+        Path::new("nowhere")
+    );
+    let metadata = fs::metadata(home.at("b/a/sub/file")).unwrap();
+    assert_eq!(metadata.mode() & 0o7777, 0o751);
+    let metadata = fs::metadata(home.at("b/a/sub")).unwrap();
+    assert_eq!(metadata.modified().unwrap(), time);
+    assert_eq!(home.last().path, home.at("a"));
+
+    // The copy does not share its contents with the original.
+    fs::write(home.at("b/a/sub/file"), "other").unwrap();
+    assert_eq!(fs::read(home.at("a/sub/file")).unwrap(), b"content");
+    home.store().undo(id).unwrap();
+    assert_eq!(home.tree(), before);
+    assert_eq!(home.trashed(), [1, 1]);
+}
+
+#[test]
+fn a_copy_never_replaces_anything() {
+    let home = Home::new("copy-names");
+    for expected in ["note (2)", "note (3)"] {
+        assert_eq!(home.copy("note", "").unwrap().1, expected);
+    }
+    assert_eq!(home.copy("a", "").unwrap().1, "a (2)");
+    fs::write(home.at("b/note"), "other").unwrap();
+    assert_eq!(home.copy("note", "b").unwrap().1, "note (2)");
+    assert_eq!(fs::read(home.at("b/note")).unwrap(), b"other");
+}
+
+#[test]
+fn a_stopped_copy_goes_to_the_trash() {
+    let home = Home::new("copy-stop");
+    let mut calls = 0;
+    let result = home.copy_with("a", "b", |_| {
+        calls += 1;
+        calls < 3
+    });
+    assert_eq!(result, Err(Failure::Cancelled));
+    assert_eq!(home.tree(), TREE);
+    assert_eq!(home.trashed(), [1, 1]);
+    let changes = home.store().changes().unwrap();
+    let states: Vec<_> = changes.iter().map(|change| &change.state).collect();
+    assert_eq!(
+        states,
+        [&ActionState::Failed(Failure::Cancelled), &ActionState::Done]
+    );
+}
+
+#[test]
+fn some_copies_are_refused() {
+    let home = Home::new("copy-refused");
+    let protected = Failure::Path(PathError::Protected);
+    fs::create_dir_all(home.at(".ssh")).unwrap();
+    fs::create_dir_all(home.at("a/b")).unwrap();
+    fs::write(home.at(".ssh/id"), "key").unwrap();
+    for (path, folder, failure) in [
+        (".ssh", "b", &protected),
+        (".ssh/id", "b", &protected),
+        ("note", ".ssh", &protected),
+        (".local", "b", &protected),
+        ("a", "a", &Failure::IntoItself),
+        ("a", "a/b", &Failure::IntoItself),
+    ] {
+        assert_eq!(home.copy(path, folder).as_ref(), Err(failure), "{path}");
+        assert_eq!(home.last().state, ActionState::Failed(failure.clone()));
+    }
+    let _socket = UnixListener::bind(home.at("a/socket")).unwrap();
+    assert_eq!(home.copy("a", "b"), Err(Failure::SpecialFile));
+    assert_eq!(fs::read_dir(home.at("b")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_file_that_changes_during_the_copy_is_refused() {
+    let home = Home::new("copy-changed");
+    let result = home.copy_with("note", "b", |bytes| {
+        if bytes == 0 {
+            fs::write(home.at("note"), "longer than before").unwrap();
+        }
+        true
+    });
+    assert_eq!(result, Err(Failure::Changed));
+    assert_eq!(fs::read_dir(home.at("b")).unwrap().count(), 0);
+}
+
+#[test]
+fn an_interrupted_copy_is_settled() {
+    let home = Home::new("copy-interrupted");
+    let (id, _) = home.copy("a", "b").unwrap();
+    home.sql("UPDATE changes SET state = 'pending'");
+    assert_eq!(home.last().state, ActionState::Done);
+
+    let part = format!("b/.bayterek-copy-{id}");
+    fs::rename(home.at("b/a"), home.at(&part)).unwrap();
+    home.sql("UPDATE changes SET state = 'pending'");
+    let changes = home.store().changes().unwrap();
+    assert_eq!(changes[0].state, ActionState::Failed(Failure::Interrupted));
+    assert_eq!(changes[1].path, home.at(&part));
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn holes_in_files_stay_holes() {
+    let home = Home::new("copy-holes");
+    let mib = 1024 * 1024;
+    let mut content = vec![0; 5 * mib];
+    content[3 * mib + 10] = 1;
+    fs::write(home.at("a/image"), &content).unwrap();
+    home.copy("a/image", "b").unwrap();
+    assert!(fs::read(home.at("b/image")).unwrap() == content);
+    // Filesystems without holes, or with shared data, are fine, too.
+    let used = |path| fs::metadata(home.at(path)).unwrap().blocks();
+    assert!(used("b/image") <= used("a/image"));
 }

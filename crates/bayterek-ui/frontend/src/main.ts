@@ -104,31 +104,32 @@ async function loadScan(): Promise<void> {
 
 const scan = () => run("scan.running", loadScan);
 
-async function moveToTrash(number: number, item: number, name: string): Promise<void> {
-  await run("trash.running", async () => {
+/** Moves files, then scans again. Shows the result of both if both matter. */
+async function change(busy: Key, move: () => Promise<unknown>, success: () => string): Promise<void> {
+  await run(busy, async () => {
+    let result = { error: false, text: success };
     try {
-      await api.trash(number, item);
-      state.message = { error: false, text: () => t("trash.done", { name }) };
-    } finally {
-      // Whatever happened, the old list is no longer right.
-      state.history = null;
-      await loadScan();
+      await move();
+    } catch (error) {
+      result = { error: true, text: () => failureText(error) };
     }
+    // Whatever happened, the old lists are no longer right.
+    state.history = null;
+    try {
+      await loadScan();
+    } catch (error) {
+      const { text } = result;
+      result = { error: true, text: () => `${text()}\n${failureText(error)}` };
+    }
+    state.message = result;
   });
 }
 
-async function restore(action: api.Action): Promise<void> {
-  await run("restore.running", async () => {
-    try {
-      await api.restore(action.id);
-      const path = visible(action.path);
-      state.message = { error: false, text: () => t("restore.done", { path }) };
-    } finally {
-      state.history = null;
-      await loadScan();
-    }
-  });
-}
+const moveToTrash = (number: number, item: number, name: string) =>
+  change("trash.running", () => api.trash(number, item), () => t("trash.done", { name }));
+
+const restore = (action: api.Action) =>
+  change("restore.running", () => api.restore(action.id), () => t("restore.done", { path: visible(action.path) }));
 
 function askToTrash(number: number, item: number, leftover: api.Leftover): void {
   ui.confirmBody.replaceChildren(

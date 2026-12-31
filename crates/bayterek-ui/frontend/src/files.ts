@@ -69,6 +69,7 @@ export class Files {
   private changing = false;
   /** The entries that wait to be moved or copied. */
   private taken: Taken | null = null;
+  private taking = 0;
   private drawing = 0;
   /** The picture contains words, too. */
   private sceneLanguage = "";
@@ -161,6 +162,7 @@ export class Files {
       explain: (names) => options.explain(names),
       showOutside: () => this.showOutside(),
       fail: (error) => this.fail(error),
+      speak: (text) => (ui.spoken.textContent = text),
       leave: () => ui.list.focus(),
     });
     // Downloads and other programs change folders, too.
@@ -288,6 +290,8 @@ export class Files {
     const only = (key: "ctrlKey" | "altKey") =>
       event[key] && !event.metaKey && !event.shiftKey && !(key === "ctrlKey" ? event.altKey : event.ctrlKey);
     const letter = event.key.toLowerCase();
+    // Marked text, for example a path in the properties.
+    if (event.ctrlKey && letter === "c" && !event.shiftKey && getSelection()?.isCollapsed === false) return false;
     if (only("altKey")) {
       if (event.key === "ArrowLeft") this.back();
       else if (event.key === "ArrowRight") this.forward();
@@ -427,7 +431,10 @@ export class Files {
     const item = this.folder.onlyItem();
     if (!item || !this.listing) return this.closePreview();
     const name = visible(item.entry.name);
-    if (!hasPicture(item.entry)) return this.preview.show(name, null, t("files.preview.none"));
+    if (!hasPicture(item.entry)) {
+      this.ui.spoken.textContent = `${name}, ${t("files.preview.none")}`;
+      return this.preview.show(name, null, t("files.preview.none"));
+    }
     const { items } = this.folder;
     const wanted = () => this.preview.isOpen && this.folder.items === items && this.folder.onlyItem() === item;
     this.preview.show(name, null, t("files.preview.waiting"));
@@ -504,7 +511,7 @@ export class Files {
   }
 
   private copyPath(): void {
-    if (!this.listing) return;
+    if (!this.listing || this.folder.chosen.size > 1) return;
     const work = api.pathOf(this.number(), this.folder.lead()?.index ?? null).then((path) => navigator.clipboard.writeText(path));
     this.act(work, () => t("files.copied"));
   }
@@ -731,9 +738,15 @@ export class Files {
     };
     // Until the answer comes, there is nothing to paste.
     this.taken = null;
+    this.renderList();
+    this.taking += 1;
+    const { taking } = this;
     const work = api.take(this.number(), items.map((item) => item.index), copy).then(() => {
+      // Only the last request counts.
+      if (taking !== this.taking) return;
       this.taken = taken;
       this.renderList();
+      this.details.render();
       this.renderNote();
     });
     this.act(work, () => t(copy ? "files.copy.done" : "files.cut.done", { what: whatText(taken.items) }));
@@ -741,7 +754,10 @@ export class Files {
 
   /** An entry with a new name or place is not the one that was cut. */
   private forgetCut(items: Item[]): void {
-    if (this.taken && items.some((item) => this.isCut(item))) this.taken = null;
+    if (this.taken && items.some((item) => this.isCut(item))) {
+      this.taken = null;
+      this.renderList();
+    }
   }
 
   private paste(into: Item | null = null): void {
@@ -768,6 +784,7 @@ export class Files {
     const watch = setInterval(() => void api.copied().then(show), 400);
     this.ui.progress.hidden = false;
     show(0);
+    this.ui.spoken.textContent = this.ui.copied.textContent;
     void this.change(() => api.paste(this.number(), into), (what) => t("files.copy.made", { what }), follow).finally(() => {
       clearInterval(watch);
       const hadFocus = document.activeElement === this.ui.stop;
@@ -990,7 +1007,7 @@ export class Files {
     this.renderNote();
     if (this.preview.isOpen) this.showPreview();
     this.ui.spoken.textContent = item
-      ? [visible(item.entry.name), t(`files.kind.${item.kind}`), sizeText(item.entry), this.chosenText()].filter(Boolean).join(", ")
+      ? [visible(item.entry.name), t(`files.kind.${item.kind}`), sizeText(item.entry)].filter(Boolean).join(", ")
       : "";
   }
 
@@ -1055,9 +1072,9 @@ export class Files {
     clearTimeout(this.drawing);
     const { items } = this.folder;
     this.drawing = setTimeout(() => {
-      if (this.folder.items !== items || this.traveling) return;
-      // Another picture would end the drag.
-      if (this.isDragging) this.drawSoon();
+      if (this.folder.items !== items) return;
+      // Another picture would end the drag, and a new folder has its own.
+      if (this.isDragging || this.traveling) this.drawSoon();
       else this.drawDrops("refresh");
     }, 180);
   }

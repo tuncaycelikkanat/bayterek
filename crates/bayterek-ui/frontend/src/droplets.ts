@@ -284,6 +284,7 @@ export class Droplets {
       }
     };
     const cancel = () => {
+      if (!this.drag) return;
       this.drag = null;
       this.giveUp();
     };
@@ -940,7 +941,8 @@ export class Droplets {
       if (shown.some((other, index) => index > position && Math.hypot(other.x - x, other.y - y) < other.radius)) return;
       const size = (radius * (node.center ? 0.62 : 0.85)) / 24;
       context.save();
-      context.globalAlpha = item.alpha * 0.85;
+      // The icon of a hidden entry must stay visible.
+      context.globalAlpha = item.alpha * (node.hidden ? 1.5 : 0.85);
       context.translate(x - 12 * size, y - 12 * size);
       context.scale(size, size);
       const { color } = item;
@@ -955,6 +957,9 @@ export class Droplets {
       context.globalAlpha = alpha;
       context.fillStyle = colors.text;
       context.font = `600 ${Math.round(clamp(radius * 0.6, 11, 18))}px system-ui, sans-serif`;
+      context.lineWidth = 3;
+      context.strokeStyle = css(colors.backdrop.center, 1, 0.6);
+      context.strokeText(node.label, x, y);
       context.fillText(node.label, x, y);
     }
     context.globalAlpha = 1;

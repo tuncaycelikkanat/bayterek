@@ -1,6 +1,6 @@
 // A context menu that works with the mouse and the keyboard.
 
-import { el } from "./dom.js";
+import { byId, el } from "./dom.js";
 
 export interface MenuItem {
   label: string;
@@ -70,7 +70,8 @@ export function showMenu(x: number, y: number, items: (MenuItem | null)[]): void
     window.removeEventListener("resize", closeMenu);
     const hadFocus = menu.contains(document.activeElement);
     menu.remove();
-    if (hadFocus && before instanceof HTMLElement) before.focus();
+    // The button that had the focus can be gone.
+    if (hadFocus) (before instanceof HTMLElement && before.isConnected ? before : byId("files-list")).focus();
   };
   document.body.append(menu);
   menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;

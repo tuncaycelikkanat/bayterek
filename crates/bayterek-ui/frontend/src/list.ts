@@ -32,7 +32,8 @@ export interface ListActions {
   drop(index: number, at: { x: number; y: number } | null): void;
 }
 
-const ROW_HEIGHT = 34;
+/** 34 pixels, or more with larger text. The rows have the same height in `style.css`. */
+const ROW_HEIGHT = Math.round((parseFloat(getComputedStyle(document.documentElement).fontSize) * 34) / 15);
 const EXTRA_ROWS = 6;
 const DOUBLE_CLICK = 450;
 

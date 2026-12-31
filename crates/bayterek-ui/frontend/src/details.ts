@@ -23,13 +23,15 @@ export interface DetailsOptions {
   /** Tells where a folder comes from, for the names that lead to it. */
   explain(folder: string[]): Child[];
   fail(error: unknown): void;
+  /** Tells something to screen readers. */
+  speak(text: string): void;
   /** The panel cannot keep the focus. */
   leave(): void;
 }
 
 export const canOpen = ({ entry }: Item) => entry.kind === "folder" || entry.kind === "file";
 
-const nameOf = (button: Element) => button.getAttribute("aria-label") ?? button.textContent;
+const nameOf = (button: Element) => (button as HTMLElement).dataset.name ?? button.getAttribute("aria-label") ?? button.textContent;
 
 const pair = (name: string, value: string, title?: string): Child[] => {
   const text = el("dd", "", value);
@@ -46,6 +48,8 @@ function bytesOf(items: readonly Item[]): number {
 export class Details {
   /** The space of folders of this listing. Null while it is calculated. */
   private sizes = new Map<string, api.Size | null>();
+  /** The number of the last calculation. Older ones do not count. */
+  private measuring = 0;
 
   constructor(
     private readonly element: HTMLElement,
@@ -202,16 +206,20 @@ export class Details {
     // No name is empty.
     const key = item?.key ?? "";
     const size = this.sizes.get(key);
-    if (size === null) return pair(t("files.space"), t("files.measuring"));
-    if (size) {
-      const files = size.files === 1 ? t("files.file") : t("files.files", { count: size.files.toLocaleString(language()) });
-      const text = { size: formatSize(size.bytes), files };
-      return pair(t("files.space"), t(size.isIncomplete ? "files.space.least" : "files.space.text", text));
-    }
-    const button = el("button", "small", t("files.measure"));
+    if (size) return pair(t("files.space"), this.spaceText(size));
+    const button = el("button", "small", t(size === null ? "files.measuring" : "files.measure"));
     button.type = "button";
-    button.onclick = () => this.measure(key, this.options.listing() ?? listing, item);
+    // It stays while it works, so it can keep the focus.
+    button.dataset.name = "measure";
+    if (size === null) button.setAttribute("aria-disabled", "true");
+    else button.onclick = () => this.measure(key, this.options.listing() ?? listing, item);
     return [el("dt", "", t("files.space")), el("dd", "", button)];
+  }
+
+  private spaceText(size: api.Size): string {
+    const files = size.files === 1 ? t("files.file") : t("files.files", { count: size.files.toLocaleString(language()) });
+    const text = { size: formatSize(size.bytes), files };
+    return t(size.isIncomplete ? "files.space.least" : "files.space.text", text);
   }
 
   private measure(key: string, listing: api.Listing, item: Item | undefined): void {
@@ -223,12 +231,15 @@ export class Details {
     for (const [other, size] of sizes) if (size === null) sizes.delete(other);
     sizes.set(key, null);
     this.render();
-    const isWaiting = () => this.sizes === sizes && sizes.get(key) === null;
+    this.measuring += 1;
+    const { measuring } = this;
+    const isWaiting = () => this.measuring === measuring && this.sizes === sizes && sizes.get(key) === null;
     api.measure(listing.listing, index ?? null).then(
       (size) => {
         if (!isWaiting()) return;
         sizes.set(key, size);
         this.render();
+        this.options.speak(this.spaceText(size));
       },
       (error: unknown) => {
         if (!isWaiting()) return;

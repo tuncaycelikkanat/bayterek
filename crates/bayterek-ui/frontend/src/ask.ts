@@ -61,7 +61,11 @@ export function ask(question: Question): Promise<string | null> {
       dialog.close();
     };
     no.onclick = () => dialog.close();
-    dialog.onclose = () => resolve(answer);
+    dialog.onclose = () => {
+      // The button that had the focus can be gone.
+      if (document.activeElement === document.body) byId("files-list").focus();
+      resolve(answer);
+    };
     dialog.showModal();
     if (question.value === undefined) no.focus();
     else {

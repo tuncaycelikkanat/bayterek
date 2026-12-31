@@ -164,6 +164,11 @@ pub enum Origin {
     KnownProgram {
         program: &'static str,
     },
+    /// The repositories have a package with this name that is not installed.
+    /// Nothing shows that it ever was.
+    Available {
+        package: String,
+    },
     /// Many programs use the directory together.
     Shared,
     /// The data of Bayterek itself.

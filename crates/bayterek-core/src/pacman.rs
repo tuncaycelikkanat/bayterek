@@ -35,6 +35,8 @@ pub struct PackageState {
     pub programs: Programs,
     /// Used only for [`Folder::origin`], never for leftovers.
     pub files: KnownFiles,
+    /// Packages in the repositories. Used like `files`, and may be empty.
+    pub available: BTreeSet<String>,
 }
 
 /// Scans the application directories under `home`. Only directories whose name
@@ -177,8 +179,16 @@ impl<'a> Rules<'a> {
             None => known::shared(place, name)
                 .or_else(|| self.state.files.origin(name))
                 .or_else(|| known::program(place, name))
+                .or_else(|| self.available(name))
                 .unwrap_or(Origin::Unknown),
         }
+    }
+
+    fn available(&self, name: &str) -> Option<Origin> {
+        let package = self.state.available.get(&name.to_lowercase())?;
+        Some(Origin::Available {
+            package: package.clone(),
+        })
     }
 
     /// Returns `None` if the entry has nothing to do with a removed package.

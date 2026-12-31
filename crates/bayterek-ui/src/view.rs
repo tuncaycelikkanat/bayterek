@@ -197,6 +197,7 @@ impl FolderView {
                 known = (*program).to_owned();
                 ("known", Some(&known), false, None)
             }
+            Origin::Available { package } => ("available", Some(package), false, None),
             Origin::Shared => ("shared", None, true, None),
             Origin::Bayterek => ("bayterek", None, true, None),
             Origin::Unknown => ("unknown", None, false, None),
@@ -416,6 +417,7 @@ mod tests {
             "origin.not-installed",
             "origin.plasma",
             "origin.known",
+            "origin.available",
             "origin.shared",
             "origin.bayterek",
             "origin.unknown",

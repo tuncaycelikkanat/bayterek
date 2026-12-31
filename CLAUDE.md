@@ -106,6 +106,10 @@ Kalıntı olmayan klasörlerin kaynağı yalnızca bilgi olarak gösterilir:
 
 - Ad eşleşmesi ipucudur, sahiplik kanıtı değildir; ekranda da böyle yazar.
 - Bu klasörlerde çöpe gönderme düğmesi çıkmaz. "Kaynağı bilinmiyor" silinebilir demek değildir.
+- Kaynak şu sırayla aranır: kurulu paket, program, kaldırılmış paket, ortak masaüstü klasörü, kurulu paketin dosyaları (menü kaydı, `/usr/lib` içindeki program, adı uyan paketin veri klasörü), kullanıcının menü kısayolu, bilinen klasörler tablosu, depodaki paket adı.
+- Paket dosyasında yalnızca adın geçmesi yetmez: ad birden çok pakette varsa veya klasörün sahibi başka adlı bir paketse kanıt sayılmaz.
+- Bilinen klasörler tablosuna (`known.rs`) yalnızca programın kaynak kodunda veya belgesinde görülen ad, kaynağıyla birlikte eklenir. Tablo programın kurulu olduğunu söylemez.
+- Depoda aynı adlı paket olması "kaldırılmış" demek değildir; ekranda da böyle yazar.
 - Kalıntıyı engellemek için kullanılan gevşek eşleşmeler (İndirilenler'deki bir dosya adı gibi) "program var" diye gösterilmez.
 
 Her öğede yol, kapladığı alan, kanıt, güven düzeyi ve içerik türü gösterilir:
@@ -169,3 +173,4 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Arama ve filtre
 - [x] Seçili öğenin bağlantı listesi ve 2D şeması
 - [x] Gerçek sistemde örneklerin elle doğrulanması
+- [x] Bilinmeyen klasörler için ek kaynak kanıtları

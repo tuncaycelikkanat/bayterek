@@ -17,6 +17,8 @@ impl Home {
         let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("cli-{test}-{}", std::process::id()));
         fs::create_dir_all(path.join("system/repo")).unwrap();
+        fs::write(path.join("pacman-list"), "pacman\n").unwrap();
+        fs::write(path.join("pacman.log"), "").unwrap();
         Self(path)
     }
 
@@ -83,7 +85,8 @@ fn lists_nothing_when_installed_apps_are_unknown() {
         assert_eq!(output.status.code(), Some(1), "{path}");
         assert!(output.stdout.is_empty(), "{path}");
         let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.contains("nothing was scanned"), "{error}");
+        assert!(error.contains("Flatpak scan is incomplete"), "{error}");
+        assert!(error.contains("pacman scan is incomplete"), "{error}");
     }
 }
 
@@ -121,4 +124,66 @@ fn lists_nothing_when_an_installation_cannot_be_read() {
     assert!(home.scan(FAKE_PATH).status.success());
     fs::remove_dir_all(home.0.join("system")).unwrap();
     assert_nothing_scanned(&home, "missing system installation");
+}
+
+#[test]
+fn lists_pacman_leftovers() {
+    let home = Home::new("pacman");
+    home.installed("");
+    // Removed in the future, so that the new files are older.
+    let log = "[2100-01-01T00:00:00+0000] [ALPM] removed gone-app (1-1)\n\
+               [2100-01-01T00:00:00+0000] [ALPM] removed replaced (1-1)\n\
+               [2100-01-01T00:00:00+0000] [ALPM] removed renamed (1-1)\n\
+               [2001-01-01T00:00:00+0000] [ALPM] removed used (1-1)\n";
+    fs::write(home.0.join("pacman.log"), log).unwrap();
+    fs::write(home.0.join("pacman-provided"), "replaced").unwrap();
+    fs::write(home.0.join("pacman-replaced"), "renamed<=2-1  x").unwrap();
+    for name in [
+        "renamed",
+        "gone-app",
+        "Gone-App",
+        "replaced",
+        "used",
+        "unrelated",
+    ] {
+        let directory = home.0.join(".config").join(name);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("settings"), "x").unwrap();
+    }
+
+    let output = home.scan(FAKE_PATH);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{text}");
+    let (listed, skipped) = text.split_once("Not listed as leftovers:").unwrap();
+    assert!(listed.contains(".config/gone-app\n"), "{text}");
+    assert!(listed.contains("Confidence: high"), "{text}");
+    assert!(listed.contains(".config/Gone-App\n"), "{text}");
+    assert!(listed.contains("Confidence: guess"), "{text}");
+    assert!(
+        skipped
+            .contains("replacement is installed (2):\n    .config/renamed\n    .config/replaced"),
+        "{text}"
+    );
+    assert!(
+        skipped.contains("Changed after the package was removed (1):\n    .config/used"),
+        "{text}"
+    );
+    assert!(!text.contains("unrelated"), "{text}");
+}
+
+#[test]
+fn pacman_problem_keeps_flatpak_results() {
+    let home = Home::new("one-source");
+    home.launch("org.example.Gone");
+    home.installed("");
+    fs::remove_file(home.0.join("pacman.log")).unwrap();
+
+    let output = home.scan(FAKE_PATH);
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("org.example.Gone"), "{text}");
+    assert!(!text.contains("pacman leftovers"), "{text}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("pacman scan is incomplete"), "{error}");
+    assert!(!error.contains("Flatpak scan is incomplete"), "{error}");
 }

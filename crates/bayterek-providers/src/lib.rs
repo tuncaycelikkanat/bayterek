@@ -1,10 +1,14 @@
 //! Installed package sources for Bayterek.
 
+mod command;
 mod flatpak;
+mod pacman;
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 pub use flatpak::Flatpak;
+pub use pacman::{Pacman, RemovedPackages};
 
 /// A source that knows which packages are installed right now.
 pub trait PackageProvider {
@@ -23,4 +27,6 @@ pub enum ProviderError {
     CommandFailed { command: String, detail: String },
     /// The command succeeded but printed something we do not understand.
     UnexpectedOutput { command: String, line: String },
+    /// A file that the package manager writes could not be read.
+    FileUnreadable { path: PathBuf, detail: String },
 }

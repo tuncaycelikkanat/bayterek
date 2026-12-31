@@ -6,6 +6,7 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::model::{Contents, Usage};
 
@@ -17,28 +18,43 @@ pub(crate) struct Tree {
     pub top_dirs: HashSet<OsString>,
     /// Names of all entries other than directories.
     pub file_names: HashSet<OsString>,
+    /// Latest modification time of all entries other than directories.
+    pub newest_file: Option<SystemTime>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ContentKind {
+    Cache,
+    Config,
+    UserData,
 }
 
 /// Fails only if the root itself cannot be read. Problems deeper in the tree
 /// are recorded in [`Contents::incomplete`].
-pub(crate) fn read_tree(root: &Path) -> io::Result<Tree> {
+///
+/// `kind_of` maps the name of each entry directly inside the root to its kind.
+pub(crate) fn read_tree(
+    root: &Path,
+    root_kind: ContentKind,
+    kind_of: impl Fn(&OsStr) -> ContentKind,
+) -> io::Result<Tree> {
     let root_metadata = fs::symlink_metadata(root)?;
     let mut walk = Walk {
         device: root_metadata.dev(),
         hard_links: HashSet::new(),
         incomplete: false,
         file_names: HashSet::new(),
+        newest_file: None,
     };
     let mut contents = Contents::default();
     let mut top_dirs = HashSet::new();
-    // The root directory's own blocks belong to no kind in particular.
-    contents.user_data.bytes = root_metadata.blocks() * BLOCK_SIZE;
+    usage_for(&mut contents, root_kind).bytes = root_metadata.blocks() * BLOCK_SIZE;
 
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let metadata = entry.metadata()?;
         let name = entry.file_name();
-        let usage = usage_for(&mut contents, &name);
+        let usage = usage_for(&mut contents, kind_of(&name));
         walk.measure(entry.path(), &metadata, usage);
         if metadata.is_dir() {
             top_dirs.insert(name);
@@ -50,15 +66,15 @@ pub(crate) fn read_tree(root: &Path) -> io::Result<Tree> {
         contents,
         top_dirs,
         file_names: walk.file_names,
+        newest_file: walk.newest_file,
     })
 }
 
-fn usage_for<'a>(contents: &'a mut Contents, name: &OsStr) -> &'a mut Usage {
-    match name.to_str() {
-        // `.ld.so` is the dynamic linker cache that Flatpak generates.
-        Some("cache" | ".ld.so") => &mut contents.cache,
-        Some("config") => &mut contents.config,
-        _ => &mut contents.user_data,
+fn usage_for(contents: &mut Contents, kind: ContentKind) -> &mut Usage {
+    match kind {
+        ContentKind::Cache => &mut contents.cache,
+        ContentKind::Config => &mut contents.config,
+        ContentKind::UserData => &mut contents.user_data,
     }
 }
 
@@ -67,6 +83,7 @@ struct Walk {
     hard_links: HashSet<u64>,
     incomplete: bool,
     file_names: HashSet<OsString>,
+    newest_file: Option<SystemTime>,
 }
 
 impl Walk {
@@ -107,6 +124,10 @@ impl Walk {
         }
         if let Some(name) = path.file_name() {
             self.file_names.insert(name.to_owned());
+        }
+        match metadata.modified() {
+            Ok(time) => self.newest_file = self.newest_file.max(Some(time)),
+            Err(_) => self.incomplete = true,
         }
         if !metadata.is_symlink() {
             usage.files += 1;

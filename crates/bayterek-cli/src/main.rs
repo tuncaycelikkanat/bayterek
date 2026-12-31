@@ -2,16 +2,13 @@
 
 mod privilege;
 mod report;
+mod scan;
 
 use std::io::{self, ErrorKind, Write};
-use std::path::PathBuf;
 use std::process::ExitCode;
 
-use bayterek_core::scan_flatpak;
-use bayterek_providers::{Flatpak, PackageProvider};
-
 const USAGE: &str = "\
-Usage: bayterek scan       List leftovers of removed Flatpak apps (read-only)
+Usage: bayterek scan       List leftovers of removed programs (read-only)
        bayterek --version  Print the version";
 const EXIT_USAGE: u8 = 2;
 
@@ -24,7 +21,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let result = match args.as_slice() {
         [flag] if flag == "--version" => Ok(format!("bayterek {}\n", env!("CARGO_PKG_VERSION"))),
-        [command] if command == "scan" => scan(),
+        [command] if command == "scan" => return scan(),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(EXIT_USAGE);
@@ -40,17 +37,21 @@ fn main() -> ExitCode {
     }
 }
 
-fn scan() -> Result<String, String> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .ok_or("HOME is not set to an absolute path")?;
-    // Without a reliable list of installed apps there are no results at all.
-    let installed = Flatpak
-        .installed()
-        .map_err(|error| report::provider_error(&error))?;
-    let result = scan_flatpak(&home, &installed).map_err(|error| report::scan_error(&error))?;
-    Ok(report::scan_result(&result))
+/// Prints what is known even if a part of the scan failed.
+fn scan() -> ExitCode {
+    let (text, mut problems) = match scan::run() {
+        Ok(scan) => (scan.text, scan.problems),
+        Err(message) => (String::new(), vec![message]),
+    };
+    problems.extend(print(&text).err());
+    for problem in &problems {
+        eprintln!("bayterek: {problem}");
+    }
+    if problems.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 fn print(text: &str) -> Result<(), String> {

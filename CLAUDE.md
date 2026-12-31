@@ -134,7 +134,9 @@ Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir s
 - Dosya, masaüstünün varsayılan programıyla açılır (`gio`, kabuk yok). Açmadan hemen önce dosyanın listelenen dosya olduğu yeniden kontrol edilir.
 - Çalıştırılabilir, betik, `.desktop` ve kurulum dosyaları açılmaz; çalıştırma izni olan her dosya da böyle sayılır.
 - Resimler sayfada, sırayla çözülür; 24 MiB'den veya 60 megapikselden büyükler gösterilmez. Diske küçük resim yazılmaz.
-- Damlaların yeri sıralamaya bağlı değildir; gizli dosyalar en sona eklenir.
+- Damlaların yeri sıralamaya bağlı değildir; gizli dosyalar en sona eklenir. Hepsi sığmazsa listede (aramada, sıralamada) önce gelenler damla alır.
+- Boşluk tuşu resmi büyük gösterir. Klasörün kapladığı alan yalnızca istenince hesaplanır; bağlar ve bağlama noktaları sayılmaz.
+- Pencere öndeyken klasörün değişme zamanına birkaç saniyede bir bakılır; değiştiyse yeniden okunur.
 - Özelliklerde, taranan klasörlerin kaynağı "Nereden geldi?" başlığıyla gösterilir. Gezginde kalıntı rozeti veya çöp önerisi yoktur; yalnızca Temizlik sekmesine bağlantı verilir.
 - Ortadaki damla bulunulan klasördür, çevresindekiler içindekilerdir. Damlanın boyutu dosyada boyutu, klasörde öğe sayısını; rengi dosya türünü gösterir. Gizli dosyalar daha saydamdır.
 - Graph adların okunacağı kadar, en çok 150 öğe gösterir; kalanı "+N" damlasında toplanır. Listede her zaman hepsi bulunur.
@@ -144,8 +146,9 @@ Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir s
 - Gezginin koruma kuralları `place.rs`, günlüğü `changes` tablosundadır; temizliğin `protected.rs` kuralları ve `actions` tablosu ayrıdır.
 - Anahtarlar, parola depoları, çöp, kurulu Flatpak'lar ve Bayterek'in kendi dosyaları değiştirilmez, içlerine bir şey konmaz. Bunları içeren klasörler, `~/.config` gibi ortak klasörler, `user-dirs.dirs` klasörleri ve bağlama noktaları taşınmaz.
 - Başka dosya sistemine taşıma başarısız sayılır. Kopyalayıp silmeye geçilmez.
-- Kopya, bitene kadar `.bayterek-copy-<no>` adıyla durur; ancak tamamlanınca asıl adını alır. Ad doluysa `ad (2).uzantı` olur. Yarım kalan kopya çöpe gönderilir. Anahtarlar ve parola depoları kopyalanmaz.
+- Kopya, bitene kadar `.bayterek-copy-<no>` adıyla durur; ancak tamamlanınca asıl adını alır. Ad doluysa `ad (2).uzantı` olur. Yarım kalan kopya çöpe gönderilir. Anahtarlar, parola depoları ve parolaları içeren program klasörleri (`.mozilla`, `.thunderbird`, `.aws`, `.kube`) kopyalanmaz.
 - Birden çok öğeyle yapılan işlem tek adımda geri alınır; her öğenin sonucu günlüğe ayrı yazılır.
+- Birden çok öğeyi değiştiren komut hepsini tek seferde adlandırır; program işe başlamadan önce hepsini belirler.
 - Basılı tutulan tuş işlemi yinelemez. Aramanın gizlediği seçili öğelere işlem uygulanmaz.
 - Yarıda kalan işlem sonraki açılışta sonuçlandırılır; anlaşılamayan kayıt temizliği durdurmaz.
 - Yeni klasörü geri almak, klasör boşsa onu çöpe gönderir.

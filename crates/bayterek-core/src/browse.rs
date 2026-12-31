@@ -3,7 +3,7 @@
 //! Every folder on the way is opened below the one before it, so a symbolic
 //! link that appears in between is not followed either.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -20,6 +20,8 @@ use crate::model::{Identity, ScanError};
 pub const MAX_COUNT: u64 = 1000;
 /// Counting stops after so many entries of all folders together.
 const MAX_COUNTED: u64 = 200_000;
+/// Every level needs an open folder, and a process cannot have many.
+const MAX_DEPTH: usize = 200;
 const MOUNT_TABLE: &str = "/proc/self/mountinfo";
 const FOLDER: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -56,6 +58,105 @@ pub struct Entry {
 pub fn list_folder(home: &Path, components: &[OsString]) -> Result<Vec<Entry>, ScanError> {
     let mounts = read_mount_points().map_err(|error| ScanError::Io(MOUNT_TABLE.into(), error))?;
     list_with_mounts(home, components, &mounts)
+}
+
+/// How much space a folder takes on the disk, with everything in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Size {
+    pub bytes: u64,
+    /// Everything but folders.
+    pub files: u64,
+    pub folders: u64,
+    /// Something could not be read, or is on another filesystem.
+    pub is_incomplete: bool,
+}
+
+/// Follows no links and looks at no other filesystem. Stops with the size so
+/// far as soon as `keep_going` returns false.
+pub fn measure(
+    home: &Path,
+    components: &[OsString],
+    keep_going: &dyn Fn() -> bool,
+) -> Result<Size, ScanError> {
+    let mounts = read_mount_points().map_err(|error| ScanError::Io(MOUNT_TABLE.into(), error))?;
+    let (path, folder) = open_folder(home, components, &mounts)?;
+    let stat =
+        rustix::fs::fstat(&folder).map_err(|error| ScanError::Io(path.clone(), error.into()))?;
+    let mut size = Size {
+        bytes: space(&stat),
+        ..Size::default()
+    };
+    let mut meter = Meter {
+        mounts: &mounts,
+        device: stat.st_dev,
+        links: HashSet::new(),
+        keep_going,
+    };
+    meter.add(&folder, &path, &mut size, 0);
+    Ok(size)
+}
+
+struct Meter<'a> {
+    mounts: &'a BTreeSet<PathBuf>,
+    device: u64,
+    /// Files with several names, to count their space only once.
+    links: HashSet<u64>,
+    keep_going: &'a dyn Fn() -> bool,
+}
+
+impl Meter<'_> {
+    fn add(&mut self, folder: &OwnedFd, path: &Path, size: &mut Size, depth: usize) {
+        let Ok(names) = names(folder) else {
+            size.is_incomplete = true;
+            return;
+        };
+        for name in names {
+            if !(self.keep_going)() {
+                size.is_incomplete = true;
+                return;
+            }
+            let Ok(name) = name else {
+                size.is_incomplete = true;
+                return;
+            };
+            let path = path.join(&name);
+            let stat = if self.mounts.contains(&path) {
+                None
+            } else {
+                rustix::fs::statat(folder, &name, AtFlags::SYMLINK_NOFOLLOW).ok()
+            };
+            let Some(stat) = stat.filter(|stat| stat.st_dev == self.device) else {
+                size.is_incomplete = true;
+                continue;
+            };
+            let is_folder = FileType::from_raw_mode(stat.st_mode) == FileType::Directory;
+            if is_folder || stat.st_nlink == 1 || self.links.insert(stat.st_ino) {
+                size.bytes += space(&stat);
+            }
+            if !is_folder {
+                size.files += 1;
+                continue;
+            }
+            size.folders += 1;
+            match rustix::fs::openat(folder, &name, FOLDER, Mode::empty()) {
+                Ok(inner) if depth < MAX_DEPTH => self.add(&inner, &path, size, depth + 1),
+                _ => size.is_incomplete = true,
+            }
+        }
+    }
+}
+
+fn space(stat: &Stat) -> u64 {
+    u64::try_from(stat.st_blocks).unwrap_or(0) * 512
+}
+
+/// When the contents of a folder changed last, in seconds and nanoseconds. This
+/// is much cheaper than reading it again.
+pub fn folder_time(home: &Path, components: &[OsString]) -> Result<(i64, i64), ScanError> {
+    let mounts = read_mount_points().map_err(|error| ScanError::Io(MOUNT_TABLE.into(), error))?;
+    let (path, folder) = open_folder(home, components, &mounts)?;
+    let stat = rustix::fs::fstat(&folder).map_err(|error| ScanError::Io(path, error.into()))?;
+    Ok((stat.st_mtime as i64, stat.st_mtime_nsec as i64))
 }
 
 fn list_with_mounts(
@@ -321,6 +422,34 @@ mod tests {
                 "{result:?}"
             );
         }
+    }
+
+    #[test]
+    fn measures_without_following_links() {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .canonicalize()
+            .unwrap()
+            .join(format!("core-measure-{}", std::process::id()));
+        fs::create_dir_all(home.join("a/b")).unwrap();
+        fs::create_dir_all(home.join("other")).unwrap();
+        fs::write(home.join("other/large"), vec![1; 1 << 20]).unwrap();
+        fs::write(home.join("a/b/file"), vec![1; 100 << 10]).unwrap();
+        fs::hard_link(home.join("a/b/file"), home.join("a/again")).unwrap();
+        std::os::unix::fs::symlink("../other", home.join("a/link")).unwrap();
+        let folder = ["a".into()];
+
+        let size = measure(&home, &folder, &|| true);
+        let stopped = measure(&home, &folder, &|| false);
+        let through_link = measure(&home, &["a".into(), "link".into()], &|| true);
+        fs::remove_dir_all(&home).unwrap();
+
+        let size = size.unwrap();
+        assert_eq!((size.files, size.folders), (3, 1));
+        assert!((100 << 10..200 << 10).contains(&size.bytes), "{size:?}");
+        assert!(!size.is_incomplete);
+        assert!(stopped.unwrap().is_incomplete);
+        assert!(through_link.is_err());
     }
 
     #[test]

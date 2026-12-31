@@ -864,3 +864,75 @@ fn a_table_of_a_development_version_is_replaced() {
         fs::remove_file(home.at("b/note")).unwrap();
     }
 }
+
+#[test]
+fn a_copy_misses_nothing_that_moves_inside() {
+    let home = Home::new("copy-inner-move");
+    for name in ["one", "two"] {
+        fs::create_dir_all(home.at("a/x").join(name)).unwrap();
+        fs::write(home.at("a/x").join(name).join("file"), "text").unwrap();
+    }
+    let mut files = 0;
+    let result = home.copy_with("a", "b", |bytes| {
+        files += u32::from(bytes > 0);
+        // After the first file of `x`, the other one moves to the folder that is done.
+        for (from, to) in [("one", "two"), ("two", "one")] {
+            let done = fs::read_dir(home.at("b"))
+                .unwrap()
+                .flatten()
+                .any(|part| part.path().join("x").join(to).join("file").exists());
+            let other = home.at("a/x").join(from).join("file");
+            if bytes > 0 && done && other.exists() && !home.at("a/moved").exists() {
+                fs::rename(other, home.at("a/x").join(to).join("late")).unwrap();
+                fs::write(home.at("a/moved"), "").unwrap();
+                break;
+            }
+        }
+        true
+    });
+    assert_eq!(result, Err(Failure::Changed));
+}
+
+#[test]
+fn a_link_without_a_record_is_found() {
+    let home = Home::new("copy-link-no-mark");
+    let (id, _) = home.copy("note", "b").unwrap();
+    fs::remove_file(home.at("b/note")).unwrap();
+    symlink("x", home.at(&format!("b/.bayterek-copy-{id}"))).unwrap();
+    home.sql("UPDATE changes SET state = 'pending', inode = 0, type = 0, born = 0");
+    drop(home.store());
+    assert_eq!(home.tree(), TREE);
+}
+
+#[test]
+fn a_pipe_instead_of_the_list_of_folders_does_not_block() {
+    let home = Home::new("user-dirs-pipe");
+    fs::create_dir_all(home.at(".config")).unwrap();
+    let path = home.at(".config/user-dirs.dirs");
+    rustix::fs::mkfifoat(rustix::fs::CWD, path, 0o600.into()).unwrap();
+    assert!(bayterek_safety::user_folders(&home.0).is_err());
+    assert!(home.rename("note", "x").is_err());
+    assert!(home.at("note").exists());
+}
+
+#[test]
+fn folders_with_logins_are_not_copied() {
+    let home = Home::new("copy-secrets");
+    fs::create_dir_all(home.at(".mozilla/firefox/x")).unwrap();
+    for path in [".mozilla", ".mozilla/firefox/x"] {
+        let result = home.copy(path, "b");
+        assert_eq!(result, Err(Failure::Path(PathError::Protected)), "{path}");
+    }
+}
+
+#[test]
+fn a_short_use_by_another_process_is_waited_for() {
+    let home = Home::new("wait-for-lock");
+    let store = home.store();
+    std::thread::scope(|scope| {
+        scope.spawn(|| home.rename("note", "x").unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(store);
+    });
+    assert!(home.at("x").exists());
+}

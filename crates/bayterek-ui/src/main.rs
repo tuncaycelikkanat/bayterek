@@ -14,10 +14,11 @@ use tauri::ipc::Response;
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
 use bayterek_app::App;
-use browser::{Browser, Purpose, Step};
+use browser::{Browser, Purpose, Step, Target};
 use session::Session;
 use view::{
     ActionView, ChangeView, ChangedView, ChangesView, ErrorView, FailedView, ListingView, ScanView,
+    SizeView,
 };
 
 const WIDTH: f64 = 1280.0;
@@ -192,8 +193,12 @@ fn stop_copy(browser: State<'_, Arc<Browser>>) {
 }
 
 #[tauri::command]
-async fn paste(browser: State<'_, Arc<Browser>>, listing: u32) -> Result<ChangesView, ErrorView> {
-    browse(&browser, move |browser| browser.paste(listing)).await
+async fn paste(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    into: Option<usize>,
+) -> Result<ChangesView, ErrorView> {
+    browse(&browser, move |browser| browser.paste(listing, into)).await
 }
 
 #[tauri::command]
@@ -201,12 +206,44 @@ async fn put_into(
     browser: State<'_, Arc<Browser>>,
     listing: u32,
     items: Vec<usize>,
-    into: usize,
+    into: Target,
 ) -> Result<ChangesView, ErrorView> {
     browse(&browser, move |browser| {
         browser.put_into(listing, &items, into)
     })
     .await
+}
+
+#[tauri::command]
+async fn gather(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    items: Vec<usize>,
+    name: String,
+) -> Result<ChangesView, ErrorView> {
+    browse(&browser, move |browser| {
+        browser.gather(listing, &items, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn measure(
+    browser: State<'_, Arc<Browser>>,
+    listing: u32,
+    item: Option<usize>,
+) -> Result<SizeView, ErrorView> {
+    browse(&browser, move |browser| browser.measure(listing, item)).await
+}
+
+#[tauri::command]
+fn stop_measuring(browser: State<'_, Arc<Browser>>) {
+    browser.stop_measuring();
+}
+
+#[tauri::command]
+async fn is_outdated(browser: State<'_, Arc<Browser>>, listing: u32) -> Result<bool, ErrorView> {
+    browse(&browser, move |browser| browser.is_outdated(listing)).await
 }
 
 #[tauri::command]
@@ -292,6 +329,10 @@ fn main() -> ExitCode {
             stop_copy,
             paste,
             put_into,
+            gather,
+            is_outdated,
+            measure,
+            stop_measuring,
             discard,
             undo,
             changes

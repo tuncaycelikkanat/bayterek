@@ -3,13 +3,15 @@
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bayterek_app::{App, AppError, Failure};
 use bayterek_core::{Entry, EntryKind, names_below};
 
-use crate::view::{ChangedView, ChangesView, ErrorView, FailedView, ListingView, text};
+use serde::Deserialize;
+
+use crate::view::{ChangedView, ChangesView, ErrorView, FailedView, ListingView, SizeView, text};
 
 const MAX_VISITS: usize = 200;
 const MAX_PICTURE: u64 = 24 * 1024 * 1024;
@@ -20,6 +22,8 @@ const MAX_PICTURE: u64 = 24 * 1024 * 1024;
 pub struct Browser {
     state: Mutex<State>,
     copy: Copying,
+    /// The number of the last [`Browser::measure`]. Older ones stop.
+    measuring: AtomicU32,
 }
 
 /// What the page can ask or stop while a copy runs.
@@ -64,7 +68,21 @@ type Folder = Vec<OsString>;
 #[derive(Default)]
 struct Shown {
     number: u32,
+    /// When the folder changed last before it was read.
+    time: Option<(i64, i64)>,
     entries: Vec<Entry>,
+}
+
+/// Where dragged entries go. The page knows only numbers.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Target {
+    /// A folder of the same listing.
+    Item(usize),
+    /// A position in [`Browser::places`].
+    Place(usize),
+    /// A folder on the way to the current one. 0 is the home directory.
+    Depth(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,9 +235,13 @@ impl Browser {
     }
 
     /// Copies or moves the entries of the last [`Self::take`] into the shown
-    /// folder. What could not move can be tried again.
-    pub fn paste(&self, listing: u32) -> Result<ChangesView, ErrorView> {
-        let (to, _) = self.optional_entry(listing, None)?;
+    /// folder, or into one of its folders. What could not move can be tried
+    /// again.
+    pub fn paste(&self, listing: u32, into: Option<usize>) -> Result<ChangesView, ErrorView> {
+        let (mut to, _) = self.optional_entry(listing, None)?;
+        if let Some(into) = into {
+            to.push(self.lock().folder_at(listing, into)?);
+        }
         let taken = self.lock().taken.clone();
         if taken.entries.is_empty() {
             return Err(ErrorView::new("nothing-cut"));
@@ -263,21 +285,76 @@ impl Browser {
         self.copy.stop.store(true, Relaxed);
     }
 
-    /// Moves entries into a folder of the same listing.
+    /// Moves entries into another folder.
     pub fn put_into(
         &self,
         listing: u32,
         items: &[usize],
-        into: usize,
+        into: Target,
     ) -> Result<ChangesView, ErrorView> {
         let entries = self.entries(listing, items)?;
         let (mut to, _) = self.optional_entry(listing, None)?;
-        to.push(self.lock().folder_at(listing, into)?);
+        let stale = || ErrorView::new("stale-listing");
+        match into {
+            Target::Item(item) => to.push(self.lock().folder_at(listing, item)?),
+            Target::Place(place) => {
+                to = self.lock().places.get(place).cloned().ok_or_else(stale)?;
+            }
+            Target::Depth(depth) if depth < to.len() => to.truncate(depth),
+            Target::Depth(_) => return Err(stale()),
+        }
         let app = App::from_env()?;
         Ok(change_all(&entries, |(folder, entry)| {
             let id = app.move_entry(folder, entry, &to)?;
             Ok(ChangedView::new(id, &entry.name))
         }))
+    }
+
+    /// Makes a folder and moves entries into it. The first change is the folder.
+    pub fn gather(
+        &self,
+        listing: u32,
+        items: &[usize],
+        name: &str,
+    ) -> Result<ChangesView, ErrorView> {
+        let entries = self.entries(listing, items)?;
+        let (mut to, _) = self.optional_entry(listing, None)?;
+        let app = App::from_env()?;
+        let folder = ChangedView::new(app.create_folder(&to, name)?, name);
+        to.push(name.into());
+        let mut changes = change_all(&entries, |(folder, entry)| {
+            let id = app.move_entry(folder, entry, &to)?;
+            Ok(ChangedView::new(id, &entry.name))
+        });
+        changes.done.insert(0, folder);
+        Ok(changes)
+    }
+
+    /// How much space a folder of the listing takes, or the shown folder.
+    pub fn measure(&self, listing: u32, item: Option<usize>) -> Result<SizeView, ErrorView> {
+        let (mut folder, _) = self.optional_entry(listing, None)?;
+        if let Some(item) = item {
+            folder.push(self.lock().folder_at(listing, item)?);
+        }
+        let number = self.measuring.fetch_add(1, Relaxed).wrapping_add(1);
+        let is_newest = || self.measuring.load(Relaxed) == number;
+        let size = App::from_env()?.measure(&folder, &is_newest)?;
+        if is_newest() {
+            Ok(size.into())
+        } else {
+            Err(ErrorView::new("superseded"))
+        }
+    }
+
+    pub fn stop_measuring(&self) {
+        self.measuring.fetch_add(1, Relaxed);
+    }
+
+    /// Whether something came or went in the shown folder since it was read.
+    pub fn is_outdated(&self, listing: u32) -> Result<bool, ErrorView> {
+        let (folder, _) = self.optional_entry(listing, None)?;
+        let time = self.lock().shown.time;
+        Ok(App::from_env()?.folder_time(&folder).ok() != time)
     }
 
     /// Moves entries to the trash.
@@ -338,6 +415,8 @@ impl Browser {
             state.number
         };
         let app = App::from_env()?;
+        // Before reading, or a change in between would stay unnoticed.
+        let time = app.folder_time(&folder).ok();
         let result = app.list_folder(&folder).map(|entries| {
             let locked = app.locked(&folder, &entries);
             (entries, locked)
@@ -372,6 +451,7 @@ impl Browser {
         state.position = position.min(state.visits.len() - 1);
         state.shown = Shown {
             number: request,
+            time,
             entries,
         };
         let mut view = ListingView::new(request, &folder, &state.shown.entries, &locked);
@@ -589,13 +669,13 @@ mod tests {
             Some("stale-listing")
         );
         let (listing, _) = look("note");
-        assert_eq!(code(browser.paste(listing)), Some("nothing-cut"));
+        assert_eq!(code(browser.paste(listing, None)), Some("nothing-cut"));
         assert_eq!(
-            code(browser.put_into(listing, &[note], note)),
+            code(browser.put_into(listing, &[note], Target::Item(note))),
             Some("not-a-folder")
         );
         assert_eq!(
-            code(browser.put_into(listing, &[folder], folder)),
+            code(browser.put_into(listing, &[folder], Target::Item(folder))),
             Some("into-itself")
         );
         assert_eq!(
@@ -607,11 +687,32 @@ mod tests {
         let renamed = browser.rename(listing, note, "a/b");
         assert_eq!(renamed.unwrap_err().code, "bad-name");
 
-        let moved = browser.put_into(listing, &[note], folder).unwrap();
+        let moved = browser
+            .put_into(listing, &[note], Target::Item(folder))
+            .unwrap();
         assert_eq!(fs::read(home.join("folder/note")).unwrap(), b"text");
         // The old listing still names an entry that is gone.
         assert_eq!(code(browser.discard(listing, &[note])), Some("changed"));
         undo(moved.done[0].id);
+
+        let (listing, note) = look("note");
+        assert!(!browser.is_outdated(listing).unwrap());
+        let gathered = browser.gather(listing, &[note], "group").unwrap();
+        assert_eq!(fs::read(home.join("group/note")).unwrap(), b"text");
+        assert!(browser.is_outdated(listing).unwrap());
+        for change in gathered.done.iter().rev() {
+            undo(change.id);
+        }
+        assert!(!home.join("group").exists());
+
+        let (listing, _) = look("note");
+        let to_top = |listing, item| browser.put_into(listing, &[item], Target::Depth(0));
+        assert_eq!(code(to_top(listing, note)), Some("stale-listing"));
+        let group = browser.go(Step::Into {
+            listing,
+            item: look("folder").1,
+        });
+        assert!(group.is_err(), "the listing is newer now");
 
         let (listing, note) = look("note");
         let renamed = browser.rename(listing, note, "yazı").unwrap();
@@ -621,9 +722,12 @@ mod tests {
         browser.create_folder(listing, "new").unwrap();
         let (listing, new) = look("new");
         let inside = browser.go(Step::Into { listing, item: new }).unwrap();
-        browser.paste(inside.listing).unwrap();
+        browser.paste(inside.listing, None).unwrap();
         assert_eq!(fs::read(home.join("new/note")).unwrap(), b"text");
-        assert_eq!(code(browser.paste(inside.listing)), Some("nothing-cut"));
+        assert_eq!(
+            code(browser.paste(inside.listing, None)),
+            Some("nothing-cut")
+        );
 
         browser.go(Step::Up { depth: 0 }).unwrap();
         let (listing, new) = look("new");
@@ -648,12 +752,12 @@ mod tests {
             .unwrap()
             .listing;
         fs::create_dir(home.join("new/folder")).unwrap();
-        let changes = browser.paste(inside).unwrap();
+        let changes = browser.paste(inside, None).unwrap();
         assert_eq!(changes.done.len(), 1);
         assert_eq!(changes.failed[0].name, "folder");
         fs::remove_dir(home.join("new/folder")).unwrap();
-        assert_eq!(browser.paste(inside).unwrap().done[0].name, "folder");
-        assert_eq!(code(browser.paste(inside)), Some("nothing-cut"));
+        assert_eq!(browser.paste(inside, None).unwrap().done[0].name, "folder");
+        assert_eq!(code(browser.paste(inside, None)), Some("nothing-cut"));
     }
 
     #[test]

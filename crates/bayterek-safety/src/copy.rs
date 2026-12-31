@@ -35,6 +35,10 @@ pub(crate) struct Copier<'a> {
     pub(crate) created: Option<Box<dyn FnOnce() -> Result<(), Failure> + 'a>>,
     /// Whether everything fits on the disk, if that is known.
     pub(crate) fits: bool,
+    /// Whether files shared their data, which takes no space.
+    pub(crate) shares: bool,
+    /// Bytes since the last look at the free space.
+    pub(crate) unchecked: u64,
 }
 
 impl Copier<'_> {
@@ -85,6 +89,8 @@ impl Copier<'_> {
                         self.copy_entry(&source, name, &target, name, whole, depth + 1)?;
                     }
                 }
+                // Something that moved between its folders could be missing.
+                check_same(&source, &stat)?;
                 finish(&source, &target, &stat)
             }
             FileType::Symlink => {
@@ -117,19 +123,25 @@ impl Copier<'_> {
         let size = u64::try_from(stat.st_size).unwrap_or(0);
         // Some filesystems can share the data of both files, which takes no space.
         if rustix::fs::ioctl_ficlone(&target, &source).is_ok() {
+            self.shares = true;
             self.report(size)?;
             check_same(&source, stat)?;
             return finish(&source, &target, stat);
         }
         if !self.fits {
             // A copy that cannot end would only fill the disk.
-            check_space(&target, whole.needed_space()?)?;
-            self.fits = true;
+            let needed = if self.shares {
+                // Most of the others will take no space, either.
+                needed(stat)
+            } else {
+                self.fits = true;
+                whole.needed_space()?
+            };
+            check_space(&target, needed)?;
         }
         let (mut source, mut target) = (File::from(source), File::from(target));
         let mut buffer = vec![0; usize::try_from(size + 1).unwrap_or(CHUNK).min(CHUNK)];
         let mut length = 0;
-        let mut unchecked = 0;
         loop {
             let count = match source.read(&mut buffer) {
                 Ok(0) => break,
@@ -143,9 +155,9 @@ impl Copier<'_> {
             if length > size {
                 return Err(Failure::Changed);
             }
-            unchecked += count as u64;
-            if unchecked > CHECK_AFTER {
-                unchecked = 0;
+            self.unchecked += count as u64;
+            if self.unchecked > CHECK_AFTER {
+                self.unchecked = 0;
                 check_space(&target, 0)?;
             }
             write_with_holes(&mut target, chunk).map_err(|error| {
@@ -202,12 +214,7 @@ impl Source<'_> {
             if stat.st_dev != device {
                 return Err(Failure::Mounted);
             }
-            let size = u64::try_from(stat.st_size).unwrap_or(0);
-            // Files like disk images can have large holes that take no space.
-            let blocks = u64::try_from(stat.st_blocks).unwrap_or(0);
-            let mut bytes = size
-                .next_multiple_of(BLOCK as u64)
-                .min(blocks.saturating_mul(512));
+            let mut bytes = needed(&stat);
             if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
                 let folder = open_below(from, &[name], false).map_err(changed)?;
                 for entry in Dir::read_from(&folder)? {
@@ -222,6 +229,14 @@ impl Source<'_> {
         }
         sum(self.from, self.name, self.device, 0)
     }
+}
+
+fn needed(stat: &Stat) -> u64 {
+    let size = u64::try_from(stat.st_size).unwrap_or(0);
+    // Files like disk images can have large holes that take no space.
+    let blocks = u64::try_from(stat.st_blocks).unwrap_or(0);
+    size.next_multiple_of(BLOCK as u64)
+        .min(blocks.saturating_mul(512))
 }
 
 fn check_space(target: impl AsFd, needed: u64) -> Result<(), Failure> {
@@ -281,12 +296,12 @@ fn finish(source: &OwnedFd, target: &OwnedFd, stat: &Stat) -> Result<(), Failure
     }
     // Then the group bits mean something else, and the copy has another group
     // or no list. It must not become readable for more people.
-    let mut list = [0; 1];
-    let has_list = !matches!(
-        rustix::fs::fgetxattr(source, ACCESS_LIST, &mut list),
-        Err(Errno::NODATA | Errno::NOTSUP)
-    );
-    if has_list || rustix::fs::fstat(target)?.st_gid != stat.st_gid {
+    let has_list = |file: &OwnedFd| {
+        let result = rustix::fs::fgetxattr(file, ACCESS_LIST, &mut [0; 1]);
+        !matches!(result, Err(Errno::NODATA | Errno::NOTSUP))
+    };
+    // The new folder can give its own list to everything in it.
+    if has_list(source) || has_list(target) || rustix::fs::fstat(target)?.st_gid != stat.st_gid {
         mode &= 0o700;
     }
     rustix::fs::fchmod(target, Mode::from_raw_mode(mode))?;

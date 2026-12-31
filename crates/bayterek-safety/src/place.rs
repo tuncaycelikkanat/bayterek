@@ -6,9 +6,12 @@
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
+
+use rustix::fs::{Mode, OFlags};
+use rustix::io::Errno;
 
 use crate::failure::Failure;
 use crate::protected::PathError;
@@ -64,6 +67,9 @@ const FIXED: [&str; 23] = [
     ".thunderbird",
     ".var/app",
 ];
+
+/// Programs keep keys and passwords in these, among other things.
+const SECRETS: [&str; 4] = [".aws", ".kube", ".mozilla", ".thunderbird"];
 
 const USER_DIRS: [&str; 2] = [".config", "user-dirs.dirs"];
 const MAX_NAME: usize = 255;
@@ -229,7 +235,11 @@ impl Rules {
             return Err(Failure::Mounted);
         }
         let path = lowercase(&path);
-        if self.closed.iter().any(|closed| closed.starts_with(&path)) {
+        let is_secret =
+            |secret: &&str| Path::new(secret).starts_with(&path) || path.starts_with(secret);
+        if self.closed.iter().any(|closed| closed.starts_with(&path))
+            || SECRETS.iter().any(is_secret)
+        {
             return Err(PathError::Protected.into());
         }
         Ok(())
@@ -307,11 +317,30 @@ fn follow_links(home: &Path, path: &Path, mounts: &BTreeSet<PathBuf>) -> Option<
 /// The folders of the user, like the one for downloads, relative to the home
 /// directory. They are in the order of `user-dirs.dirs`, and may not exist.
 pub fn user_folders(home: &Path) -> io::Result<Vec<PathBuf>> {
-    match fs::read(home.join(USER_DIRS[0]).join(USER_DIRS[1])) {
-        Ok(text) => Ok(user_dirs(home, &text)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error),
+    let mounts = bayterek_core::read_mount_points()?;
+    let file: PathBuf = USER_DIRS.iter().collect();
+    let Some(path) = follow_links(home, &file, &mounts) else {
+        return match home.join(&file).symlink_metadata() {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+            Ok(_) => Err(ErrorKind::InvalidInput.into()),
+        };
+    };
+    // A pipe with this name would wait forever.
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut file = match rustix::fs::open(path, flags, Mode::empty()) {
+        Ok(file) => fs::File::from(file),
+        Err(Errno::NOENT) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(ErrorKind::InvalidInput.into());
     }
+    let mut text = Vec::new();
+    file.read_to_end(&mut text)?;
+    // The home directory can have another name there, for example a link to it.
+    let real = |path: &Path| follow_links(home, path, &mounts);
+    Ok(user_dirs(home, &text, real))
 }
 
 /// Folders can ignore the case of names.
@@ -321,7 +350,7 @@ fn lowercase(path: &Path) -> PathBuf {
 
 /// Reads lines like `XDG_MUSIC_DIR="$HOME/Music"`, or with the full path. The home directory itself
 /// means that there is no such folder.
-fn user_dirs(home: &Path, text: &[u8]) -> Vec<PathBuf> {
+fn user_dirs(home: &Path, text: &[u8], real: impl Fn(&Path) -> Option<PathBuf>) -> Vec<PathBuf> {
     text.split(|&byte| byte == b'\n')
         .filter_map(|line| {
             let line = line.trim_ascii();
@@ -336,10 +365,17 @@ fn user_dirs(home: &Path, text: &[u8]) -> Vec<PathBuf> {
                 path.push(if byte == b'\\' { *bytes.next()? } else { byte });
             }
             let path = PathBuf::from(OsString::from_vec(path));
-            let relative = path
-                .strip_prefix("$HOME")
-                .or_else(|_| path.strip_prefix(home));
-            Some(relative.ok()?.components().collect::<PathBuf>())
+            let below = |path: &Path| {
+                let below = path
+                    .strip_prefix("$HOME")
+                    .or_else(|_| path.strip_prefix(home));
+                Some(below.ok()?.components().collect::<PathBuf>())
+            };
+            below(&path).or_else(|| {
+                // The folder itself may be missing or a link.
+                let folder = path.parent().filter(|_| path.is_absolute())?;
+                below(&real(folder)?.join(path.file_name()?))
+            })
         })
         .filter(|path| !path.as_os_str().is_empty())
         .collect()
@@ -364,9 +400,18 @@ mod tests {
             Path::new(HOME),
             b"# comment\nXDG_MUSIC_DIR=\"$HOME/M\xc3\xbczik\"\nXDG_DESKTOP_DIR=\"$HOME/\"\n\
               XDG_PICTURES_DIR=\"$HOME/Media/a \\\"b\\\"\"\nXDG_X_DIR=\"/data\"\n\
-              XDG_Y_DIR=\"/home/user/Docs/\"\nbroken",
+              XDG_Y_DIR=\"/home/user/Docs/\"\nXDG_Z_DIR=\"/link/Work\"\nbroken",
+            |path| {
+                Some(
+                    path.strip_prefix("/link")
+                        .map_or(path.into(), |rest| Path::new(HOME).join(rest)),
+                )
+            },
         );
-        assert_eq!(dirs, ["Müzik", "Media/a \"b\"", "Docs"].map(PathBuf::from));
+        assert_eq!(
+            dirs,
+            ["Müzik", "Media/a \"b\"", "Docs", "Work"].map(PathBuf::from)
+        );
         Rules::new(Path::new(HOME), &mounts.map(PathBuf::from).into(), &dirs)
     }
 

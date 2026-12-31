@@ -17,9 +17,14 @@ const MAX_BYTES = 24 * 1024 * 1024;
 /** How many are kept. */
 const MAX_SMALL = 400;
 const MAX_LARGE = 12;
+const MAX_FULL = 4;
 /** Pixels on each side. */
 export const SMALL = 128;
 const LARGE = 520;
+const FULL = 1600;
+
+/** For a drop, for the properties and for the preview. */
+export type PictureSize = "small" | "large" | "full";
 
 const typeOf = (entry: api.Entry) => TYPES[/\.([^.]+)$/.exec(entry.name)?.[1]?.toLowerCase() ?? ""];
 
@@ -28,6 +33,7 @@ export const hasPicture = (entry: api.Entry) =>
 
 const keptSmall = new Map<string, HTMLCanvasElement | null>();
 const keptLarge = new Map<string, HTMLCanvasElement | null>();
+const keptFull = new Map<string, HTMLCanvasElement | null>();
 let last: Promise<unknown> = Promise.resolve();
 
 /** Reads the number of pixels from the start of the file. Null if unknown. */
@@ -62,13 +68,14 @@ function pixelsOf(bytes: ArrayBuffer): number | null {
   return null;
 }
 
-async function decode(bytes: ArrayBuffer, entry: api.Entry, large: boolean): Promise<HTMLCanvasElement> {
+async function decode(bytes: ArrayBuffer, entry: api.Entry, size: PictureSize): Promise<HTMLCanvasElement> {
   const pixels = pixelsOf(bytes);
   if (pixels === null || pixels > MAX_PIXELS) throw new Error("no usable size");
   const picture = await createImageBitmap(new Blob([bytes], { type: typeOf(entry)! }));
   const canvas = document.createElement("canvas");
-  if (large) {
-    const scale = Math.min(1, LARGE / picture.width, LARGE / picture.height);
+  if (size !== "small") {
+    const side = size === "full" ? FULL : LARGE;
+    const scale = Math.min(1, side / picture.width, side / picture.height);
     canvas.width = Math.max(1, Math.round(picture.width * scale));
     canvas.height = Math.max(1, Math.round(picture.height * scale));
   } else canvas.width = canvas.height = SMALL;
@@ -89,12 +96,15 @@ async function decode(bytes: ArrayBuffer, entry: api.Entry, large: boolean): Pro
 export function loadPicture(
   folder: string,
   entry: api.Entry,
-  large: boolean,
+  size: PictureSize,
   wanted: () => boolean,
   read: () => Promise<ArrayBuffer>,
 ): Promise<HTMLCanvasElement | null> {
-  const kept = large ? keptLarge : keptSmall;
-  const limit = large ? MAX_LARGE : MAX_SMALL;
+  const [kept, limit] = {
+    small: [keptSmall, MAX_SMALL] as const,
+    large: [keptLarge, MAX_LARGE] as const,
+    full: [keptFull, MAX_FULL] as const,
+  }[size];
   const key = `${folder}/${entry.name}/${entry.modified}/${entry.size}`;
   const known = kept.get(key);
   if (known !== undefined) return Promise.resolve(known);
@@ -103,7 +113,7 @@ export function loadPicture(
     if (known !== undefined || !wanted()) return known ?? null;
     let picture: HTMLCanvasElement | null = null;
     try {
-      picture = await decode(await read(), entry, large);
+      picture = await decode(await read(), entry, size);
     } catch (error) {
       // An old listing says nothing about the file itself.
       if ((error as Partial<api.Failure>).code === "stale-listing") return null;

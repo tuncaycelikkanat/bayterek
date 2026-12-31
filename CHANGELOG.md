@@ -8,6 +8,9 @@
   scripts are not started.
 - Makes folders, and renames, moves, copies and trashes files, also several at once. Every
   action can be taken back and is in the history. Nothing is replaced or deleted for good.
+- Drags entries onto folders, places and the path, and collects chosen entries in a new
+  folder.
+- Shows a picture large with Space, and adds up a folder on request.
 - Links the cleanup to the browser: "Look inside" for a folder, and where a folder in the
   browser came from.
 - Opens the window maximised on small screens.

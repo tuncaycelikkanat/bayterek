@@ -12,6 +12,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use bayterek_core::Identity;
+use std::thread;
+use std::time::{Duration, Instant};
+
 use rustix::fs::{AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 
@@ -23,6 +26,8 @@ use crate::protected::{Target, check_path};
 
 const STATE: [&str; 3] = [".local", "state", "bayterek"];
 const JOURNAL_FILE: &str = "journal.sqlite";
+/// How long to wait for another process before giving up.
+const PATIENCE: Duration = Duration::from_secs(2);
 const LOCK_FILE: &str = "lock";
 const TRASH: [&str; 3] = [".local", "share", "Trash"];
 /// A name with `.10000.trashinfo` must fit into 255 bytes.
@@ -82,10 +87,11 @@ fn read<T: Default>(
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(T::default()),
         _ => {}
     }
-    match Store::open(home) {
+    match Store::open_within(home, Duration::ZERO) {
         Ok(store) => read(&store.journal),
-        // A copy can take long. What it did so far can be shown already.
-        Err(Failure::Busy) => read(&Journal::open_to_read(&journal)?),
+        // A copy can take long. What it did so far can be shown already. The
+        // same goes for a full disk, where nothing can be written.
+        Err(Failure::Busy | Failure::Journal(_)) => read(&Journal::open_to_read(&journal)?),
         Err(error) => Err(error),
     }
 }
@@ -94,6 +100,11 @@ impl Store {
     /// `home` must be a canonical path. Also settles actions that an earlier
     /// process could not finish.
     pub fn open(home: &Path) -> Result<Self, Failure> {
+        // Another process may only want to read the history.
+        Self::open_within(home, PATIENCE)
+    }
+
+    fn open_within(home: &Path, patience: Duration) -> Result<Self, Failure> {
         let journal_error = |error: &dyn std::fmt::Display| Failure::Journal(error.to_string());
         let home_fd = open_home(home).map_err(|error| journal_error(&error))?;
         let state = open_below(&home_fd, &STATE, true).map_err(|error| journal_error(&error))?;
@@ -105,10 +116,16 @@ impl Store {
         )
         .map_err(|error| journal_error(&error))?;
         let lock = File::from(lock);
-        lock.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => Failure::Busy,
-            TryLockError::Error(error) => journal_error(&error),
-        })?;
+        let start = Instant::now();
+        while let Err(error) = lock.try_lock() {
+            match error {
+                TryLockError::WouldBlock if start.elapsed() < patience => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                TryLockError::WouldBlock => return Err(Failure::Busy),
+                TryLockError::Error(error) => return Err(journal_error(&error)),
+            }
+        }
 
         let mut path = home.to_owned();
         path.extend(STATE);

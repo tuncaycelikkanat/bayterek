@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bayterek_app::{App, AppError, OpenError, Problem, Scan, Source};
 use bayterek_core::{
     Confidence, Entry, EntryKind, Evidence, FileEvidence, Folder, KnownWriter, Leftover, Origin,
-    ScanError, SkipReason, Usage, names_below,
+    ScanError, Size, SkipReason, Usage, names_below,
 };
 use bayterek_providers::ProviderError;
 use bayterek_safety::{Action, ActionKind, ActionState, Change, ChangeKind, Failure};
@@ -129,6 +129,27 @@ pub struct ActionView {
     detail: String,
     restored: bool,
     pub can_restore: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizeView {
+    bytes: u64,
+    files: u64,
+    folders: u64,
+    /// The real numbers are higher.
+    is_incomplete: bool,
+}
+
+impl From<Size> for SizeView {
+    fn from(size: Size) -> Self {
+        Self {
+            bytes: size.bytes,
+            files: size.files,
+            folders: size.folders,
+            is_incomplete: size.is_incomplete,
+        }
+    }
 }
 
 /// The result of a change in the file browser.

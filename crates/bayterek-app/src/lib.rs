@@ -9,7 +9,7 @@ mod scan;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use bayterek_core::{Entry, Leftover, ReadError, ScanError, names_below, read_mount_points};
+use bayterek_core::{Entry, Leftover, ReadError, ScanError, Size, names_below, read_mount_points};
 use bayterek_safety::{Action, Change, ChangeKind, Progress, Seen, Store, check_path};
 
 pub use bayterek_safety::Failure;
@@ -64,6 +64,20 @@ impl App {
     /// it from the home directory.
     pub fn list_folder(&self, folder: &[OsString]) -> Result<Vec<Entry>, ScanError> {
         bayterek_core::list_folder(&self.home, folder)
+    }
+
+    /// How much space a folder takes. `keep_going` can stop it early.
+    pub fn measure(
+        &self,
+        folder: &[OsString],
+        keep_going: &dyn Fn() -> bool,
+    ) -> Result<Size, ScanError> {
+        bayterek_core::measure(&self.home, folder, keep_going)
+    }
+
+    /// Differs from an earlier time if something came or went in the folder.
+    pub fn folder_time(&self, folder: &[OsString]) -> Result<(i64, i64), ScanError> {
+        bayterek_core::folder_time(&self.home, folder)
     }
 
     /// The folders of the user that exist, like the one for downloads. Links

@@ -7,6 +7,7 @@ import { ask, isAsking } from "./ask.js";
 import { type Child, byId, el, visible } from "./dom.js";
 import { type DropItem, Droplets, type Way } from "./droplets.js";
 import { fold, formatSize, language, t } from "./i18n.js";
+import { Preview } from "./preview.js";
 import { type EntryKind, KINDS, icon, kindOf, sign, type Sign } from "./kinds.js";
 import { List, type SelectMode } from "./list.js";
 import { type MenuItem, closeMenu, isMenuOpen, showMenu } from "./menu.js";
@@ -18,6 +19,7 @@ type Sort = (typeof SORTS)[number];
 /** The program counts only so far. */
 const MAX_COUNT = 1000;
 const SLOW = 400;
+const WATCH = 3000;
 const VERY_SLOW = 8000;
 
 export interface FilesOptions {
@@ -108,6 +110,10 @@ export class Files {
   private changing = false;
   /** The entries that wait to be moved or copied. */
   private taken: { copy: boolean; folder: string; items: { key: string; name: string }[] } | null = null;
+  /** The names in `taken`, to find them faster. */
+  private cut: { taken: object; keys: Set<string> } | null = null;
+  /** The space of folders of this listing. Null while it is calculated. */
+  private readonly sizes = new Map<string, api.Size | null>();
   private searching = 0;
   /** A change did not read the folder again, because somebody left it. */
   private outdated = false;
@@ -123,6 +129,11 @@ export class Files {
   private down: boolean;
   private readonly droplets: Droplets;
   private readonly list: List;
+  private readonly preview: Preview;
+  /** Follows the pointer while something is dragged. */
+  private ghost: HTMLElement | null = null;
+  /** Where the list was scrolled to in each folder. */
+  private readonly scrolled = new Map<string, number>();
   private readonly ui = {
     back: byId<HTMLButtonElement>("files-back"),
     forward: byId<HTMLButtonElement>("files-forward"),
@@ -159,19 +170,40 @@ export class Files {
       up: () => this.up(),
       menu,
       showRest: () => this.list.focus(),
-      put: (index, into) => this.putInto(index, into),
+      put: (index, into) => {
+        const folder = this.items.find((item) => item.index === into);
+        this.putInto(index, { item: into }, folder ? visible(folder.entry.name) : "");
+      },
+      carry: (index, x, y, isOutside) => this.carry(index, x, y, isOutside),
+      drop: (index, at) => this.drop(index, at),
       resized: () => {
         // Another number of drops may fit now.
         if (this.listing && this.dropCount() !== this.drawn.size) this.drawDrops("refresh");
       },
     });
-    this.list = new List(ui.list, { select, open, menu, touch: (index) => this.droplets.touch(index) });
+    this.list = new List(ui.list, {
+      select,
+      open,
+      menu,
+      touch: (index) => this.droplets.touch(index),
+      walk: (index, toggle) => this.walk(index, toggle),
+      carry: (index, x, y) => this.carry(index, x, y, true),
+      drop: (index, at) => this.drop(index, at),
+    });
+    this.preview = new Preview(() => this.closePreview());
+    // Downloads and other programs change folders, too.
+    setInterval(() => void this.watch(), WATCH);
 
     const sort = localStorage.getItem("files.sort");
     this.sort = SORTS.find((name) => name === sort) ?? "name";
     this.down = localStorage.getItem("files.down") === "true";
     this.hiddenShown = localStorage.getItem("files.hidden") === "true";
 
+    // Only names that are cut need a tooltip.
+    byId("files-side").onpointerover = (event) => {
+      const text = event.target instanceof Element ? event.target.closest(".row, button")?.querySelector<HTMLElement>("span") : null;
+      if (text && !this.ghost) text.title = text.scrollWidth > text.clientWidth ? (text.textContent ?? "") : "";
+    };
     ui.back.append(sign("back"));
     ui.forward.append(sign("forward"));
     ui.up.append(sign("up"));
@@ -235,11 +267,11 @@ export class Files {
   }
 
   private renderPlaces(): void {
-    const button = (folder: string[], name: string, picture: SVGElement, open: () => Promise<api.Listing>) => {
+    const button = (position: number | null, folder: string[], name: string, picture: SVGElement, open: () => Promise<api.Listing>) => {
       const item = el("button", "", picture, el("span", "", name));
       item.type = "button";
-      item.title = name;
       item.dataset.place = keyOf(folder);
+      if (position !== null) item.dataset.position = String(position);
       item.onclick = () => this.load(open, "travel");
       return item;
     };
@@ -250,8 +282,8 @@ export class Files {
     places.dataset.state = state;
     places.setAttribute("aria-label", t("files.places"));
     places.replaceChildren(
-      button([], t("files.home"), sign("home"), () => api.openParent(0)),
-      ...this.places.map((names, place) => button(names, visible(names.at(-1) ?? ""), icon("folder"), () => api.openPlace(place))),
+      button(null, [], t("files.home"), sign("home"), () => api.openParent(0)),
+      ...this.places.map((names, place) => button(place, names, visible(names.at(-1) ?? ""), icon("folder"), () => api.openPlace(place))),
     );
     this.markPlace();
   }
@@ -278,6 +310,8 @@ export class Files {
     if (isMenuOpen() || isAsking()) return false;
     // A key that is held must not act on one entry after the other.
     const once = !event.repeat;
+    // After a change, the same button can belong to the next entry.
+    if (event.repeat && (event.key === "Enter" || event.key === " ") && event.target instanceof HTMLButtonElement) return true;
     const { ui } = this;
     const writes = event.target === ui.search;
     const only = (key: "ctrlKey" | "altKey") =>
@@ -313,14 +347,23 @@ export class Files {
       this.showMenu(x, y);
     } else if (event.key === "F5") this.refresh();
     else if (event.key === "Escape") {
-      if (this.droplets.stopDrag()) return true;
+      if (this.droplets.stopDrag() || this.list.stopDrag()) return true;
+      if (this.preview.isOpen) {
+        this.closePreview();
+        return true;
+      }
       if (ui.search.value) this.clearSearch();
       else if (this.selected === null && this.taken) {
         this.taken = null;
         this.renderList();
+        this.renderDetail();
         this.renderNote();
       } else this.select(null);
       if (writes) this.ui.list.focus();
+    } else if (event.key === " " && (event.target === ui.list || event.target === ui.canvas)) {
+      if (this.preview.isOpen) this.closePreview();
+      else if (this.onlyItem()) this.showPreview();
+      else return false;
     } else if (event.key === "Backspace" && !writes) this.up();
     else if (event.key === "Delete" && !writes) {
       if (once) void this.askToDiscard();
@@ -384,13 +427,97 @@ export class Files {
     );
   }
 
+  /** Reads the folder again if something came or went. */
+  private async watch(): Promise<void> {
+    const isIdle = () => !this.changing && !this.traveling && this.waiting === null && !isMenuOpen() && !isAsking() && !this.ghost;
+    if (!this.listing || byId("files").hidden || !document.hasFocus() || !isIdle()) return;
+    const number = this.number();
+    const isOutdated = await api.isOutdated(number).catch(() => false);
+    if (isOutdated && this.listing.listing === number && isIdle()) this.load(() => api.refresh(), "refresh");
+  }
+
+  private showPreview(): void {
+    const item = this.onlyItem();
+    if (!item || !this.listing) return this.closePreview();
+    const name = visible(item.entry.name);
+    if (!hasPicture(item.entry)) return this.preview.show(name, null, t("files.preview.none"));
+    const { items } = this;
+    const wanted = () => this.preview.isOpen && this.items === items && this.selected === item.index;
+    this.preview.show(name, null, t("files.preview.waiting"));
+    const read = () => api.picture(this.number(), item.index);
+    void loadPicture(this.place(), item.entry, "full", wanted, read).then((picture) => {
+      if (wanted()) this.preview.show(name, picture, t("files.preview.none"));
+    });
+  }
+
+  private closePreview(): void {
+    if (this.preview.isOpen) this.preview.close();
+  }
+
+  /** The folder at this place of the window that can take a dragged entry. */
+  private targetAt(index: number, x: number, y: number): { element: HTMLElement; target: api.Target; name: string } | null {
+    const button = document.elementFromPoint(x, y)?.closest<HTMLElement>("#files [data-index], #files-places button, #files-path button");
+    if (!button || !this.listing) return null;
+    const { index: row, position, depth } = button.dataset;
+    if (row !== undefined) {
+      const item = this.items.find((candidate) => candidate.index === Number(row));
+      const moves = item && (item.index === index || (this.chosen.has(index) && this.chosen.has(item.index)));
+      if (!item || item.kind !== "folder" || moves) return null;
+      return { element: button, target: { item: item.index }, name: visible(item.entry.name) };
+    }
+    const name = button.textContent ?? "";
+    // Everything is in the open folder already.
+    if (depth !== undefined) return Number(depth) < this.listing.folder.length ? { element: button, target: { depth: Number(depth) }, name } : null;
+    if (button.dataset.place === this.place()) return null;
+    return { element: button, target: position === undefined ? { depth: 0 } : { place: Number(position) }, name };
+  }
+
+  /** Shows what is dragged and marks the folder below it. */
+  private carry(index: number, x: number, y: number, isOutside: boolean): void {
+    this.clearAim();
+    if (!isOutside) return;
+    const item = this.items.find((candidate) => candidate.index === index);
+    if (!item || item.entry.locked) return;
+    const count = this.chosen.has(index) ? this.chosenItems().length : 1;
+    const target = this.targetAt(index, x, y);
+    target?.element.classList.add("aim");
+    let to = target?.name;
+    const isOverDrops = document.elementFromPoint(x, y) === this.ui.canvas;
+    const drop = isOverDrops ? this.droplets.aim({ clientX: x, clientY: y }) : null;
+    if (drop !== null && drop !== index) to = visible(this.items.find((candidate) => candidate.index === drop)?.entry.name ?? "");
+    this.ghost = el("div", "", `${visible(item.entry.name)}${count > 1 ? ` +${count - 1}` : ""}${to ? ` → ${to}` : ""}`);
+    this.ghost.id = "files-ghost";
+    document.body.append(this.ghost);
+    this.ghost.style.left = `${Math.min(x + 12, innerWidth - this.ghost.offsetWidth - 4)}px`;
+    this.ghost.style.top = `${Math.min(y + 14, innerHeight - this.ghost.offsetHeight - 4)}px`;
+  }
+
+  private clearAim(): void {
+    this.ghost?.remove();
+    this.ghost = null;
+    for (const element of document.querySelectorAll("#files .aim")) element.classList.remove("aim");
+  }
+
+  private drop(index: number, at: { x: number; y: number } | null): void {
+    const wasShown = this.ghost !== null;
+    this.clearAim();
+    if (!at || !wasShown) return;
+    const isOverDrops = document.elementFromPoint(at.x, at.y) === this.ui.canvas;
+    const into = isOverDrops ? this.droplets.aim({ clientX: at.x, clientY: at.y }) : null;
+    this.droplets.aim(null);
+    const folder = this.items.find((item) => item.index === into);
+    if (folder && folder.index !== index) this.putInto(index, { item: folder.index }, visible(folder.entry.name));
+    const target = this.targetAt(index, at.x, at.y);
+    if (target) this.putInto(index, target.target, target.name);
+  }
+
   private showOutside(): void {
-    if (this.listing) this.act(api.showOutside(this.number(), this.selected), () => t("files.shownOutside"));
+    if (this.listing) this.act(api.showOutside(this.number(), this.lead()), () => t("files.shownOutside"));
   }
 
   private copyPath(): void {
     if (!this.listing) return;
-    const work = api.pathOf(this.number(), this.selected).then((path) => navigator.clipboard.writeText(path));
+    const work = api.pathOf(this.number(), this.lead()).then((path) => navigator.clipboard.writeText(path));
     this.act(work, () => t("files.copied"));
   }
 
@@ -416,7 +543,11 @@ export class Files {
     this.changing = true;
     const place = this.place();
     // An answer that is still on its way would show the folder as it was before.
-    if (!this.traveling) this.request += 1;
+    if (!this.traveling) {
+      this.request += 1;
+      this.waiting = null;
+    }
+    this.renderNote();
     let changes: api.Changes | null = null;
     let problem: unknown = null;
     try {
@@ -463,7 +594,8 @@ export class Files {
 
   /** Takes back the changes of one action, the last one first. */
   private undo(ids: number[] | undefined): void {
-    if (!ids || this.isBusy()) return;
+    if (this.isBusy()) return;
+    if (!ids) return this.tell(() => t("files.noUndo"));
     // A failed undo would fail again and hide older ones. History still has it.
     this.forgetUndo(ids);
     const place = this.place();
@@ -476,7 +608,12 @@ export class Files {
         return names.length > 0 ? names : null;
       },
       false,
-    );
+    ).then((changes) => {
+      // Another process was in the way, so the same undo can work later.
+      const wait = changes ? changes.failed.filter(({ error }) => error.code === "busy") : [];
+      const left = changes ? ids.filter((_, at) => wait.some(({ position }) => position === ids.length - 1 - at)) : ids;
+      if (left.length > 0) this.undoable.push(left);
+    });
   }
 
   private forgetUndo(ids: number[]): void {
@@ -497,6 +634,11 @@ export class Files {
   /** The chosen entries that the list shows. The others stay untouched. */
   private chosenItems(): Item[] {
     return this.shownItems().filter((item) => this.chosen.has(item.index));
+  }
+
+  /** The selected entry, unless Ctrl only moved to it. */
+  private lead(): number | null {
+    return this.selected !== null && this.chosen.has(this.selected) ? this.selected : null;
   }
 
   private onlyItem(): Item | undefined {
@@ -525,16 +667,32 @@ export class Files {
     return null;
   }
 
-  private async askForFolder(): Promise<void> {
+  /** The entries move into the new folder. */
+  private async askForFolder(chosen: Item[] = []): Promise<void> {
     if (!this.listing || this.isBusy()) return;
     const place = this.place();
     const name = await ask({
-      title: t("files.newFolder"),
+      title: t(chosen.length > 0 ? "files.gather" : "files.newFolder"),
       yes: t("files.create"),
       value: "",
       check: (value) => this.checkName(value, null),
     });
-    if (name === null || !this.again(place, [])) return;
+    const items = this.again(place, chosen.filter((item) => !item.entry.locked));
+    if (name === null || !items) return;
+    if (chosen.length > 0) {
+      if (items.length === 0) return;
+      this.forgetCut(items);
+      const work = () => api.gather(this.number(), items.map((item) => item.index), name);
+      const news = ({ done }: api.Changes) => {
+        const moved = done.slice(1);
+        const what = moved.length === 1 ? `“${visible(moved[0]!.name)}”` : itemsText(moved.length);
+        return t(moved.length > 0 ? "files.gathered" : "files.gather.none", { folder: visible(name), what });
+      };
+      let changes: api.Changes | null = null;
+      const keep = async () => (changes = await work());
+      void this.change(keep, () => (changes ? news(changes) : ""), () => [name]);
+      return;
+    }
     this.changeOne(() => api.createFolder(this.number(), name), (what) => t("files.created", { what }));
   }
 
@@ -620,12 +778,14 @@ export class Files {
     if (this.taken && items.some((item) => this.isCut(item))) this.taken = null;
   }
 
-  private paste(): void {
+  private paste(into: Item | null = null): void {
     const { taken } = this;
     if (!taken || this.isBusy()) return;
     const names = ({ done }: api.Changes) => done.map((changed) => changed.name);
-    if (taken.copy) return this.pasteCopies(names);
-    void this.change(() => api.paste(this.number()), (what) => t("files.moved", { what }), names).then((changes) => {
+    const target = into?.index ?? null;
+    const follow = into ? () => [into.key] : names;
+    if (taken.copy) return this.pasteCopies(target, follow);
+    void this.change(() => api.paste(this.number(), target), (what) => t("files.moved", { what }), follow).then((changes) => {
       if (!changes || this.taken !== taken) return;
       // What could not move still waits.
       const items = changes.failed.map(({ position }) => taken.items[position]!);
@@ -635,15 +795,14 @@ export class Files {
     });
   }
 
-  private pasteCopies(names: (changes: api.Changes) => string[]): void {
+  private pasteCopies(into: number | null, follow: (changes: api.Changes) => string[]): void {
     const show = (bytes: number) => {
       this.ui.copied.textContent = t("files.copying", { size: formatSize(bytes) });
     };
     const watch = setInterval(() => void api.copied().then(show), 400);
-    this.ui.stop.textContent = t("files.copy.stop");
     this.ui.progress.hidden = false;
     show(0);
-    void this.change(() => api.paste(this.number()), (what) => t("files.copy.made", { what }), names).finally(() => {
+    void this.change(() => api.paste(this.number(), into), (what) => t("files.copy.made", { what }), follow).finally(() => {
       clearInterval(watch);
       const hadFocus = document.activeElement === this.ui.stop;
       this.ui.progress.hidden = true;
@@ -652,12 +811,10 @@ export class Files {
   }
 
   /** The dragged entry takes the other chosen ones with it. */
-  private putInto(index: number, into: number): void {
-    const folder = this.items.find((item) => item.index === into);
+  private putInto(index: number, into: api.Target, target: string): void {
     const together = this.chosen.has(index) ? this.chosenItems() : this.items.filter((item) => item.index === index);
-    const items = together.filter((item) => item.index !== into);
-    if (!folder || items.length === 0 || this.isBusy()) return this.droplets.takeBack();
-    const target = visible(folder.entry.name);
+    const items = together.filter((item) => !("item" in into) || item.index !== into.item);
+    if (items.length === 0 || this.isBusy()) return this.droplets.takeBack();
     this.forgetCut(items);
     void this.change(
       () => api.putInto(this.number(), items.map((item) => item.index), into),
@@ -679,6 +836,7 @@ export class Files {
     if (item && canOpen(item)) {
       items.push({ label: t("files.open"), key: t("files.key.enter"), run: () => this.open(item.index) });
     }
+    if (item && hasPicture(item.entry)) items.push({ label: t("files.preview"), key: t("files.key.space"), run: () => this.showPreview() });
     items.push({ label: t("files.showOutside"), run: () => this.showOutside() });
     items.push({ label: t("files.copyPath"), key: "Ctrl+Shift+C", run: () => this.copyPath() });
     return items;
@@ -694,12 +852,19 @@ export class Files {
       ];
     }
     const disabled = items.every((item) => item.entry.locked);
+    const folder = items.length === 1 && items[0]!.kind === "folder" ? items[0]! : null;
+    const { taken } = this;
+    const paste: (MenuItem & { picture?: Sign })[] = [];
+    if (taken && folder) paste.push({ label: t(taken.copy ? "files.paste.copyInto" : "files.paste.into"), run: () => this.paste(folder) });
+    if (taken) paste.push({ label: t(taken.copy ? "files.paste.copy" : "files.paste"), key: "Ctrl+V", run: () => this.paste() });
     const rename = { label: t("files.rename"), key: "F2", picture: "rename" as const, run: () => void this.askForName(), disabled };
     return [
       ...(items.length === 1 ? [rename] : []),
       { label: t("files.cut"), key: "Ctrl+X", picture: "cut", run: () => this.takeChosen(false), disabled },
       { label: t("files.copy"), key: "Ctrl+C", picture: "copy", run: () => this.takeChosen(true) },
       { label: t("files.discard"), key: t("files.key.delete"), picture: "discard", run: () => void this.askToDiscard(), disabled },
+      { label: t("files.gather"), run: () => void this.askForFolder(this.chosenItems()), disabled },
+      ...paste,
     ];
   }
 
@@ -717,7 +882,7 @@ export class Files {
       if (!this.drawn.has(item.index) || !hasPicture(item.entry)) continue;
       const wanted = () => this.items === items && this.drawn.has(item.index);
       const read = () => api.picture(this.number(), item.index);
-      void loadPicture(folder, item.entry, false, wanted, read).then((picture) => {
+      void loadPicture(folder, item.entry, "small", wanted, read).then((picture) => {
         if (picture && wanted()) this.droplets.setPicture(item.index, picture);
       });
     }
@@ -776,7 +941,9 @@ export class Files {
 
   private show(listing: api.Listing): void {
     const old = this.listing;
+    if (old) this.scrolled.set(keyOf(old.folder), this.list.scroll);
     const { follow } = this;
+    const { outdated } = this;
     this.follow = null;
     this.outdated = false;
     const place = keyOf(listing.folder);
@@ -789,6 +956,7 @@ export class Files {
       // Requests with the old number failed.
       this.loadPictures();
       if (this.ui.detail.querySelector(".preview:empty")) this.renderDetail();
+      if (outdated) this.refresh();
       return;
     }
     const way = this.wayTo(listing);
@@ -803,16 +971,26 @@ export class Files {
       return { index, entry, kind: kindOf(entry), hidden: entry.name.startsWith("."), key };
     });
     this.sorted = this.order = null;
+    if ([...this.sizes.values()].includes(null)) void api.stopMeasuring();
+    this.sizes.clear();
     if (!same) this.ui.search.value = "";
     const remembered = this.remembered.get(place);
     const keys = new Set(follow?.place === place ? follow.keys : same ? kept : remembered === undefined ? [] : [remembered]);
-    const chosen = this.items.filter((item) => keys.has(item.key) && this.isShown(item));
+    const wanted = this.items.filter((item) => keys.has(item.key) && this.isShown(item));
+    // What just changed must be visible. Everything else obeys the search.
+    if (follow?.place === place && !wanted.every((item) => this.matches(item))) this.ui.search.value = "";
+    const chosen = wanted.filter((item) => this.matches(item));
     this.chosen = new Set(chosen.map((item) => item.index));
     this.selected = (chosen.find((item) => item.key === lead) ?? chosen[0])?.index ?? null;
     this.anchor = this.selected;
     this.drawDrops(way);
-    if (!same) this.list.scrollToTop();
+    if (!same) this.closePreview();
     this.render();
+    if (!same) this.list.scrollTo(this.scrolled.get(place) ?? 0);
+    this.list.select(this.chosen, this.selected);
+    if (this.preview.isOpen) this.showPreview();
+    // It was read before a change ended.
+    if (outdated) this.refresh();
   }
 
   /** How the drops of the new folder follow the old ones. */
@@ -831,6 +1009,13 @@ export class Files {
   }
 
   /** "add" is for a click with Ctrl, "range" for one with Shift. */
+  /** Moves to a row and keeps what is chosen, or chooses or leaves it. */
+  private walk(index: number, toggle: boolean): void {
+    const chosen = new Set(this.chosen);
+    if (toggle && !chosen.delete(index)) chosen.add(index);
+    this.setChosen(chosen, index);
+  }
+
   private select(index: number | null, mode: SelectMode = "only"): void {
     const rows = mode === "range" ? this.shownItems() : [];
     const from = rows.findIndex((row) => row.index === this.anchor);
@@ -867,6 +1052,7 @@ export class Files {
     this.list.select(this.chosen, selected);
     this.renderDetail();
     this.renderNote();
+    if (this.preview.isOpen) this.showPreview();
     this.ui.spoken.textContent = item
       ? [visible(item.entry.name), t(`files.kind.${item.kind}`), sizeText(item.entry), this.chosenText()].filter(Boolean).join(", ")
       : "";
@@ -922,7 +1108,8 @@ export class Files {
     return this.items
       .filter((item) => this.isShown(item) && this.matches(item))
       .sort((a, b) => {
-        const order = isFolder(b) - isFolder(a);
+        // The newest is what people look for, folder or not.
+        const order = this.sort === "modified" ? 0 : isFolder(b) - isFolder(a);
         if (order) return order;
         if (this.sort !== "name" && this.sort !== "kind") {
           // Unknown values are last in both directions.
@@ -959,12 +1146,17 @@ export class Files {
         ),
     };
     const { items: ordered } = this.order;
-    // Not every drop has space, but those that the search finds come first.
-    const searches = this.ui.search.value.trim() !== "";
-    const all = searches ? [...ordered.filter((item) => this.matches(item)), ...ordered.filter((item) => !this.matches(item))] : ordered;
-    const drawn = all.slice(0, this.dropCount());
+    const count = this.dropCount();
+    const all = ordered;
+    let drawn = all;
+    if (count < all.length) {
+      // Those that are first in the list get a drop, but in their usual order.
+      const first = new Set(this.shownItems().slice(0, count));
+      for (const item of all) if (first.size < count) first.add(item);
+      drawn = all.filter((item) => first.has(item));
+    }
     const chosen = all.find((item) => item.index === this.selected);
-    if (chosen && !drawn.includes(chosen)) drawn[drawn.length - 1] = chosen;
+    if (chosen && !drawn.includes(chosen)) drawn = [...drawn.slice(0, -1), chosen];
     this.drawn = new Set(drawn.map((item) => item.index));
     const drops: DropItem[] = drawn.map((item) => ({
       index: item.index,
@@ -1003,13 +1195,13 @@ export class Files {
     this.highlight();
     // Redrawing for every letter would be restless.
     clearTimeout(this.searching);
-    const { listing } = this;
-    if (listing && this.items.length > this.drawn.size) {
+    const { items } = this;
+    if (items.length > this.drawn.size) {
       this.searching = setTimeout(() => {
-        if (this.listing === listing && !this.traveling) this.drawDrops("refresh");
+        if (this.items === items && !this.traveling) this.drawDrops("refresh");
       }, 180);
     }
-    this.list.scrollToTop();
+    this.list.scrollTo(0);
     this.renderList();
     this.renderNote();
   }
@@ -1023,6 +1215,7 @@ export class Files {
     this.down = down;
     localStorage.setItem("files.sort", this.sort);
     localStorage.setItem("files.down", String(down));
+    if (this.items.length > this.drawn.size) this.drawDrops("refresh");
     this.render();
   }
 
@@ -1036,6 +1229,8 @@ export class Files {
     ] as const) {
       button.title = t(key);
       button.setAttribute("aria-label", t(key));
+      // A disabled button would swallow the keys.
+      if (!enabled && document.activeElement === button) ui.list.focus();
       button.disabled = !enabled;
     }
   }
@@ -1061,6 +1256,7 @@ export class Files {
     ui.direction.textContent = this.down ? "↓" : "↑";
     ui.direction.title = t(this.down ? "files.down" : "files.ascending");
     ui.direction.setAttribute("aria-label", ui.direction.title);
+    ui.stop.textContent = t("files.copy.stop");
     ui.list.setAttribute("aria-label", t("files.list"));
     ui.canvas.setAttribute("aria-label", t("files.label"));
     this.renderPath();
@@ -1077,6 +1273,7 @@ export class Files {
     const buttons = names.map((name, depth) => {
       const button = el("button", "", name);
       button.type = "button";
+      button.dataset.depth = String(depth);
       if (depth === names.length - 1) button.setAttribute("aria-current", "page");
       button.onclick = () => this.openParent(depth);
       return button;
@@ -1116,9 +1313,12 @@ export class Files {
   /** New contents for the panel. A button that had the focus keeps it. */
   private replaceDetail(...children: Child[]): void {
     const { detail } = this.ui;
-    const at = [...detail.querySelectorAll("button")].findIndex((button) => button === document.activeElement);
+    const nameOf = (button: Element) => button.getAttribute("aria-label") ?? button.textContent;
+    const focused = detail.contains(document.activeElement) ? nameOf(document.activeElement!) : null;
     detail.replaceChildren(...children);
-    if (at >= 0) (detail.querySelectorAll("button")[at] ?? this.ui.list).focus();
+    if (focused === null) return;
+    const same = [...detail.querySelectorAll("button")].find((button) => !button.disabled && nameOf(button) === focused);
+    (same ?? this.ui.list).focus();
   }
 
   private detailButtons(item: Item | undefined): HTMLButtonElement[] {
@@ -1171,14 +1371,18 @@ export class Files {
   }
 
   private isCut(item: Item): boolean {
-    return this.taken !== null && !this.taken.copy && this.listing !== null && this.taken.folder === keyOf(this.listing.folder) && this.taken.items.some(({ key }) => key === item.key);
+    if (!this.taken || this.taken.copy) return false;
+    // Every row asks, and there can be thousands.
+    if (this.cut?.taken !== this.taken) this.cut = { taken: this.taken, keys: new Set(this.taken.items.map(({ key }) => key)) };
+    const { keys } = this.cut;
+    return this.listing !== null && this.taken.folder === keyOf(this.listing.folder) && keys.has(item.key);
   }
 
   private renderDetail(): void {
     const { listing } = this;
     if (!listing) return this.ui.detail.replaceChildren();
     if (this.chosen.size > 1) return this.renderChosen();
-    const item = this.items.find((candidate) => candidate.index === this.selected);
+    const item = this.items.find((candidate) => candidate.index === this.lead());
     const folder = item ? [...listing.folder, item.entry.name] : listing.folder;
     const kind = item?.kind ?? "folder";
     const rows: [string, string, string?][] = [[t("files.type"), t(`files.kind.${kind}`)]];
@@ -1200,6 +1404,7 @@ export class Files {
       rows.push([t("files.inside"), itemsText(this.items.length)]);
       rows.push([t("files.filesHere"), formatSize(bytes)]);
     }
+    const space = kind === "folder" ? this.spaceRow(item) : [];
     const path = ["~", ...folder.map(visible)].join("/");
     const title = el("h2", "", item ? visible(item.entry.name) : visible(folder.at(-1) ?? t("files.home")));
     const notes: Child[] = [];
@@ -1213,7 +1418,7 @@ export class Files {
       const { items } = this;
       const wanted = () => this.items === items && this.selected === item.index;
       const read = () => api.picture(this.number(), item.index);
-      void loadPicture(keyOf(listing.folder), item.entry, true, wanted, read).then((picture) => {
+      void loadPicture(keyOf(listing.folder), item.entry, "large", wanted, read).then((picture) => {
         if (!picture || !wanted() || !preview.isConnected) return;
         // WebKit can lose the contents of a canvas that is taken out and put back.
         const copy = el("canvas");
@@ -1231,29 +1436,77 @@ export class Files {
           const text = el("dd", "", value);
           if (title) text.title = title;
           return [el("dt", "", name), text];
-        })),
+        }), ...space),
       ...notes,
       el("div", "buttons", ...buttons),
       ...(kind === "folder" && folder.length > 0 ? this.options.explain(folder) : []),
     );
   }
 
+  /** Adding up a folder can take long, so it only happens on request. */
+  private spaceRow(item: Item | undefined): Child[] {
+    // No name is empty.
+    const key = item?.key ?? "";
+    const size = this.sizes.get(key);
+    const value = el("dd");
+    if (size === undefined) {
+      const button = el("button", "small", t("files.measure"));
+      button.type = "button";
+      button.onclick = () => {
+        const { sizes, listing } = this;
+        // A new one stops the old one.
+        for (const [other, known] of sizes) if (known === null) sizes.delete(other);
+        sizes.set(key, null);
+        this.renderDetail();
+        const isWaiting = () => sizes.get(key) === null;
+        const isHere = () => this.listing !== null && listing !== null && keyOf(this.listing.folder) === keyOf(listing.folder);
+        api.measure(this.number(), item?.index ?? null).then(
+          (result) => {
+            if (!isWaiting() || !isHere()) return;
+            sizes.set(key, result);
+            this.renderDetail();
+          },
+          (error: unknown) => {
+            if (!isWaiting() || !isHere() || (error as Partial<api.Failure>).code === "superseded") return;
+            sizes.delete(key);
+            this.renderDetail();
+            this.fail(error);
+          },
+        );
+      };
+      value.append(button);
+    } else if (size === null) value.textContent = t("files.measuring");
+    else {
+      const text = { size: formatSize(size.bytes), files: size.files.toLocaleString(language()) };
+      value.textContent = t(size.isIncomplete ? "files.space.least" : "files.space.text", text);
+    }
+    return [el("dt", "", t("files.space")), value];
+  }
+
   private renderNote(): void {
     const { note, legend } = this.ui;
     const hadFocus = note.contains(document.activeElement);
-    note.textContent = this.waiting ? t(`files.${this.waiting}`) : ([this.news?.(), this.error?.()].filter(Boolean).join(" ") || this.counts());
-    const undo = this.newsUndo;
-    if (undo !== null && !this.waiting) {
-      const button = el("button", "", t("restore"));
-      button.type = "button";
-      button.title = "Ctrl+Z";
-      button.onclick = () => this.undo(undo);
-      note.append(" ", button);
+    const undo = this.waiting ? null : this.newsUndo;
+    const text = this.waiting ? t(`files.${this.waiting}`) : ([this.news?.(), this.error?.()].filter(Boolean).join(" · ") || this.counts());
+    // Screen readers read it again when it is replaced.
+    const state = `${text}/${language()}/${undo?.join() ?? ""}`;
+    if (note.dataset.state !== state) {
+      note.dataset.state = state;
+      note.textContent = text;
+      if (undo) this.addUndo(undo);
     }
-    if (hadFocus) (note.querySelector("button") ?? this.ui.list).focus();
+    if (hadFocus && !note.contains(document.activeElement)) (note.querySelector("button") ?? this.ui.list).focus();
     note.classList.toggle("error", this.error !== null || this.waiting === "very-slow");
     const present = new Set(this.items.filter((item) => this.isShown(item)).map((item) => item.kind));
     legend.replaceChildren(...KINDS.filter((kind) => present.has(kind)).map((kind) => el("li", kind, t(`files.kind.${kind}`))));
+  }
+
+  private addUndo(ids: number[]): void {
+    const button = el("button", "", t("restore"));
+    button.type = "button";
+    button.title = "Ctrl+Z";
+    button.onclick = () => this.undo(ids);
+    this.ui.note.append(" ", button);
   }
 
   private counts(): string {

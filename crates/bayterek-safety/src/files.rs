@@ -228,9 +228,19 @@ impl Store {
             created: Some(Box::new(|| {
                 let mark = mark(target, &part.name)?;
                 made = Some(mark);
-                self.log().set_mark(change.id, mark)
+                self.log().set_mark(change.id, mark)?;
+                // Some filesystems cannot rename without replacing. Then the
+                // copy could never get its name, so find out while it is empty.
+                let mut probe = part.name.clone();
+                probe.push(".test");
+                let move_part =
+                    |from, to| move_checked(target, from, target, to, mark.inode, identify_entry);
+                move_part(&part.name, &probe)?;
+                move_part(&probe, &part.name)
             })),
             fits: false,
+            shares: false,
+            unchecked: 0,
         }
         .copy(parent, name, target, &part.name);
         let Some(mark) = made else {
@@ -503,7 +513,8 @@ impl Store {
                 // Something cannot be read now, so ask again next time.
                 Err(_) => continue,
             };
-            log.finish(change.id, result.as_ref().copied())?;
+            // On a full disk it stays unsettled, but that must not stop everything.
+            let _ = log.finish(change.id, result.as_ref().copied());
         }
         Ok(())
     }
@@ -525,6 +536,7 @@ impl Store {
         let is_new = change.mark.inode == 0
             && match found.kind {
                 DIRECTORY => is_empty(&folder, &part.name)?,
+                LINK => true,
                 _ => {
                     identify_entry(&folder, &part.name).is_ok() && {
                         let flags = AtFlags::SYMLINK_NOFOLLOW;

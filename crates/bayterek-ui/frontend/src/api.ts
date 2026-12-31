@@ -169,9 +169,25 @@ export const take = (listing: number, items: number[], copy: boolean) => invoke<
 /** How many bytes the running copy has. */
 export const copied = () => invoke<number>("copied");
 export const stopCopy = () => invoke<null>("stop_copy");
-export const paste = (listing: number) => invoke<Changes>("paste", { listing });
-export const putInto = (listing: number, items: number[], into: number) =>
+/** Into the shown folder, or into one of its folders. */
+export const paste = (listing: number, into: number | null) => invoke<Changes>("paste", { listing, into });
+/** A folder of the listing, one of `places`, or one on the way to the shown one. */
+export type Target = { item: number } | { place: number } | { depth: number };
+export const putInto = (listing: number, items: number[], into: Target) =>
   invoke<Changes>("put_into", { listing, items, into });
+/** Makes a folder for the entries. The first change is the folder. */
+export const gather = (listing: number, items: number[], name: string) =>
+  invoke<Changes>("gather", { listing, items, name });
+export interface Size {
+  bytes: number;
+  files: number;
+  folders: number;
+  isIncomplete: boolean;
+}
+/** The shown folder, or one of its folders. A newer call stops an older one. */
+export const measure = (listing: number, item: number | null) => invoke<Size>("measure", { listing, item });
+export const stopMeasuring = () => invoke<void>("stop_measuring");
+export const isOutdated = (listing: number) => invoke<boolean>("is_outdated", { listing });
 export const discard = (listing: number, items: number[]) => invoke<Changes>("discard", { listing, items });
 /** Takes back changes in this order. */
 export const undo = (ids: number[]) => invoke<Changes>("undo", { ids });

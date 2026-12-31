@@ -12,6 +12,7 @@
       <h1>Bayterek</h1>
       <nav>
         <button id="tab-leftovers" type="button"></button>
+        <button id="tab-graph" type="button"></button>
         <button id="tab-history" type="button"></button>
       </nav>
       <button id="scan" type="button"></button>
@@ -33,6 +34,11 @@
         <section id="list"></section>
       </div>
       <section id="detail" aria-live="polite"></section>
+    </main>
+    <main id="graph" hidden>
+      <canvas id="graph-canvas" role="img"></canvas>
+      <div id="graph-info"></div>
+      <ul id="graph-legend"></ul>
     </main>
     <main id="history" hidden></main>
     <dialog id="confirm" aria-labelledby="confirm-title">

@@ -1,5 +1,6 @@
 import * as api from "./api.js";
 import { diagram } from "./diagram.js";
+import { Graph, type Kind } from "./graph.js";
 import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
 
 type Child = Node | string;
@@ -27,8 +28,8 @@ const visible = (text: string) =>
   text.replace(/[\p{C}\u2028\u2029]/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
 
 const ui = {
-  tabs: { leftovers: byId("tab-leftovers"), history: byId("tab-history") },
-  views: { leftovers: byId("leftovers"), history: byId("history") },
+  tabs: { leftovers: byId("tab-leftovers"), graph: byId("tab-graph"), history: byId("tab-history") },
+  views: { leftovers: byId("leftovers"), graph: byId("graph"), history: byId("history") },
   scan: byId<HTMLButtonElement>("scan"),
   language: byId<HTMLSelectElement>("language"),
   message: byId("message"),
@@ -37,6 +38,8 @@ const ui = {
   place: byId<HTMLSelectElement>("place"),
   list: byId("list"),
   detail: byId("detail"),
+  graph: byId<HTMLCanvasElement>("graph-canvas"),
+  graphInfo: byId("graph-info"),
   confirm: byId<HTMLDialogElement>("confirm"),
   confirmBody: byId("confirm-body"),
   confirmYes: byId<HTMLButtonElement>("confirm-yes"),
@@ -390,9 +393,48 @@ function renderHistory(): Child[] {
   return [el("table", "", el("thead", "", el("tr", "", ...head, el("th"))), el("tbody", "", ...rows))];
 }
 
+const graph = new Graph(ui.graph, (index) => {
+  state.selected = index;
+  render();
+});
+/** The scan that the graph shows now. */
+let drawn: api.Scan | null = null;
+
+function kindOf(folder: api.Folder): Kind {
+  const status = statusOf(folder);
+  if (status === "leftover" || status === "unknown") return status;
+  return ["installed", "app", "program", "bayterek"].includes(status) ? "installed" : "known";
+}
+
+function renderGraph(scan: api.Scan | null): void {
+  ui.graph.setAttribute("aria-label", t("graph.label"));
+  byId("graph-legend").replaceChildren(
+    ...(["installed", "known", "unknown", "leftover"] as const).map((kind) => el("li", kind, t(`graph.${kind}`))),
+  );
+  if (scan !== drawn) {
+    drawn = scan;
+    const folders = scan?.folders ?? [];
+    graph.setFolders(
+      folders.map((folder) => ({
+        name: visible(folder.name),
+        place: visible(folder.place),
+        group: folder.group,
+        kind: kindOf(folder),
+      })),
+    );
+  }
+  graph.select(state.selected);
+  const folder = state.selected === null ? undefined : scan?.folders[state.selected];
+  ui.graphInfo.replaceChildren(
+    ...(folder
+      ? [el("h2", "", visible(folder.name)), el("p", "path", visible(folder.path)), el("p", "", originText(folder))]
+      : [el("p", "muted", t("graph.hint"))]),
+  );
+}
+
 function render(): void {
   document.documentElement.lang = language();
-  for (const tab of ["leftovers", "history"] as const) {
+  for (const tab of ["leftovers", "graph", "history"] as const) {
     ui.tabs[tab].textContent = t(`tab.${tab}`);
     ui.tabs[tab].setAttribute("aria-current", String(state.tab === tab));
     ui.views[tab].hidden = state.tab !== tab;
@@ -421,11 +463,16 @@ function render(): void {
   }
   ui.list.replaceChildren(...(scan ? renderList(scan) : state.busy ? [] : [el("p", "", t("list.failed"))]));
   ui.detail.replaceChildren(...(scan ? renderDetail(scan) : []));
+  renderGraph(scan);
   ui.views.history.replaceChildren(...renderHistory());
 }
 
+ui.tabs.graph.onclick = () => {
+  state.tab = "graph";
+  render();
+};
 ui.scan.onclick = () => {
-  state.tab = "leftovers";
+  if (state.tab === "history") state.tab = "leftovers";
   void scan();
 };
 ui.tabs.leftovers.onclick = () => {

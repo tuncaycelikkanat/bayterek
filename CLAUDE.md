@@ -28,7 +28,6 @@ Linux için açık kaynak, güvenilir bir temizlik aracı. Şu soruya gerekçeli
 
 **Yok (sonraya bırakıldı)**
 
-- 3D graph (ilişki graph'ı Aşama 4'te değerlendirilir)
 - Kalıcı silme
 - Ev dizini dışındaki dosyalar ve root yetkisi
 - dpkg, rpm, Snap
@@ -131,6 +130,7 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 | 2 | Çöpe gönderme, geri alma, günlük | Koruma testleri geçici dizinlerde geçer |
 | 3 | Tauri arayüzü: liste, ayrıntı paneli, onay ekranı | Tüm akış arayüzden tamamlanır |
 | 4 | Arama ve ilişki graph'ı | Seçili öğenin bağlantıları görünür |
+| 5 | 3D graph arayüzü: solda arama, ortada graph, sağda özellikler | Tüm akış yeni arayüzden tamamlanır |
 
 Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düzeltilir.
 
@@ -174,3 +174,11 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Seçili öğenin bağlantı listesi ve 2D şeması
 - [x] Gerçek sistemde örneklerin elle doğrulanması
 - [x] Bilinmeyen klasörler için ek kaynak kanıtları
+
+**Aşama 5**
+
+- [x] 3D graph denemesi (ayrı sekme, kütüphanesiz)
+- [ ] Proje sahibi görünümü onaylar
+- [ ] Üç bölümlü beyaz arayüz, koyu tema seçeneği
+- [ ] Seçim, kamera ve arama sonucunu vurgulama
+- [ ] Klavye, hareketi azaltma ve çöp akışının gerçek pencerede denenmesi

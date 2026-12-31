@@ -64,6 +64,18 @@ h2:focus { outline: none; }
 .diagram .branch:not(.selected):hover rect { stroke: var(--accent); }
 .diagram .link { fill: none; stroke: var(--accent); stroke-width: 2; }
 .diagram .unsure { stroke: var(--muted); stroke-dasharray: 5 5; }
+/* A trial. It is always light, whatever the desktop uses. */
+#graph { position: relative; color-scheme: light; color: var(--text); background: radial-gradient(circle at 50% 42%, #ffffff 35%, #eef2f3 100%); }
+#graph canvas { display: block; position: absolute; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#graph canvas:active { cursor: grabbing; }
+#graph canvas.over { cursor: pointer; }
+#graph-info { position: absolute; top: 1rem; left: 1rem; max-width: min(26rem, 60%); pointer-events: none; }
+#graph-legend { position: absolute; bottom: 1rem; left: 1rem; margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0.2rem 1.1rem; font-size: 0.85rem; color: var(--muted); pointer-events: none; }
+#graph-legend li::before { content: ""; display: inline-block; width: 0.7em; height: 0.7em; margin-right: 0.45em; border-radius: 50%; }
+#graph-legend .installed::before { background: #1f9d76; }
+#graph-legend .known::before { background: #3f7fe0; }
+#graph-legend .unknown::before { background: #a9b4bd; }
+#graph-legend .leftover::before { background: #f0672e; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.6rem 0.5rem 0; border-bottom: 1px solid var(--line); }
 dialog { width: min(34rem, 92vw); color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1.2rem; }

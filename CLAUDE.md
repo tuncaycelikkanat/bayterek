@@ -132,10 +132,10 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 
 - [x] Ortak sağlayıcı arayüzü
 - [x] Flatpak sağlayıcısı ve `~/.var/app` kuralı
-- [ ] pacman sağlayıcısı: kurulu paketler ve `pacman.log` geçmişi
-- [ ] Kanıt, güven ve içerik türü kuralları (Flatpak tamam, pacman bekliyor)
+- [x] pacman sağlayıcısı: kurulu paketler ve `pacman.log` geçmişi
+- [x] Kanıt, güven ve içerik türü kuralları
 - [x] `bayterek scan` çıktısı
-- [ ] Sonuçların gerçek sistemde elle doğrulanması (Flatpak elemeleri doğrulandı; gerçek kalıntı örneği yok)
+- [ ] Sonuçların gerçek sistemde elle doğrulanması (elemeler doğrulandı; iki kaynakta da gerçek kalıntı örneği yok)
 
 **Aşama 2**
 

@@ -9,16 +9,53 @@ use bayterek_core::{
 };
 use bayterek_providers::ProviderError;
 
-pub fn scan_result(result: &ScanResult) -> String {
+pub const FLATPAK_NEEDED: &str =
+    "the Flatpak list is needed to rule out apps that are still installed";
+
+#[derive(Clone, Copy)]
+pub enum Source {
+    Flatpak,
+    Pacman,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Flatpak => "Flatpak",
+            Self::Pacman => "pacman",
+        }
+    }
+}
+
+pub fn problem(source: Source, message: &str) -> String {
+    format!("{} scan is incomplete: {message}", source.name())
+}
+
+pub fn scan_results(results: &[(Source, ScanResult)]) -> String {
+    let mut sections: Vec<_> = results
+        .iter()
+        .map(|(source, result)| section(*source, result))
+        .collect();
+    if results
+        .iter()
+        .any(|(_, result)| !result.leftovers.is_empty())
+    {
+        sections
+            .push("Nothing was changed. A leftover can still contain files you want.\n".to_owned());
+    }
+    sections.join("\n")
+}
+
+fn section(source: Source, result: &ScanResult) -> String {
     let mut text = String::new();
+    let source = source.name();
     if result.leftovers.is_empty() {
-        text.push_str("No Flatpak leftovers found.\n");
+        let _ = writeln!(text, "No {source} leftovers found.");
     } else {
-        text.push_str("Flatpak leftovers:\n");
+        let _ = writeln!(text, "{source} leftovers:");
         for leftover in &result.leftovers {
             push_leftover(&mut text, leftover);
         }
-        text.push_str("\nNothing was changed. A leftover can still contain files you want.\n");
     }
 
     let mut skipped: BTreeMap<SkipReason, Vec<String>> = BTreeMap::new();
@@ -61,9 +98,13 @@ fn push_leftover(text: &mut String, leftover: &Leftover) {
     let _ = writeln!(
         text,
         "    Reason:     {}",
-        match leftover.evidence {
+        match &leftover.evidence {
             Evidence::FlatpakLaunchedButNotInstalled =>
-                "the app was launched before, but is not installed now",
+                "the app was launched before, but is not installed now".to_owned(),
+            Evidence::PacmanRemovedSameName { package } =>
+                format!("pacman removed the package '{package}', which has the same name"),
+            Evidence::PacmanRemovedSimilarName { package } =>
+                format!("pacman removed the package '{package}', which has a similar name"),
         }
     );
     if contents.user_data.files > 0 {
@@ -98,6 +139,9 @@ fn skip_reason(reason: SkipReason) -> &'static str {
             "Created by KDE's plasma-browser-integration, not by the app"
         }
         SkipReason::NoEvidence => "Unclear, no evidence of a removed app",
+        SkipReason::VariantInstalled => "Another variant or a replacement is installed",
+        SkipReason::ProgramExists => "A program with this name exists outside pacman",
+        SkipReason::ModifiedAfterRemoval => "Changed after the package was removed",
         SkipReason::Unreadable => "Could not be read",
     }
 }
@@ -111,8 +155,11 @@ pub fn provider_error(error: &ProviderError) -> String {
         ProviderError::UnexpectedOutput { command, line } => {
             format!("'{command}' printed an unexpected line: '{}'", escape(line))
         }
+        ProviderError::FileUnreadable { path, detail } => {
+            format!("could not read {}: {detail}", printable(path.as_os_str()))
+        }
     };
-    format!("cannot tell which apps are installed, so nothing was scanned: {reason}")
+    format!("cannot tell which programs are installed or removed: {reason}")
 }
 
 pub fn scan_error(error: &ScanError) -> String {

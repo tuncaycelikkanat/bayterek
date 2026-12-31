@@ -1,0 +1,17 @@
+#!/bin/sh
+# Fake pacman for tests: $HOME/pacman-list holds the installed packages and
+# $HOME/pacman-provided one name that another package provides.
+case "$1" in
+-Qq) exec cat "$HOME/pacman-list" ;;
+-T)
+    shift
+    provided=
+    [ ! -f "$HOME/pacman-provided" ] || provided=$(cat "$HOME/pacman-provided")
+    code=0
+    for name in "$@"; do
+        [ "$name" = "$provided" ] || { echo "$name"; code=127; }
+    done
+    exit "$code"
+    ;;
+*) exit 64 ;;
+esac

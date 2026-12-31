@@ -3,7 +3,8 @@
 Bayterek (also spelled Baiterek) is a trustworthy leftover file cleaner for Linux.
 It aims to answer one question, with evidence: *where did this file come from, and can I delete it?*
 
-> **Status:** early development. `bayterek scan` lists leftovers of removed Flatpak apps.
+> **Status:** early development. `bayterek scan` lists leftovers of removed Flatpak apps
+> and pacman packages.
 > It is read-only; nothing can be cleaned yet.
 
 The first version will cover the home directory on systems using pacman and Flatpak.

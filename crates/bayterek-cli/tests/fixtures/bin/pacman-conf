@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fake pacman-conf for tests.
+[ "$*" = "LogFile" ] || exit 64
+echo "$HOME/pacman.log"

@@ -5,7 +5,15 @@ version = 4
 [[package]]
 name = "bayterek-cli"
 version = "0.1.0"
+dependencies = [
+ "bayterek-core",
+ "bayterek-providers",
+]
 
 [[package]]
 name = "bayterek-core"
+version = "0.1.0"
+
+[[package]]
+name = "bayterek-providers"
 version = "0.1.0"

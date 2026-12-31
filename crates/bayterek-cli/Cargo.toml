@@ -10,5 +10,9 @@ publish.workspace = true
 name = "bayterek"
 path = "src/main.rs"
 
+[dependencies]
+bayterek-core = { path = "../bayterek-core" }
+bayterek-providers = { path = "../bayterek-providers" }
+
 [lints]
 workspace = true

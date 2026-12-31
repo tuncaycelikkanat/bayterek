@@ -77,11 +77,14 @@ Paketler `crates/` altında `bayterek-` ön ekiyle durur ve ihtiyaç duyulan aş
 
 | Kanıt | Güven |
 | --- | --- |
-| `~/.var/app/<id>` var, uygulama hiçbir Flatpak kurulumunda (sistem veya kullanıcı) yok | Yüksek |
+| `~/.var/app/<id>` içinde çalıştırılma izi var, uygulama hiçbir Flatpak kurulumunda (sistem veya kullanıcı) yok | Yüksek |
 | Klasör adı, `pacman.log`'da kaldırıldığı görülen ve şu an kurulu olmayan paketin adıyla birebir eşleşiyor | Yüksek |
 | Kaldırılmış bir paketle yalnızca ad benzerliği var | Tahmin |
 | Kaldırıldığına dair kanıt yok | Listelenmez |
 
+- Flatpak'ta çalıştırılma izi, `cache`, `config` ve `data` klasörlerinin birlikte bulunmasıdır. Yalnızca klasörün var olması kanıt değildir: KDE'nin `plasma-browser-integration` paketi, hiç kurulmamış tarayıcılar için de `~/.var/app/<id>` oluşturur.
+- Flatpak'ta elenen klasörler nedeniyle sayılır: kurulu, başka program oluşturmuş, belirsiz veya okunamıyor.
+- Flatpak içerik türleri: `cache` ve `.ld.so` önbellek, `config` ayar, geri kalan her şey kullanıcı verisidir.
 - Paketi olmayan dosya kendiliğinden kalıntı değildir. Program AppImage, pip, cargo, npm veya elle kurulmuş olabilir.
 - Aynı uygulama başka bir yoldan (pacman, Flatpak, AppImage, `~/.local/bin`) hâlâ kuruluysa güven düşürülür veya öğe listelenmez.
 - Paket sonradan yeniden kurulmuş, yeniden adlandırılmış veya başka paketle değiştirilmiş olabilir. Yalnızca günlükteki kaldırma satırına değil, şu anki duruma da bak.
@@ -121,12 +124,12 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 
 **Aşama 1**
 
-- [ ] Ortak sağlayıcı arayüzü
-- [ ] Flatpak sağlayıcısı ve `~/.var/app` kuralı
+- [x] Ortak sağlayıcı arayüzü
+- [x] Flatpak sağlayıcısı ve `~/.var/app` kuralı
 - [ ] pacman sağlayıcısı: kurulu paketler ve `pacman.log` geçmişi
-- [ ] Kanıt, güven ve içerik türü kuralları
-- [ ] `bayterek scan` çıktısı
-- [ ] Sonuçların gerçek sistemde elle doğrulanması
+- [ ] Kanıt, güven ve içerik türü kuralları (Flatpak tamam, pacman bekliyor)
+- [x] `bayterek scan` çıktısı
+- [ ] Sonuçların gerçek sistemde elle doğrulanması (Flatpak elemeleri doğrulandı; gerçek kalıntı örneği yok)
 
 **Aşama 2**
 

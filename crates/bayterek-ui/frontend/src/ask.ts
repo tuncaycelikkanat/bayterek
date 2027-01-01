@@ -1,6 +1,6 @@
 // Small questions in a dialog: a name, or yes and no.
 
-import { byId, el } from "./dom.js";
+import { announce, byId, el } from "./dom.js";
 import { t } from "./i18n.js";
 
 interface Question {
@@ -46,7 +46,7 @@ export function ask(question: Question): Promise<string | null> {
   const check = () => {
     const text = question.value === undefined ? null : (question.check?.(input.value) ?? null);
     // An empty field needs no explanation.
-    problem.textContent = input.value ? text : "";
+    announce(problem, input.value ? (text ?? "") : "");
     yes.disabled = text !== null;
   };
   input.oninput = check;

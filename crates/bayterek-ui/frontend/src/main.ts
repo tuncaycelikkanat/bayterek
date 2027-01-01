@@ -1,6 +1,6 @@
 import * as api from "./api.js";
 import { diagram } from "./diagram.js";
-import { type Child, byId, el, visible } from "./dom.js";
+import { type Child, announce, byId, el, visible } from "./dom.js";
 import { Files } from "./files.js";
 import { Graph, type Kind } from "./graph.js";
 import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
@@ -16,6 +16,7 @@ const ui = {
   status: byId<HTMLSelectElement>("status"),
   place: byId<HTMLSelectElement>("place"),
   list: byId("list"),
+  found: byId("found"),
   detail: byId("detail"),
   graph: byId<HTMLCanvasElement>("graph-canvas"),
   graphAll: byId<HTMLButtonElement>("graph-all"),
@@ -55,6 +56,7 @@ function failureText(error: unknown): string {
 /** Runs one command at a time and shows its error, if any. */
 async function run(busy: Key, work: () => Promise<void>): Promise<void> {
   if (state.busy) return;
+  const before = document.activeElement;
   state.busy = busy;
   state.message = null;
   render();
@@ -67,7 +69,8 @@ async function run(busy: Key, work: () => Promise<void>): Promise<void> {
   render();
   // Rendering may have removed or disabled the element that had the focus.
   if (document.activeElement === document.body) {
-    (ui.message.hidden ? ui.tabs[state.tab] : ui.message).focus();
+    if (!ui.message.textContent && before instanceof HTMLElement) before.focus();
+    if (document.activeElement === document.body) (ui.message.textContent ? ui.message : ui.tabs[state.tab]).focus();
   }
   showHistory();
 }
@@ -134,6 +137,8 @@ function askToTrash(number: number, item: number, leftover: api.Leftover): void 
   };
   ui.confirm.showModal();
   ui.confirmNo.focus();
+  // With large text, the focus would scroll past the question.
+  ui.confirm.scrollTop = 0;
 }
 
 function contents(leftover: api.Leftover): string {
@@ -435,6 +440,8 @@ function renderHistory(): Child[] {
     if (entry.undo) {
       const button = el("button", "", t(entry.undoLabel));
       button.type = "button";
+      // All buttons of the column have the same text.
+      button.setAttribute("aria-label", `${t(entry.undoLabel)}: ${entry.what}, ${entry.path}`);
       button.disabled = state.busy !== null;
       button.onclick = () => void entry.undo?.();
       last.append(button);
@@ -449,7 +456,7 @@ function renderHistory(): Child[] {
       last,
     );
   });
-  return [el("table", "", el("thead", "", el("tr", "", ...head, el("th"))), el("tbody", "", ...rows))];
+  return [el("table", "", el("thead", "", el("tr", "", ...head, el("th", "", el("span", "spoken", t("files.more"))))), el("tbody", "", ...rows))];
 }
 
 /** Shows what the last scan says about a folder of the file browser. */
@@ -503,6 +510,8 @@ const files = new Files({
   },
 });
 const graph = new Graph(ui.graph, select);
+/** What the details were made from. Screen readers would read new ones again. */
+let drawnDetail: unknown[] = [];
 /** The scan that the graph shows now. */
 let drawn: api.Scan | null = null;
 
@@ -567,8 +576,9 @@ function render(): void {
   ui.confirmYes.textContent = t("confirm.yes");
 
   const message = state.busy ? { error: false, text: () => t(state.busy!) } : state.message;
-  ui.message.hidden = message === null;
-  ui.message.textContent = message?.text() ?? "";
+  const text = message?.text() ?? "";
+  // It is never hidden, because screen readers miss the text of what just appears.
+  announce(ui.message, text);
   ui.message.className = message?.error ? "error" : "";
 
   const { scan } = state;
@@ -584,7 +594,12 @@ function render(): void {
   const reachable = items();
   const first = reachable.find((item) => item.getAttribute("aria-current") === "true") ?? reachable[0];
   for (const item of reachable) item.tabIndex = item === first ? 0 : -1;
-  ui.detail.replaceChildren(...(scan ? renderDetail(scan) : []));
+  const detail = [scan, state.selected, state.busy, language()];
+  if (detail.some((value, index) => value !== drawnDetail[index])) {
+    drawnDetail = detail;
+    ui.detail.replaceChildren(...(scan ? renderDetail(scan) : []));
+  }
+  announce(ui.found, scan && isFiltered() ? t("files.found", { count: reachable.length }) : "");
   renderGraph(scan);
   files.render();
   ui.views.history.replaceChildren(...renderHistory());

@@ -1103,9 +1103,10 @@ export class Droplets {
       node.named = true;
       const note = node.center && node === center?.node ? (this.scene?.note ?? "") : "";
       taken.push([x - half, y, x + half, y + size + (note ? 18 : 2)]);
-      context.globalAlpha = (strong ? 1 : clamp(item.alpha + 0.2, 0.66 * node.presence, 0.95)) * clamp(node.grown, 0, 1) * (this.still.matches ? 1 : node.nameAlpha);
-      // A plate in the color of the background keeps names readable.
       const chosen = this.isChosen(node) && (this.chosen.size <= MANY_CHOSEN || node.index === this.selected);
+      // A faded plate would hide the name on it.
+      context.globalAlpha = (strong ? 1 : chosen ? node.presence : clamp(item.alpha + 0.2, 0.66 * node.presence, 0.95)) * clamp(node.grown, 0, 1) * (this.still.matches ? 1 : node.nameAlpha);
+      // An edge in the color of the background keeps names readable.
       if (chosen) {
         context.fillStyle = colors.accent;
         context.beginPath();

@@ -4,7 +4,7 @@
 
 import * as api from "./api.js";
 import { ask, isAsking } from "./ask.js";
-import { type Child, byId, el, visible } from "./dom.js";
+import { type Child, announce, byId, el, visible } from "./dom.js";
 import { type DropItem, Droplets, type Way } from "./droplets.js";
 import { type Change, Details, canOpen } from "./details.js";
 import { Folder, type Item, SORTS, keyOf } from "./folder.js";
@@ -181,7 +181,7 @@ export class Files {
       explain: (names) => options.explain(names),
       showOutside: () => this.showOutside(),
       fail: (error) => this.fail(error),
-      speak: (text) => (ui.spoken.textContent = text),
+      speak: (text) => announce(ui.spoken, text),
       leave: () => ui.list.focus(),
     });
     // Downloads and other programs change folders, too.
@@ -449,7 +449,7 @@ export class Files {
     if (!item || !this.listing) return this.closePreview();
     const name = visible(item.entry.name);
     if (!hasPicture(item.entry)) {
-      this.ui.spoken.textContent = `${name}, ${t("files.preview.none")}`;
+      announce(this.ui.spoken, `${name}, ${t("files.preview.none")}`);
       return this.preview.show(name, null, t("files.preview.none"));
     }
     const { items } = this.folder;
@@ -457,7 +457,9 @@ export class Files {
     this.preview.show(name, null, t("files.preview.waiting"));
     const read = () => api.picture(this.number(), item.index);
     void loadPicture(this.place(), item.entry, "full", wanted, read).then((picture) => {
-      if (wanted()) this.preview.show(name, picture, t("files.preview.none"));
+      if (!wanted()) return;
+      this.preview.show(name, picture, t("files.preview.none"));
+      if (!picture) announce(this.ui.spoken, `${name}, ${t("files.preview.none")}`);
     });
   }
 
@@ -828,7 +830,7 @@ export class Files {
     const watch = setInterval(() => void api.copied().then(show), 400);
     this.ui.progress.hidden = false;
     show(0);
-    this.ui.spoken.textContent = this.ui.copied.textContent;
+    announce(this.ui.spoken, this.ui.copied.textContent ?? "");
     void this.change(work, news, follow).finally(() => {
       clearInterval(watch);
       const hadFocus = document.activeElement === this.ui.stop;
@@ -1095,9 +1097,9 @@ export class Files {
     this.details.render();
     this.renderNote();
     if (this.preview.isOpen) this.showPreview();
-    this.ui.spoken.textContent = item
-      ? [visible(item.entry.name), t(`files.kind.${item.kind}`), sizeText(item.entry)].filter(Boolean).join(", ")
-      : "";
+    // The list tells about its rows itself.
+    const isSilent = !item || document.activeElement === this.ui.list;
+    announce(this.ui.spoken, isSilent ? "" : [visible(item.entry.name), t(`files.kind.${item.kind}`), sizeText(item.entry)].filter(Boolean).join(", "));
   }
 
   private chosenText(): string {
@@ -1286,7 +1288,8 @@ export class Files {
     const state = `${text}/${language()}/${undo?.join() ?? ""}/${this.refused}`;
     if (note.dataset.state !== state) {
       note.dataset.state = state;
-      note.textContent = text;
+      note.replaceChildren();
+      announce(note, text);
       if (undo) this.addToNote(t("undo"), () => this.undo(undo), "Ctrl+Z");
       if (this.refused && !this.waiting) this.addToNote(t("files.showOutside"), () => this.showOutside());
     }

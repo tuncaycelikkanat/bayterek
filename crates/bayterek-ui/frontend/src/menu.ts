@@ -1,6 +1,7 @@
 // A context menu that works with the mouse and the keyboard.
 
 import { byId, el } from "./dom.js";
+import { t } from "./i18n.js";
 
 export interface MenuItem {
   label: string;
@@ -24,6 +25,7 @@ export function showMenu(x: number, y: number, items: (MenuItem | null)[]): void
   const before = document.activeElement;
   const menu = el("div", "menu card");
   menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", t("files.more"));
   menu.tabIndex = -1;
   const buttons: HTMLButtonElement[] = [];
   for (const item of items) {

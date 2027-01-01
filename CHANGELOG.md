@@ -10,14 +10,17 @@
   action is in the history and can be taken back, as long as nobody changed the files since.
   Nothing is replaced or deleted for good.
 - Drags entries onto folders, places and the path to move them, or to copy them with Ctrl.
-  Collects chosen entries in a new
-  folder.
+  Collects chosen entries in a new folder.
 - Shows a picture large with Space, and adds up a folder on request.
 - Links the cleanup to the browser: "Look inside" for a folder, and where a folder in the
   browser came from.
 - Opens the window maximised on small screens.
 - The history can be read while something is being moved, and one unfinished action that
   cannot be settled does not stop the others.
+- Suggests fewer wrong leftovers: finds AppImages whose name starts with the vendor and in
+  more folders, notices a replacement of a `-bin` or `-git` package, and leaves out folders
+  that many programs share and removals with a date in the future.
+- Scans pacman folders also when the desktop made a Flatpak folder but Flatpak is missing.
 
 ## 0.1.0 (2026-12-31)
 

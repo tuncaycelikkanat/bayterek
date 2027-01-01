@@ -395,13 +395,15 @@ mod tests {
         assert!(mount_points(b"").is_empty());
     }
 
+    /// A path beside the test program, so inside the target directory.
+    fn temporary(test: &str) -> PathBuf {
+        let program = std::env::current_exe().unwrap().canonicalize().unwrap();
+        program.with_file_name(format!("core-{test}-{}", std::process::id()))
+    }
+
     #[test]
     fn does_not_touch_mount_points() {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()
-            .unwrap()
-            .join(format!("core-mounts-{}", std::process::id()));
+        let home = temporary("mounts");
         fs::create_dir_all(home.join("disk/inner")).unwrap();
         let mounts = BTreeSet::from([home.clone(), home.join("disk")]);
 
@@ -426,11 +428,7 @@ mod tests {
 
     #[test]
     fn measures_without_following_links() {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()
-            .unwrap()
-            .join(format!("core-measure-{}", std::process::id()));
+        let home = temporary("measure");
         fs::create_dir_all(home.join("a/b")).unwrap();
         fs::create_dir_all(home.join("other")).unwrap();
         fs::write(home.join("other/large"), vec![1; 1 << 20]).unwrap();

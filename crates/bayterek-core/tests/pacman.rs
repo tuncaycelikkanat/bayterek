@@ -168,6 +168,24 @@ fn program_outside_pacman_blocks() {
 }
 
 #[test]
+fn directories_with_many_users_are_no_leftovers() {
+    let home = Home::new("shared");
+    for directory in [
+        ".config/Electron",
+        ".local/share/icons",
+        ".local/share/bayterek",
+    ] {
+        home.write(&format!("{directory}/a"));
+    }
+    let result = home.scan(&home.state(&["electron", "icons", "bayterek"]));
+    assert!(result.leftovers.is_empty(), "{result:?}");
+    assert_eq!(result.skipped.len(), 3);
+    for skipped in &result.skipped {
+        assert_eq!(skipped.reason, SkipReason::NoEvidence);
+    }
+}
+
+#[test]
 fn newer_file_blocks() {
     let home = Home::new("newer");
     home.write(".config/zip/old");

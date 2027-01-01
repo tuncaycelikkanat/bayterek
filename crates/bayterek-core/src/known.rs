@@ -187,6 +187,13 @@ pub(crate) fn shared(place: &str, name: &str) -> Option<Origin> {
         .then_some(Origin::Shared)
 }
 
+/// Whether other programs use the directory too, so that the removal of one
+/// package says nothing about it.
+pub(crate) fn has_many_users(place: &str, name: &str) -> bool {
+    // Electron apps that set no name of their own share this directory.
+    shared(place, name).is_some() || (place, name) == (".config", "Electron")
+}
+
 /// A program that uses such a directory. It may not be installed.
 pub(crate) fn program(place: &str, name: &str) -> Option<Origin> {
     PROGRAMS

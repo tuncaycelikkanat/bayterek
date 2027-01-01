@@ -132,14 +132,13 @@ impl Browser {
                     None => (Vec::new(), 0, false),
                 },
                 Step::Back | Step::Forward => {
-                    let position = if step == Step::Back {
-                        state.position.checked_sub(1)
+                    let at = if step == Step::Back {
+                        state.earlier()
                     } else {
-                        Some(next)
+                        state.later()
                     };
-                    let visit = position.and_then(|at| Some((state.visits.get(at)?, at)));
-                    let (folder, at) = visit.ok_or_else(|| ErrorView::new("no-visit"))?;
-                    (folder.clone(), at, true)
+                    let at = at.ok_or_else(|| ErrorView::new("no-visit"))?;
+                    (state.visits[at].clone(), at, true)
                 }
                 Step::Refresh => (current.unwrap_or_default(), state.position, true),
             }
@@ -201,9 +200,12 @@ impl Browser {
         let (mut folder, entry) = self.optional_entry(listing, item)?;
         folder.extend(entry.map(|entry| entry.name));
         let path = App::from_env()?.path_of(&folder);
+        // A terminal would run what comes before a line break.
         path.into_os_string()
             .into_string()
-            .map_err(|_| ErrorView::new("not-text"))
+            .ok()
+            .filter(|path| !path.contains(char::is_control))
+            .ok_or_else(|| ErrorView::new("not-text"))
     }
 
     /// The bytes of a picture that is small enough to show.
@@ -483,8 +485,8 @@ impl Browser {
             entries,
         };
         let mut view = ListingView::new(request, &folder, &state.shown.entries, &locked);
-        view.can_back = state.position > 0;
-        view.can_forward = state.position + 1 < state.visits.len();
+        view.can_back = state.earlier().is_some();
+        view.can_forward = state.later().is_some();
         Ok(view)
     }
 
@@ -544,6 +546,21 @@ pub fn undo(ids: Vec<i64>) -> Result<ChangesView, ErrorView> {
 }
 
 impl State {
+    /// The last visit of another folder. When a folder between two visits of
+    /// the same one is gone, going to the same one would seem to do nothing.
+    fn earlier(&self) -> Option<usize> {
+        let current = self.visits.get(self.position)?;
+        (0..self.position)
+            .rev()
+            .find(|&at| self.visits[at] != *current)
+    }
+
+    /// The next visit of another folder.
+    fn later(&self) -> Option<usize> {
+        let current = self.visits.get(self.position)?;
+        (self.position + 1..self.visits.len()).find(|&at| self.visits[at] != *current)
+    }
+
     fn folder_at(&self, listing: u32, item: usize) -> Result<OsString, ErrorView> {
         let entry = self
             .shown
@@ -633,6 +650,10 @@ mod tests {
 
         let opened = browser.open_path(&home.join("a")).unwrap();
         assert_eq!(opened.folder, ["a"]);
+        // The same folder twice is one step back.
+        browser.open_path(&home.join("a")).unwrap();
+        assert!(browser.go(Step::Back).unwrap().folder.is_empty());
+        assert_eq!(browser.go(Step::Forward).unwrap().folder, ["a"]);
         assert_eq!(code(browser.open_path(Path::new("/etc"))), "not-a-folder");
         // The position of a late request can belong to another folder now.
         let late = browser.show(vec!["b".into()], 0, true);
@@ -685,6 +706,7 @@ mod tests {
             let executable = fs::Permissions::from_mode(0o755);
             fs::set_permissions(home.join("d.txt"), executable).unwrap();
             symlink("a file.txt", home.join("e.txt")).unwrap();
+            fs::write(home.join("f\nrm x\n"), "text").unwrap();
         });
     }
 
@@ -860,8 +882,19 @@ mod tests {
             browser.path(view.listing, item("a file.txt")).unwrap(),
             path
         );
+        let odd = browser.path(view.listing, item("f\nrm x\n"));
+        assert_eq!(odd.unwrap_err().code, "not-text");
         let bytes = browser.picture(view.listing, item("a file.txt").unwrap());
         assert_eq!(bytes.unwrap(), b"text");
+
+        // Only the permissions change, so it is still the listed file.
+        let set_mode = |mode| {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(home.join("a file.txt"), mode).unwrap();
+        };
+        set_mode(0o755);
+        assert_eq!(open("a file.txt"), Err("program"));
+        set_mode(0o644);
 
         fs::remove_file(home.join("a file.txt")).unwrap();
         fs::write(home.join("a file.txt"), "another").unwrap();

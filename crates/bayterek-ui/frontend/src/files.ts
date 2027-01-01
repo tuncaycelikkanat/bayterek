@@ -632,6 +632,10 @@ export class Files {
       // Another process was in the way, so the same undo can work later.
       const left = changes ? changes.failed.filter(({ error }) => error.code === "busy").map(({ position }) => order[position]!) : order;
       if (left.length > 0) this.undoable.push(left.reverse());
+      const lost = changes?.failed.filter(({ error }) => error.code !== "busy") ?? [];
+      if (lost.length === 0) return;
+      this.error = () => t("files.undoFailed", { what: whatText(lost), reason: this.options.failureText(lost[0]!.error) });
+      this.renderNote();
     });
   }
 
@@ -1020,6 +1024,8 @@ export class Files {
       return;
     }
     const way = this.wayTo(listing);
+    // The pause belongs to the folder that always changed.
+    if (!same) this.pause = this.nextPause = 0;
     this.listing = listing;
     closeMenu();
     this.watchFailed = false;

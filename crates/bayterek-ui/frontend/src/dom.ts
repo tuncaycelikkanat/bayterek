@@ -18,9 +18,18 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
+// Joiners change the look inside an emoji of several parts and inside Persian
+// words. They come first, because WebKit cannot look behind an emoji.
+const PART = String.raw`\p{ExtPict}[\p{EMod}\ufe0f]*`;
+const JOINED = String.raw`${PART}(?:\u200d${PART})+|\p{Script=Arabic}+(?:\u200c\p{Script=Arabic}+)+`;
+/** Some of the empty characters count as letters. */
+const HIDDEN = String.raw`[\p{C}\u2028\u2029\u034f\u115f\u1160\u180b-\u180f\u2800\u3164\uffa0\u{e0100}-\u{e01ef}]`;
+const JOINED_OR_HIDDEN = new RegExp(`${JOINED}|(${HIDDEN})`, "gu");
+
 /** Makes invisible characters visible, so that a file name cannot mislead. */
 export const visible = (text: string) =>
-  text.replace(/[\p{C}\u2028\u2029]/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
+  // Of a name that has only spaces, nothing would be there to see.
+  text.replace(text.trim() ? JOINED_OR_HIDDEN : /(.)/gsu, (found: string, hidden?: string) => (hidden ? `\\u{${hidden.codePointAt(0)?.toString(16)}}` : found));
 
 /** The same picture for another place. WebKit can also lose the contents of a canvas that is moved. */
 export function copyOf(picture: HTMLCanvasElement): HTMLCanvasElement {

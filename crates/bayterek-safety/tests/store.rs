@@ -327,3 +327,33 @@ fn an_action_that_cannot_be_settled_does_not_stop_the_others() {
     fs::rename(home.at("elsewhere"), &trash).unwrap();
     assert_eq!(home.store().restore(id), Ok(path));
 }
+
+/// The record of the trash lies beside what it should name, so only the name
+/// itself can be refused.
+#[test]
+fn a_damaged_journal_does_not_lead_out_of_the_trash() {
+    let home = Home::new("outside");
+    let path = home.app(".config/zip");
+    let keys = home.app(".ssh");
+    let id = home.store().trash(&path, &identity(&path)).unwrap();
+    let record = home.at(".ssh.trashinfo");
+    fs::copy(home.at(".local/share/Trash/info/zip.trashinfo"), &record).unwrap();
+    for name in ["../../../../.ssh", keys.to_str().unwrap()] {
+        home.sql(&format!(
+            "UPDATE actions SET state = 'done', inode = {}, trash_name = CAST('{name}' AS BLOB) \
+             WHERE id = {id}",
+            identity(&keys).inode
+        ));
+        assert_eq!(home.store().restore(id), Err(Failure::NotInTrash));
+        assert_intact(&keys);
+
+        // The next start looks for what the record names, too.
+        home.sql(&format!(
+            "UPDATE actions SET state = 'pending', inode = 1 WHERE id = {id}"
+        ));
+        fs::rename(&keys, home.at("elsewhere")).unwrap();
+        drop(home.store());
+        assert!(record.exists());
+        fs::rename(home.at("elsewhere"), &keys).unwrap();
+    }
+}

@@ -7,6 +7,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -19,7 +20,7 @@ const EXECUTE_BITS: u32 = 0o111;
 
 /// Names of files that run something or install something. Names are compared
 /// without case.
-const REFUSED_ENDINGS: [&str; 46] = [
+const REFUSED_ENDINGS: [&str; 48] = [
     "apk",
     "appx",
     "appimage",
@@ -49,6 +50,7 @@ const REFUSED_ENDINGS: [&str; 46] = [
     "msi",
     "msix",
     "msp",
+    "oxt",
     "pif",
     "ps1",
     "reg",
@@ -60,6 +62,7 @@ const REFUSED_ENDINGS: [&str; 46] = [
     "snap",
     "so",
     "vbe",
+    "vbox-extpack",
     "vbs",
     "vsix",
     "wsf",
@@ -68,7 +71,7 @@ const REFUSED_ENDINGS: [&str; 46] = [
     "zsh",
 ];
 
-const REFUSED_TYPES: [&str; 25] = [
+const REFUSED_TYPES: [&str; 29] = [
     "application/java-archive",
     "application/vnd.android.package-archive",
     "application/vnd.appimage",
@@ -77,6 +80,7 @@ const REFUSED_TYPES: [&str; 25] = [
     "application/vnd.flatpak.ref",
     "application/vnd.flatpak.repo",
     "application/vnd.microsoft.portable-executable",
+    "application/vnd.openofficeorg.extension",
     "application/x-desktop",
     "application/x-executable",
     "application/x-iso9660-appimage",
@@ -88,9 +92,12 @@ const REFUSED_TYPES: [&str; 25] = [
     "application/x-msdownload",
     "application/x-msi",
     "application/x-pie-executable",
+    "application/x-python-bytecode",
     "application/x-rpm",
     "application/x-sharedlib",
     "application/x-shellscript",
+    "application/x-source-rpm",
+    "application/x-virtualbox-vbox-extpack",
     "inode/symlink",
     "application/x-alpm-package",
     "text/x-shellscript",
@@ -138,6 +145,10 @@ pub(crate) fn open(home: &Path, folder: &[OsString], entry: &Entry) -> Result<()
         return Err(OpenError::NoHandler(kind));
     }
     read_start(home, folder, entry, 0)?;
+    // It can have become a program since it was listed.
+    if is_executable(&path)? {
+        return Err(OpenError::Program);
+    }
     run(gio().arg("open").arg(&path))
 }
 
@@ -161,6 +172,13 @@ pub(crate) fn show_in_file_manager(folder: &Path, name: Option<&OsStr>) -> Resul
         }
     }
     run(gio().arg("open").arg(folder))
+}
+
+fn is_executable(path: &Path) -> Result<bool, OpenError> {
+    match path.symlink_metadata() {
+        Ok(found) => Ok(found.permissions().mode() & EXECUTE_BITS != 0),
+        Err(_) => Err(OpenError::Changed),
+    }
 }
 
 /// Has only letters, digits and `%/-_.~`, so it needs no quoting anywhere.
@@ -202,12 +220,18 @@ fn content_type(path: &Path) -> Result<String, OpenError> {
             "--attributes=standard::content-type",
         ])
         .arg(path);
-    let output = text(&mut command)?;
-    output
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("standard::content-type: "))
+    type_in(&text(&mut command)?)
         .map(str::to_owned)
         .ok_or_else(|| OpenError::Launcher("gio did not tell the type of the file".to_owned()))
+}
+
+/// The path is printed first, and a name in it can look like the line with the
+/// type. So only the last one counts.
+fn type_in(output: &str) -> Option<&str> {
+    output
+        .lines()
+        .rev()
+        .find_map(|line| line.trim().strip_prefix("standard::content-type: "))
 }
 
 fn gio() -> Command {
@@ -274,6 +298,8 @@ mod tests {
             "a.sh ",
             "x.tar.run",
             "zed-1-1-x86_64.pkg.tar.zst",
+            "a.oxt",
+            "b.vbox-extpack",
         ] {
             assert!(has_refused_ending(OsStr::new(name)), "{name}");
         }
@@ -294,6 +320,14 @@ mod tests {
         }
         assert!(!starts_like_a_program(b""));
         assert!(!starts_like_a_program(b"%PDF-1.7 #!"));
+    }
+
+    #[test]
+    fn a_name_cannot_tell_the_type() {
+        let output = "local path: /home/a/x\nstandard::content-type: text/plain\n\
+            attributes:\n  standard::content-type: application/x-rpm\n";
+        assert_eq!(type_in(output), Some("application/x-rpm"));
+        assert_eq!(type_in("attributes:\n"), None);
     }
 
     #[test]

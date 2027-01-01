@@ -249,7 +249,10 @@ impl<'a> Rules<'a> {
         if self.has_related(base) {
             return Err(SkipReason::RelatedInstalled);
         }
-        if self.state.programs.contains(base) {
+        let programs = &self.state.programs;
+        if programs.contains(base)
+            || known::command(base).is_some_and(|command| programs.has_command(command))
+        {
             return Err(SkipReason::ProgramExists);
         }
         if self.state.programs.uses(path) {

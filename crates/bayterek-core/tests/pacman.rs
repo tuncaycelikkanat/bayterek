@@ -182,6 +182,19 @@ fn program_outside_pacman_blocks() {
 }
 
 #[test]
+fn command_with_another_name_blocks() {
+    let home = Home::new("command");
+    home.write(".config/helix/a");
+    let mut state = home.state(&["helix"]);
+    let find = || Programs::find(&home.0, OsStr::new(""), &BTreeSet::new()).unwrap();
+    state.programs = find();
+    assert_eq!(home.scan(&state).leftovers.len(), 1);
+    home.write(".cargo/bin/hx");
+    state.programs = find();
+    assert_eq!(home.skip_reason(&state), SkipReason::ProgramExists);
+}
+
+#[test]
 fn a_menu_shortcut_of_the_user_blocks() {
     let home = Home::new("shortcut");
     home.write(".config/zip/a");

@@ -86,7 +86,6 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::Path;
     use std::process::Command;
 
     use super::*;
@@ -99,11 +98,9 @@ mod tests {
     /// The commands read `HOME` and `PATH`, so this runs an ignored test in a
     /// new process with a fake home directory.
     fn run_in_fake_home(test: &str) {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()
+        let home = std::env::current_exe()
             .unwrap()
-            .join(format!("ui-{test}-{}", std::process::id()));
+            .with_extension(format!("ui-{test}-{}", std::process::id()));
         for directory in ["cache", "config", "data"] {
             fs::create_dir_all(home.join(".var/app/org.example.Gone").join(directory)).unwrap();
         }

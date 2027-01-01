@@ -14,6 +14,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Compare the version numbers
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          grep -qx "pkgver=$version" packaging/arch/PKGBUILD
+          grep -q "^.TH .* \"bayterek $version\"" packaging/linux/bayterek.1
+          grep -q "<release version=\"$version\"" packaging/linux/*.metainfo.xml
+          grep -q "^## $version (" CHANGELOG.md
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: rustup default stable
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev

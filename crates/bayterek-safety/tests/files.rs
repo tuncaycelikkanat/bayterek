@@ -5,12 +5,18 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
 use bayterek_core::Identity;
 use bayterek_safety::{ActionState, Change, ChangeKind, Failure, PathError, Seen, Store};
 use rusqlite::Connection;
+use rustix::fs::{FileType, Mode};
+
+/// `UnixListener` would refuse the long path of a deep build directory.
+fn make_socket(path: &Path) {
+    let (cwd, mode) = (rustix::fs::CWD, Mode::RWXU);
+    rustix::fs::mknodat(cwd, path, FileType::Socket, mode, 0).unwrap();
+}
 
 struct Home(PathBuf);
 
@@ -403,7 +409,7 @@ fn protected_entries_stay() {
 #[test]
 fn sockets_and_read_only_folders_fail_cleanly() {
     let home = Home::new("cannot");
-    let _socket = UnixListener::bind(home.at("s")).unwrap();
+    make_socket(&home.at("s"));
     let result = home.discard("s");
     assert!(matches!(result, Err(Failure::Io(_))), "{result:?}");
     let identity = home.identity("a/sub");
@@ -702,7 +708,7 @@ fn some_copies_are_refused() {
         assert_eq!(home.copy(path, folder).as_ref(), Err(failure), "{path}");
         assert_eq!(home.last().state, ActionState::Failed(failure.clone()));
     }
-    let _socket = UnixListener::bind(home.at("a/socket")).unwrap();
+    make_socket(&home.at("a/socket"));
     assert_eq!(home.copy("a", "b"), Err(Failure::SpecialFile));
     assert_eq!(fs::read_dir(home.at("b")).unwrap().count(), 0);
 }

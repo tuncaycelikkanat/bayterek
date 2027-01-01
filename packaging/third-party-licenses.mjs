@@ -15,7 +15,9 @@ const used = new Set(
     .split("\n")
     .map((line) => line.split(" ").slice(0, 2).join(" ").replace(" v", " ")),
 );
-const { packages } = JSON.parse(cargo("metadata", "--locked", "--format-version", "1"));
+// Without the platform, it would download the crates of all others.
+const platform = /^host: (.+)$/m.exec(execFileSync("rustc", ["-vV"], { encoding: "utf8" }))[1];
+const { packages } = JSON.parse(cargo("metadata", "--locked", "--filter-platform", platform, "--format-version", "1"));
 const crates = packages
   .filter(({ name, version, source }) => source && used.has(`${name} ${version}`))
   .sort((a, b) => (`${a.name} ${a.version}` < `${b.name} ${b.version}` ? -1 : 1));

@@ -347,12 +347,8 @@ export class Files {
         return true;
       }
       if (ui.search.value) this.clearSearch();
-      else if (this.folder.selected === null && this.taken) {
-        this.taken = null;
-        this.renderList();
-        this.details.render();
-        this.renderNote();
-      } else this.select(null);
+      else if (this.folder.selected === null && this.taken) this.setTaken(null);
+      else this.select(null);
       if (writes) this.ui.list.focus();
     } else if (event.key === " " && (event.target === ui.list || event.target === ui.canvas)) {
       if (!once) return true;
@@ -621,8 +617,9 @@ export class Files {
     this.forgetUndo(ids);
     const place = this.place();
     const here = ({ folder }: api.Changed) => folder !== null && keyOf(folder) === place;
+    const order = [...ids].reverse();
     void this.change(
-      () => api.undo([...ids].reverse()),
+      () => api.undo(order),
       (what) => t("files.undone", { what }),
       ({ done }) => {
         const names = done.filter(here).map(({ name }) => name);
@@ -631,9 +628,8 @@ export class Files {
       false,
     ).then((changes) => {
       // Another process was in the way, so the same undo can work later.
-      const wait = changes ? changes.failed.filter(({ error }) => error.code === "busy") : [];
-      const left = changes ? ids.filter((_, at) => wait.some(({ position }) => position === ids.length - 1 - at)) : ids;
-      if (left.length > 0) this.undoable.push(left);
+      const left = changes ? changes.failed.filter(({ error }) => error.code === "busy").map(({ position }) => order[position]!) : order;
+      if (left.length > 0) this.undoable.push(left.reverse());
     });
   }
 
@@ -764,57 +760,47 @@ export class Files {
       keys: new Set(items.map((item) => item.key)),
     };
     // Until the answer comes, there is nothing to paste.
-    this.taken = null;
-    this.renderList();
+    this.setTaken(null);
     this.taking += 1;
     const { taking } = this;
     const work = api.take(this.number(), items.map((item) => item.index), copy).then(() => {
       // Only the last request counts.
-      if (taking !== this.taking) return;
-      this.taken = taken;
-      this.renderList();
-      this.details.render();
-      this.renderNote();
+      if (taking === this.taking) this.setTaken(taken);
     });
     this.act(work, () => t(copy ? "files.copy.done" : "files.cut.done", { what: whatText(taken.items) }));
   }
 
+  /** The list, the buttons and the note depend on it. */
+  private setTaken(taken: Taken | null): void {
+    this.taken = taken;
+    this.renderList();
+    this.details.render();
+    this.renderNote();
+  }
+
   /** An entry with a new name or place is not the one that was cut. */
   private forgetCut(items: Item[]): void {
-    if (this.taken && items.some((item) => this.isCut(item))) {
-      this.taken = null;
-      this.renderList();
-    }
+    if (items.some((item) => this.isCut(item))) this.setTaken(null);
   }
 
   private paste(into: Item | null = null): void {
     const { taken } = this;
     if (!taken || this.isBusy()) return;
     const names = ({ done }: api.Changes) => done.map((changed) => changed.name);
-    const target = into?.index ?? null;
-    const follow = into ? () => [into.key] : names;
+    const work = () => api.paste(this.number(), into?.index ?? null);
     // Nothing changes here, and the user may have gone on in the meantime.
-    if (taken.copy) return this.pasteCopies(target, into ? () => null : follow);
+    if (taken.copy) return this.copy(work, (what) => t("files.copy.made", { what }), into ? () => null : names);
     if (!into && taken.folder === this.place()) {
       // It is where it should go.
-      this.taken = null;
-      this.renderList();
-      this.details.render();
       this.clearNews();
-      return this.renderNote();
+      return this.setTaken(null);
     }
-    void this.change(() => api.paste(this.number(), target), (what) => t("files.moved", { what }), follow).then((changes) => {
+    void this.change(work, (what) => t("files.moved", { what }), into ? () => [into.key] : names).then((changes) => {
       if (!changes || this.taken !== taken) return;
       // What could not move still waits.
       const items = changes.failed.map(({ position }) => taken.items[position]!);
-      this.taken = items.length > 0 ? { ...taken, items, keys: new Set(items.map(({ key }) => key)) } : null;
-      this.renderList();
-      this.renderNote();
+      this.setTaken(items.length > 0 ? { ...taken, items, keys: new Set(items.map(({ key }) => key)) } : null);
     });
-  }
-
-  private pasteCopies(into: number | null, follow: (changes: api.Changes) => string[] | null): void {
-    this.copy(() => api.paste(this.number(), into), (what) => t("files.copy.made", { what }), follow);
   }
 
   /** Shows how far a copy is, and a button that stops it. */

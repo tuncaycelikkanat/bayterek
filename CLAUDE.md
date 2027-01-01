@@ -94,6 +94,8 @@ Paketler `crates/` altında `bayterek-` ön ekiyle durur ve ihtiyaç duyulan aş
   - Paket, başka bir sürümü (`-git` gibi) veya yerine geçen bir paket kurulu.
   - Aynı adlı program `PATH`'te, Flatpak'ta veya AppImage olarak duruyor.
   - Klasörde paketin kaldırılmasından sonra değişmiş dosya var veya klasörün tamamı okunamıyor.
+  - Klasörü birçok program ortak kullanıyor (`~/.local/share/icons`, `~/.config/Electron` gibi).
+- Günlükteki kaldırma tarihi gelecekteyse o satır kanıt sayılmaz.
 - Flatpak listesi okunamazsa pacman sonucu da verilmez, çünkü engellerden biri ona dayanır.
 - pacman içerik türleri: `~/.cache` önbellek, `~/.config` ayar, `~/.local/share` ve `~/.local/state` kullanıcı verisidir.
 - Paket sonradan yeniden kurulmuş, yeniden adlandırılmış veya başka paketle değiştirilmiş olabilir. Yalnızca günlükteki kaldırma satırına değil, şu anki duruma da bak.

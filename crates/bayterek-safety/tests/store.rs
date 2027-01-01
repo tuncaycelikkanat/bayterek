@@ -294,6 +294,36 @@ fn stopped_after_the_move_is_settled_as_done() {
 }
 
 #[test]
+fn only_a_finished_restore_counts() {
+    let home = Home::new("restored");
+    let path = home.app(".config/zip");
+    let other = home.app(".cache/zip");
+    let store = home.store();
+    let id = store.trash(&path, &identity(&path)).unwrap();
+    store.trash(&other, &identity(&other)).unwrap();
+    home.app(".config/zip");
+    assert_eq!(store.restore(id), Err(Failure::PathTaken));
+    drop(store);
+    let restored = || -> Vec<bool> {
+        let actions = history(&home.0).unwrap();
+        actions.iter().map(|action| action.restored).collect()
+    };
+    assert_eq!(restored(), [false; 3]);
+
+    fs::remove_dir_all(&path).unwrap();
+    assert_eq!(home.store().restore(id), Ok(path));
+    assert_eq!(restored(), [true, false, false, false]);
+
+    // While another process works, nothing is settled.
+    let store = home.store();
+    home.sql("UPDATE actions SET state = 'pending' WHERE id = 4");
+    assert_eq!(restored(), [false; 4]);
+    assert_eq!(home.last().state, ActionState::Pending);
+    drop(store);
+    assert_eq!(restored(), [true, false, false, false]);
+}
+
+#[test]
 fn stopped_before_the_move_is_settled_as_failed() {
     let home = Home::new("before-move");
     let path = home.app(".config/zip");

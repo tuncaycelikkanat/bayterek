@@ -397,6 +397,8 @@ const undo = (change: api.Change) =>
   });
 
 function renderHistory(): Child[] {
+  // Without its rows, the view scrolls to the top. That must not add rows.
+  ui.views.history.onscroll = null;
   if (!state.history || state.tab !== "history") return [];
   if (state.history.length + state.changes.length === 0) return [el("p", "", t("history.empty"))];
   const head = (["history.time", "history.action", "history.path", "history.state"] as const).map((key) =>
@@ -539,6 +541,8 @@ const files = new Files({
 const graph = new Graph(ui.graph, select);
 /** What the details were made from. Screen readers would read new ones again. */
 let drawnDetail: unknown[] = [];
+/** How far the history was scrolled when it was last shown. */
+let historyTop = 0;
 /** The scan that the graph shows now. */
 let drawn: api.Scan | null = null;
 
@@ -629,7 +633,11 @@ function render(): void {
   announce(ui.found, scan && isFiltered() ? t("files.found", { count: reachable.length }) : "");
   renderGraph(scan);
   files.render();
-  ui.views.history.replaceChildren(...renderHistory());
+  const { history } = ui.views;
+  // The rows are gone while they load again, and the place should stay.
+  if (history.querySelector("table")) historyTop = history.scrollTop;
+  history.replaceChildren(...renderHistory());
+  if (history.querySelector("table")) history.scrollTop = historyTop;
 }
 
 ui.scan.onclick = () => {
@@ -652,6 +660,7 @@ ui.tabs.history.onclick = () => {
   state.history = null;
   state.historyFailed = false;
   state.historyRows = HISTORY_PAGE;
+  ui.views.history.scrollTop = 0;
   render();
   showHistory();
 };

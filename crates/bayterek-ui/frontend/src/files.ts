@@ -183,7 +183,7 @@ export class Files {
       explain: (names) => options.explain(names),
       showOutside: () => this.showOutside(),
       fail: (error) => this.fail(error),
-      speak: (text) => announce(ui.spoken, text),
+      speak: (text) => this.say(text),
       leave: () => ui.list.focus(),
     });
     // Downloads and other programs change folders, too.
@@ -451,7 +451,7 @@ export class Files {
     if (!item || !this.listing) return this.closePreview();
     const name = visible(item.entry.name);
     if (!hasPicture(item.entry)) {
-      announce(this.ui.spoken, `${name}, ${t("files.preview.none")}`);
+      this.say(`${name}, ${t("files.preview.none")}`);
       return this.preview.show(name, null, t("files.preview.none"));
     }
     const { items } = this.folder;
@@ -461,7 +461,7 @@ export class Files {
     void loadPicture(this.place(), item.entry, "full", wanted, read).then((picture) => {
       if (!wanted()) return;
       this.preview.show(name, picture, t("files.preview.none"));
-      if (!picture) announce(this.ui.spoken, `${name}, ${t("files.preview.none")}`);
+      if (!picture) this.say(`${name}, ${t("files.preview.none")}`);
     });
   }
 
@@ -838,7 +838,7 @@ export class Files {
     const watch = setInterval(() => void api.copied().then(show), 400);
     this.ui.progress.hidden = false;
     show(0);
-    announce(this.ui.spoken, this.ui.copied.textContent ?? "");
+    this.say(this.ui.copied.textContent ?? "");
     void this.change(work, news, follow).finally(() => {
       clearInterval(watch);
       const hadFocus = document.activeElement === this.ui.stop;
@@ -1104,10 +1104,17 @@ export class Files {
     this.list.select(folder.chosen, folder.selected);
     this.details.render();
     this.renderNote();
-    if (this.preview.isOpen) this.showPreview();
     // The list tells about its rows itself.
     const isSilent = !item || document.activeElement === this.ui.list;
-    announce(this.ui.spoken, isSilent ? "" : [visible(item.entry.name), t(`files.kind.${item.kind}`), sizeText(item.entry)].filter(Boolean).join(", "));
+    this.say(isSilent ? "" : [visible(item.entry.name), t(`files.kind.${item.kind}`), sizeText(item.entry)].filter(Boolean).join(", "));
+    // It can have something to say, too.
+    if (this.preview.isOpen) this.showPreview();
+  }
+
+  /** Tells something to screen readers, also if it is the same as before. */
+  private say(text: string): void {
+    this.ui.spoken.replaceChildren();
+    announce(this.ui.spoken, text);
   }
 
   private chosenText(): string {
@@ -1293,16 +1300,16 @@ export class Files {
     const undo = this.waiting || this.working ? null : this.newsUndo;
     const text = this.waiting ? t(`files.${this.waiting}`) : this.working ? t("files.working") : ([this.news?.(), this.error?.()].filter(Boolean).join(" · ") || this.counts());
     // Screen readers read it again when it is replaced.
-    const state = `${text}/${language()}/${undo?.join() ?? ""}/${this.refused}`;
+    const state = `${text}/${language()}/${undo?.join() ?? ""}/${this.refused && !this.working}`;
     if (note.dataset.state !== state) {
       note.dataset.state = state;
       note.replaceChildren();
       announce(note, text);
       if (undo) this.addToNote(t("undo"), () => this.undo(undo), "Ctrl+Z");
-      if (this.refused && !this.waiting) this.addToNote(t("files.showOutside"), () => this.showOutside());
+      if (this.refused && !this.waiting && !this.working) this.addToNote(t("files.showOutside"), () => this.showOutside());
     }
     if (hadFocus && !note.contains(document.activeElement)) (note.querySelector("button") ?? this.ui.list).focus();
-    note.classList.toggle("error", this.error !== null || this.waiting === "very-slow");
+    note.classList.toggle("error", (this.error !== null && !this.working) || this.waiting === "very-slow");
     const present = new Set(this.folder.items.filter((item) => this.folder.isShown(item)).map((item) => item.kind));
     legend.replaceChildren(...KINDS.filter((kind) => present.has(kind)).map((kind) => el("li", kind, t(`files.kind.${kind}`))));
   }

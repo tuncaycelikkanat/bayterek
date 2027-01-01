@@ -75,7 +75,8 @@ such as `~/.config` are protected. Programs and scripts are not started from her
 | Its name differs only in letter case or in `-bin`, `-git` or `-desktop` | Guess |
 
 A folder is **not** listed if a variant or a replacement of the package is installed, if a
-program with that name exists elsewhere, or if a file in it changed after the removal.
+program with that name exists elsewhere, if many programs share the folder, or if a file in
+it changed after the removal.
 
 High confidence means that the folder belonged to a removed program. It does not mean that
 you no longer need what is inside: settings, saves and keys can be in there.

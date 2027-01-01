@@ -977,8 +977,14 @@ export class Files {
           return;
         }
         this.fail(error);
-        // The numbers of an old listing are useless, so get new ones.
-        if (isStale(error) || (error as api.Failure).code === "superseded" || this.outdated) this.refresh();
+        if (!this.listing) {
+          // A scanned folder can fail before any other was open.
+          if (kind === "travel") this.load(() => api.openParent(0), "refresh");
+          return;
+        }
+        // The numbers of an old listing are useless, so get new ones. A step to
+        // another folder can have ended a reading, or taken a visit from the history.
+        if (kind === "travel" || isStale(error) || (error as api.Failure).code === "superseded" || this.outdated) this.refresh();
         this.outdated = false;
       },
     );

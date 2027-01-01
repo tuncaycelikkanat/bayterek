@@ -286,7 +286,7 @@ impl FolderView {
         };
         let parent = folder.path.parent().unwrap_or(&folder.path);
         Self {
-            path: folder.path.to_string_lossy().into_owned(),
+            path: short_path(home, &folder.path),
             name: folder
                 .path
                 .file_name()
@@ -418,6 +418,14 @@ impl From<AppError> for ErrorView {
     }
 }
 
+/// The path with `~` for the home directory.
+fn short_path(home: &Path, path: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(relative) => format!("~/{}", text(relative.as_os_str())),
+        Err(_) => text(path.as_os_str()),
+    }
+}
+
 /// Shows bytes that are not text as `\xFF`, so that two names never look the
 /// same because of them.
 pub fn text(name: &OsStr) -> String {
@@ -524,10 +532,6 @@ impl ChangedView {
 
 impl ChangeView {
     pub fn new(home: &Path, change: &Change) -> Self {
-        let path = |path: &Path| match path.strip_prefix(home) {
-            Ok(relative) => format!("~/{}", text(relative.as_os_str())),
-            Err(_) => text(path.as_os_str()),
-        };
         let (state, code, detail) = state_text(&change.state);
         let (kind, destination) = match &change.kind {
             ChangeKind::Create => ("create", None),
@@ -541,8 +545,8 @@ impl ChangeView {
             id: change.id,
             time: change.time.clone(),
             kind,
-            path: path(&change.path),
-            destination: destination.map(|to| path(to)),
+            path: short_path(home, &change.path),
+            destination: destination.map(|to| short_path(home, to)),
             undoes: change.undoes,
             state,
             code,
@@ -562,7 +566,7 @@ fn state_text(state: &ActionState) -> (&'static str, &'static str, String) {
 }
 
 impl ActionView {
-    pub fn new(action: &Action) -> Self {
+    pub fn new(home: &Path, action: &Action) -> Self {
         let failure: Option<&Failure> = match &action.state {
             ActionState::Failed(failure) => Some(failure),
             _ => None,
@@ -575,7 +579,7 @@ impl ActionView {
                 ActionKind::Trash => None,
                 ActionKind::Restore(id) => Some(id),
             },
-            path: action.path.to_string_lossy().into_owned(),
+            path: short_path(home, &action.path),
             state: match action.state {
                 ActionState::Pending => "pending",
                 ActionState::Done => "done",

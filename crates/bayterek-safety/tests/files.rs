@@ -770,6 +770,37 @@ fn undo_keeps_a_copy_that_somebody_worked_in() {
 }
 
 #[test]
+fn undo_keeps_what_was_moved_into_a_copy() {
+    let home = Home::new("copy-moved-into");
+    fs::create_dir(home.at("project")).unwrap();
+    fs::write(home.at("project/work"), "work").unwrap();
+    let (id, _) = home.copy("a", "b").unwrap();
+    fs::rename(home.at("project"), home.at("b/a/project")).unwrap();
+    assert_eq!(home.store().undo(id), Err(Failure::Changed));
+    fs::rename(home.at("b/a/project"), home.at("project")).unwrap();
+
+    // What was taken back is no work.
+    let renamed = home.rename("b/a/sub", "other").unwrap();
+    home.store().undo(renamed).unwrap();
+    let renamed = home.rename("b/a/sub/file", "other").unwrap();
+    home.store().undo(renamed).unwrap();
+    home.store().undo(id).unwrap();
+}
+
+#[test]
+fn a_copy_from_the_future_can_be_undone() {
+    let home = Home::new("copy-future");
+    let time = std::time::SystemTime::now() + std::time::Duration::from_secs(10_000);
+    let file = fs::File::options()
+        .write(true)
+        .open(home.at("note"))
+        .unwrap();
+    file.set_modified(time).unwrap();
+    let (id, _) = home.copy("note", "b").unwrap();
+    home.store().undo(id).unwrap();
+}
+
+#[test]
 fn undo_of_a_copy_never_takes_protected_things_along() {
     let home = Home::new("copy-undo-protected");
     fs::create_dir_all(home.at("b/.config")).unwrap();

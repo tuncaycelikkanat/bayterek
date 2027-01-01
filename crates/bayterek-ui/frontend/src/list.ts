@@ -49,6 +49,8 @@ export class List {
   /** The pointer moved since then, so its click means nothing. */
   private dragged = false;
   private scrolling: number | undefined;
+  /** Where a dragged row is, and how fast the list scrolls there. */
+  private edge = { index: 0, x: 0, y: 0, speed: 0 };
   private readonly space = el("div", "space");
 
   constructor(
@@ -151,21 +153,22 @@ export class List {
   private endDrag(at: { x: number; y: number } | null): void {
     const { drag } = this;
     clearInterval(this.scrolling);
+    this.scrolling = undefined;
     this.drag = null;
     if (drag && this.dragged) this.actions.drop(drag.index, at);
   }
 
   /** Goes on while the pointer rests there. */
   private scrollAtEdge(index: number, x: number, y: number): void {
-    clearInterval(this.scrolling);
     const { left, right, top, bottom } = this.element.getBoundingClientRect();
-    if (x < left || x > right || y < top - EDGE || y > bottom + EDGE) return;
-    const speed = y < top + EDGE ? y - top - EDGE : y > bottom - EDGE ? y - bottom + EDGE : 0;
-    if (speed === 0) return;
-    this.scrolling = window.setInterval(() => {
+    const isNear = x >= left && x <= right && y >= top - EDGE && y <= bottom + EDGE;
+    this.edge = { index, x, y, speed: !isNear ? 0 : y < top + EDGE ? y - top - EDGE : Math.max(0, y - bottom + EDGE) };
+    // It must not start again with every move of the pointer.
+    this.scrolling ??= window.setInterval(() => {
+      const { index, x, y, speed } = this.edge;
       const before = this.element.scrollTop;
       this.element.scrollTop += speed / 3;
-      if (this.element.scrollTop === before) return clearInterval(this.scrolling);
+      if (this.element.scrollTop === before) return;
       this.render();
       // Another row is below the pointer now.
       this.actions.carry(index, x, y);

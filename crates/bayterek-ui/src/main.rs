@@ -10,7 +10,7 @@ mod view;
 
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::ipc::Response;
 use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -372,8 +372,11 @@ fn main() -> ExitCode {
                 // The part goes to the trash first. Then nothing is left behind.
                 api.prevent_close();
                 let window = window.clone();
+                let _ = window.hide();
                 std::thread::spawn(move || {
-                    while browser.is_copying() {
+                    // A slow disk may need longer. Then the next start does it.
+                    let end = Instant::now() + Duration::from_secs(60);
+                    while browser.is_copying() && Instant::now() < end {
                         browser.stop_copy();
                         std::thread::sleep(Duration::from_millis(50));
                     }

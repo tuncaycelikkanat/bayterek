@@ -72,6 +72,8 @@ export class Files {
   private taking = 0;
   /** Ctrl is held, so a dragged entry is copied. */
   private ctrl = false;
+  /** The last call of `carry`, while something is dragged. */
+  private carried: [index: number, x: number, y: number, isOutside: boolean] | null = null;
   private drawing = 0;
   /** The picture contains words, too. */
   private sceneLanguage = "";
@@ -157,7 +159,16 @@ export class Files {
     });
     // A drag asks at its end, and the mouse tells about the key only in its events.
     for (const type of ["pointermove", "pointerup", "keydown", "keyup"] as const) {
-      window.addEventListener(type, (event) => (this.ctrl = event.ctrlKey), true);
+      window.addEventListener(
+        type,
+        (event) => {
+          // The label tells at once whether it moves or copies.
+          const isNew = this.ctrl !== event.ctrlKey;
+          this.ctrl = event.ctrlKey;
+          if (isNew && this.carried && event instanceof KeyboardEvent) this.carry(...this.carried);
+        },
+        true,
+      );
     }
     this.preview = new Preview(() => this.closePreview());
     this.details = new Details(byId("files-detail"), this.folder, {
@@ -298,6 +309,7 @@ export class Files {
     const letter = event.key.toLowerCase();
     // Marked text, for example a path in the properties.
     if (event.ctrlKey && letter === "c" && !event.shiftKey && getSelection()?.isCollapsed === false) return false;
+    if (event.key === "Escape" && (this.droplets.stopDrag() || this.list.stopDrag())) return true;
     if (only("altKey")) {
       if (event.key === "ArrowLeft") this.back();
       else if (event.key === "ArrowRight") this.forward();
@@ -330,7 +342,6 @@ export class Files {
       this.showMenu(x, y);
     } else if (event.key === "F5") this.refresh();
     else if (event.key === "Escape") {
-      if (this.droplets.stopDrag() || this.list.stopDrag()) return true;
       if (this.preview.isOpen) {
         this.closePreview();
         return true;
@@ -485,7 +496,9 @@ export class Files {
   private carry(index: number, x: number, y: number, isOutside: boolean): void {
     this.clearAim();
     this.isDragging = true;
-    if (!isOutside) return;
+    this.carried = [index, x, y, isOutside];
+    // Inside the picture, the drop itself shows where it goes.
+    if (!isOutside && !this.ctrl) return;
     const items = this.folder.dragged(index);
     const item = this.folder.item(index);
     if (!item || item.entry.locked) return;
@@ -510,6 +523,7 @@ export class Files {
   private drop(index: number, at: { x: number; y: number } | null): void {
     this.clearAim();
     this.isDragging = false;
+    this.carried = null;
     const target = at && this.folder.item(index)?.entry.locked === false ? this.targetAt(index, at.x, at.y) : null;
     this.droplets.aim(null);
     if (target) this.putInto(index, target.target, target.name);
@@ -779,7 +793,8 @@ export class Files {
     const names = ({ done }: api.Changes) => done.map((changed) => changed.name);
     const target = into?.index ?? null;
     const follow = into ? () => [into.key] : names;
-    if (taken.copy) return this.pasteCopies(target, follow);
+    // Nothing changes here, and the user may have gone on in the meantime.
+    if (taken.copy) return this.pasteCopies(target, into ? () => null : follow);
     if (!into && taken.folder === this.place()) {
       // It is where it should go.
       this.taken = null;
@@ -798,12 +813,12 @@ export class Files {
     });
   }
 
-  private pasteCopies(into: number | null, follow: (changes: api.Changes) => string[]): void {
+  private pasteCopies(into: number | null, follow: (changes: api.Changes) => string[] | null): void {
     this.copy(() => api.paste(this.number(), into), (what) => t("files.copy.made", { what }), follow);
   }
 
   /** Shows how far a copy is, and a button that stops it. */
-  private copy(work: () => Promise<api.Changes>, news: (what: string) => string, follow: (changes: api.Changes) => string[]): void {
+  private copy(work: () => Promise<api.Changes>, news: (what: string) => string, follow: (changes: api.Changes) => string[] | null): void {
     const show = (bytes: number) => {
       this.ui.copied.textContent = t("files.copying", { size: formatSize(bytes) });
     };
@@ -827,7 +842,7 @@ export class Files {
     if (this.ctrl) {
       // The original stays here.
       this.droplets.takeBack();
-      return this.copy(() => put(true), (what) => t("files.copiedInto", { what, folder: target }), () => items.map(({ key }) => key));
+      return this.copy(() => put(true), (what) => t("files.copiedInto", { what, folder: target }), () => null);
     }
     this.forgetCut(items);
     void this.change(
@@ -952,7 +967,7 @@ export class Files {
         }
         this.fail(error);
         // The numbers of an old listing are useless, so get new ones.
-        if (isStale(error) || this.outdated) this.refresh();
+        if (isStale(error) || (error as api.Failure).code === "superseded" || this.outdated) this.refresh();
         this.outdated = false;
       },
     );
@@ -960,15 +975,20 @@ export class Files {
 
   /** The shown folder is gone, so the nearest one above it opens. */
   private leaveGone(depth: number): void {
+    let request = 0;
     const open = (depth: number): Promise<api.Listing> =>
       api.openParent(depth).catch((error: unknown) => {
-        if (depth === 0 || (error as api.Failure).code !== "folder-gone") throw error;
+        // The user may go somewhere else in the meantime.
+        if (request !== this.request || depth === 0 || (error as api.Failure).code !== "folder-gone") throw error;
         return open(depth - 1);
       });
     this.follow = null;
     this.outdated = false;
     this.error = () => t("files.gone");
-    this.load(() => open(depth), "refresh");
+    this.load(() => {
+      request = this.request;
+      return open(depth);
+    }, "refresh");
   }
 
   private show(listing: api.Listing): void {

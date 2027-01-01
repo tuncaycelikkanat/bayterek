@@ -268,6 +268,10 @@ impl Store {
             // Whatever changes in it from now on is work of the user.
             .and_then(|()| self.log().set_finished(change.id))
             .and_then(|()| self.give_name(change, target, &part.name, mark, to));
+        if result.is_ok() {
+            // Its name came after that, and is no work of the user either.
+            let _ = self.log().set_finished(change.id);
+        }
         if result.is_err() {
             // The first failure matters more. History shows this one, too.
             let _ = self.discard_part(target, &part, mark);
@@ -369,7 +373,7 @@ impl Store {
                         if !is_copy && !is_empty(&parent, &place.name)? {
                             return Err(Failure::NotEmpty);
                         }
-                        if is_copy && is_edited(&parent, &place.name, done.finished)? {
+                        if is_copy && is_edited(&parent, &place.name, &done, 0)? {
                             return Err(Failure::Changed);
                         }
                         self.put_in_trash(&change, &parent, &place.name, expected, || ())
@@ -688,47 +692,40 @@ fn record(change: &Change) -> Record<'_> {
     }
 }
 
-/// Whether a file came or changed in a copy after it was complete.
-fn is_edited(parent: &OwnedFd, name: &OsStr, finished: i64) -> Result<bool, Failure> {
-    fn has_newer(folder: &OwnedFd, finished: i64, depth: usize) -> Result<bool, Failure> {
-        if depth > MAX_DEPTH {
-            return Err(Failure::TooDeep);
-        }
-        for entry in Dir::read_from(folder)? {
-            let entry = entry?;
-            let name = OsStr::from_bytes(entry.file_name().to_bytes());
-            if name == "." || name == ".." {
-                continue;
-            }
-            let stat = rustix::fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW).map_err(gone)?;
-            let is_newer = if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
-                // Another disk is not a part of the copy.
-                stat.st_dev != rustix::fs::fstat(folder)?.st_dev
-                    || has_newer(
-                        &open_below(folder, &[name], false).map_err(gone)?,
-                        finished,
-                        depth + 1,
-                    )?
-            } else {
-                // This time also tells about a file that was moved here.
-                nanoseconds(stat.st_ctime as i64, stat.st_ctime_nsec as i64) > finished
-            };
-            if is_newer {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+/// Whether something came or changed in a copy after it was complete.
+fn is_edited(parent: &OwnedFd, name: &OsStr, copy: &Change, depth: usize) -> Result<bool, Failure> {
+    if depth > MAX_DEPTH {
+        return Err(Failure::TooDeep);
     }
     let stat = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(gone)?;
-    if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
-        return has_newer(
-            &open_below(parent, &[name], false).map_err(gone)?,
-            finished,
-            0,
-        );
+    let is_folder = FileType::from_raw_mode(stat.st_mode) == FileType::Directory;
+    let born = mark(parent, name).map_err(gone)?.born;
+    // All that the copy made was born between its first entry and its end.
+    if born != 0 && !(copy.mark.born..=copy.finished).contains(&born) {
+        return Ok(true);
     }
-    // The copy itself can have moved and come back, which changes the other time.
-    Ok(nanoseconds(stat.st_mtime as i64, stat.st_mtime_nsec as i64) > finished)
+    if !is_folder {
+        // A new name or place changes only the first time. That is no work, but
+        // without a time of birth, the file can also come from somewhere else.
+        let is_touched =
+            nanoseconds(stat.st_ctime as i64, stat.st_ctime_nsec as i64) > copy.finished;
+        let is_written =
+            nanoseconds(stat.st_mtime as i64, stat.st_mtime_nsec as i64) > copy.finished;
+        return Ok(is_touched && (is_written || born == 0 && depth > 0));
+    }
+    let folder = open_below(parent, &[name], false).map_err(gone)?;
+    // Another disk is not a part of the copy.
+    if rustix::fs::fstat(parent)?.st_dev != stat.st_dev {
+        return Ok(true);
+    }
+    for entry in Dir::read_from(&folder)? {
+        let entry = entry?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name != "." && name != ".." && is_edited(&folder, name, copy, depth + 1)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn nanoseconds(seconds: i64, rest: i64) -> i64 {

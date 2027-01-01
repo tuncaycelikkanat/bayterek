@@ -34,6 +34,14 @@ struct Copying {
     stop: AtomicBool,
 }
 
+struct Running<'a>(&'a AtomicBool);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Relaxed);
+    }
+}
+
 #[derive(Default)]
 struct State {
     /// Grows with every request. The page uses it to name a listing.
@@ -271,7 +279,9 @@ impl Browser {
         bytes.store(0, Relaxed);
         stop.store(false, Relaxed);
         is_running.store(true, Relaxed);
-        let changes = change_all(entries, |(folder, entry)| {
+        // Also after a panic, or the window could never close.
+        let _running = Running(is_running);
+        change_all(entries, |(folder, entry)| {
             if stop.load(Relaxed) {
                 return Err(Failure::Cancelled.into());
             }
@@ -280,9 +290,7 @@ impl Browser {
                 !stop.load(Relaxed)
             })?;
             Ok(ChangedView::new(id, name))
-        });
-        is_running.store(false, Relaxed);
-        changes
+        })
     }
 
     pub fn is_copying(&self) -> bool {

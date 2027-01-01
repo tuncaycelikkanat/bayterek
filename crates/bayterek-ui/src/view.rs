@@ -511,7 +511,10 @@ impl ChangedView {
             ChangeKind::Move(destination) | ChangeKind::Copy(destination) => destination,
             _ => &change.path,
         };
-        let folder = path.parent().and_then(|folder| names_below(home, folder));
+        // What is in the trash is in no folder that the page could show.
+        let is_here = change.kind != ChangeKind::Trash;
+        let folder = path.parent().filter(|_| is_here);
+        let folder = folder.and_then(|folder| names_below(home, folder));
         Self {
             folder: folder.map(|names| names.iter().map(|name| text(name)).collect()),
             ..Self::new(change.id, path.file_name().unwrap_or_default())

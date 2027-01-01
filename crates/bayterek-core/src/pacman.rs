@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::DirEntry;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::contents::{ContentKind, read_tree};
 use crate::directory;
@@ -242,7 +242,11 @@ impl<'a> Rules<'a> {
         let (package, removed_at) = owner(packages, name).ok_or(SkipReason::NoEvidence)?;
 
         let tree = read_tree(path, kind, |_| kind).map_err(|_| SkipReason::Unreadable)?;
-        if tree.newest_file.is_some_and(|time| time > removed_at) {
+        // The log has whole seconds, so the same second proves nothing.
+        let later = removed_at + Duration::from_secs(1);
+        if tree.newest_file.is_some_and(|time| time > removed_at)
+            || tree.newest_birth.is_some_and(|time| time >= later)
+        {
             return Err(SkipReason::ModifiedAfterRemoval);
         }
         // An unread part may contain newer files.

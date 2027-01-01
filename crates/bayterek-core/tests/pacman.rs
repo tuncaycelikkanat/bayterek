@@ -19,7 +19,8 @@ fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
 }
 
-const REMOVED: u64 = 1_000_000;
+/// In the future, because the tests cannot choose when a file is made.
+const REMOVED: u64 = 4_000_000_000;
 
 impl Home {
     fn new(test: &str) -> Self {
@@ -227,6 +228,18 @@ fn newer_file_blocks() {
     assert_eq!(home.scan(&state).leftovers.len(), 1);
 
     set_time(&home.write(".config/zip/deep/new"), REMOVED + 1);
+    assert_eq!(home.skip_reason(&state), SkipReason::ModifiedAfterRemoval);
+}
+
+#[test]
+fn old_file_that_was_made_later_blocks() {
+    let home = Home::new("made-later");
+    // The modification time is old, as in files from an archive.
+    set_time(&home.write(".config/zip/old"), 1_000_000);
+    let mut state = home.state(&["zip"]);
+    assert_eq!(home.scan(&state).leftovers.len(), 1);
+
+    state.removed_at.insert("zip".to_owned(), at(2_000_000));
     assert_eq!(home.skip_reason(&state), SkipReason::ModifiedAfterRemoval);
 }
 

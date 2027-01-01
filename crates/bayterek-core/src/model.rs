@@ -106,7 +106,8 @@ pub enum SkipReason {
     VariantInstalled,
     /// A program outside of pacman may use the directory.
     ProgramExists,
-    /// Something wrote to the directory after the package was removed.
+    /// Something in the directory was changed or made after the package was
+    /// removed.
     ModifiedAfterRemoval,
     Unreadable,
 }

@@ -21,6 +21,9 @@ pub(crate) struct Tree {
     pub file_names: HashSet<OsString>,
     /// Latest modification time of all entries other than directories.
     pub newest_file: Option<SystemTime>,
+    /// When the latest entry was made on this disk. Files from an archive keep
+    /// their old modification time. Missing if the filesystem does not tell.
+    pub newest_birth: Option<SystemTime>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +49,7 @@ pub(crate) fn read_tree(
         incomplete: false,
         file_names: HashSet::new(),
         newest_file: None,
+        newest_birth: root_metadata.created().ok(),
     };
     let mut contents = Contents::default();
     let mut top_dirs = HashSet::new();
@@ -69,6 +73,7 @@ pub(crate) fn read_tree(
         top_dirs,
         file_names: walk.file_names,
         newest_file: walk.newest_file,
+        newest_birth: walk.newest_birth,
     })
 }
 
@@ -86,6 +91,7 @@ struct Walk {
     incomplete: bool,
     file_names: HashSet<OsString>,
     newest_file: Option<SystemTime>,
+    newest_birth: Option<SystemTime>,
 }
 
 impl Walk {
@@ -119,6 +125,7 @@ impl Walk {
             self.incomplete = true;
             return;
         }
+        self.newest_birth = self.newest_birth.max(metadata.created().ok());
         if metadata.is_dir() {
             usage.bytes += metadata.blocks() * BLOCK_SIZE;
             pending.push(path);

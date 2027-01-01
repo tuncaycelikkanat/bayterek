@@ -410,11 +410,13 @@ function renderHistory(): Child[] {
   });
   const changes = state.changes.map((change): Entry => {
     // A stopped copy left it, and nobody wants it back.
-    const isPart = change.kind === "discard" && /\/\.bayterek-copy-\d+$/.test(change.path);
+    const isPart = change.kind === "discard" && /\/\.bayterek-copy-\d+(\.test)?$/.test(change.path);
     const kind = t(isPart ? "history.part" : `history.${change.kind}`);
+    // Tells what was taken back. The path tells where the entry is now.
+    const source = change.undoes === null ? undefined : state.changes.find(({ id }) => id === change.undoes);
     return {
       time: change.time,
-      what: change.isUndo ? t("history.undo", { kind }) : kind,
+      what: source ? t("history.undo", { kind: t(`history.${source.kind}`) }) : kind,
       path: visible(change.path) + (change.destination === null ? "" : ` → ${visible(change.destination)}`),
       result:
         change.state === "failed"

@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
+use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -171,7 +172,8 @@ pub struct ChangeView {
     path: String,
     /// Where a moved entry went.
     destination: Option<String>,
-    is_undo: bool,
+    /// The change that this one took back.
+    undoes: Option<i64>,
     state: &'static str,
     pub code: &'static str,
     detail: String,
@@ -284,7 +286,7 @@ impl FolderView {
         };
         let parent = folder.path.parent().unwrap_or(&folder.path);
         Self {
-            path: folder.path.to_string_lossy().into_owned(),
+            path: short_path(home, &folder.path),
             name: folder
                 .path
                 .file_name()
@@ -387,6 +389,9 @@ impl From<ScanError> for ErrorView {
     fn from(error: ScanError) -> Self {
         match error {
             ScanError::NotADirectory(_) => Self::new("not-a-folder"),
+            ScanError::Io(_, error) if error.kind() == ErrorKind::NotFound => {
+                Self::new("folder-gone")
+            }
             ScanError::Io(_, error) => Self {
                 code: "folder",
                 detail: error.to_string(),
@@ -410,6 +415,14 @@ impl From<AppError> for ErrorView {
                 detail: failure.detail().to_owned(),
             },
         }
+    }
+}
+
+/// The path with `~` for the home directory.
+fn short_path(home: &Path, path: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(relative) => format!("~/{}", text(relative.as_os_str())),
+        Err(_) => text(path.as_os_str()),
     }
 }
 
@@ -506,7 +519,10 @@ impl ChangedView {
             ChangeKind::Move(destination) | ChangeKind::Copy(destination) => destination,
             _ => &change.path,
         };
-        let folder = path.parent().and_then(|folder| names_below(home, folder));
+        // What is in the trash is in no folder that the page could show.
+        let is_here = change.kind != ChangeKind::Trash;
+        let folder = path.parent().filter(|_| is_here);
+        let folder = folder.and_then(|folder| names_below(home, folder));
         Self {
             folder: folder.map(|names| names.iter().map(|name| text(name)).collect()),
             ..Self::new(change.id, path.file_name().unwrap_or_default())
@@ -516,10 +532,6 @@ impl ChangedView {
 
 impl ChangeView {
     pub fn new(home: &Path, change: &Change) -> Self {
-        let path = |path: &Path| match path.strip_prefix(home) {
-            Ok(relative) => format!("~/{}", text(relative.as_os_str())),
-            Err(_) => text(path.as_os_str()),
-        };
         let (state, code, detail) = state_text(&change.state);
         let (kind, destination) = match &change.kind {
             ChangeKind::Create => ("create", None),
@@ -533,9 +545,9 @@ impl ChangeView {
             id: change.id,
             time: change.time.clone(),
             kind,
-            path: path(&change.path),
-            destination: destination.map(|to| path(to)),
-            is_undo: change.undoes.is_some(),
+            path: short_path(home, &change.path),
+            destination: destination.map(|to| short_path(home, to)),
+            undoes: change.undoes,
             state,
             code,
             detail,
@@ -554,7 +566,7 @@ fn state_text(state: &ActionState) -> (&'static str, &'static str, String) {
 }
 
 impl ActionView {
-    pub fn new(action: &Action) -> Self {
+    pub fn new(home: &Path, action: &Action) -> Self {
         let failure: Option<&Failure> = match &action.state {
             ActionState::Failed(failure) => Some(failure),
             _ => None,
@@ -567,7 +579,7 @@ impl ActionView {
                 ActionKind::Trash => None,
                 ActionKind::Restore(id) => Some(id),
             },
-            path: action.path.to_string_lossy().into_owned(),
+            path: short_path(home, &action.path),
             state: match action.state {
                 ActionState::Pending => "pending",
                 ActionState::Done => "done",
@@ -663,6 +675,7 @@ mod tests {
             "error.stale-listing",
             "error.not-a-folder",
             "error.folder",
+            "error.folder-gone",
             "error.mount",
             "error.no-visit",
             "error.superseded",
@@ -679,6 +692,7 @@ mod tests {
             "history.create",
             "history.rename",
             "history.move",
+            "history.copy",
             "history.discard",
             "history.bring-back",
             "origin.app",

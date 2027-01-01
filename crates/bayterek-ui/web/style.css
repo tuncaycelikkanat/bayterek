@@ -36,6 +36,8 @@
   --drop-link: #7fb9bd;
   --drop-mount: #6d7f8c;
   font: 15px/1.5 system-ui, sans-serif;
+  /* On X11, WebKit draws some text with colored edges twice, and it looks bold. */
+  -webkit-font-smoothing: antialiased;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -66,6 +68,8 @@
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: radial-gradient(circle at 50% 50%, var(--bg-center) 25%, var(--bg) 100%); color: var(--text); }
 h1, h2, h3, p { margin: 0; }
+/* A long path has no spaces. */
+p { overflow-wrap: anywhere; }
 h1 { font-size: 1.2rem; color: var(--accent); }
 h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
 h3 { font-size: 0.85rem; color: var(--muted); margin: 1rem 0 0.4rem; }
@@ -102,7 +106,7 @@ main { flex: 1; min-height: 0; }
 #filters .wide { grid-column: 1 / -1; }
 #filters input, #filters select { display: block; background-color: var(--field); width: 100%; font-size: 1rem; color: var(--text); }
 .item { border-color: transparent; padding: 0.45rem 0.7rem; display: grid; grid-template-columns: 1fr auto; gap: 0 0.6rem; width: 100%; text-align: left; margin-bottom: 0.15rem; }
-.item:hover:enabled { background: var(--field); border-color: transparent; }
+.item:hover:enabled:not([aria-current="true"]) { background: var(--field); border-color: transparent; }
 .item[aria-current="true"] { background: var(--selected); color: var(--text); border-color: var(--accent); }
 .item .name { overflow-wrap: anywhere; font-weight: 600; }
 .item.leftover { box-shadow: inset 4px 0 var(--graph-leftover); }
@@ -132,7 +136,7 @@ h2:focus { outline: none; }
 .diagram .link { fill: none; stroke: var(--accent); stroke-width: 2; }
 .diagram .unsure { stroke: var(--muted); stroke-dasharray: 5 5; }
 #graph { background: radial-gradient(circle at 50% 45%, var(--bg-center) 25%, var(--bg) 100%); position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-#graph canvas { -webkit-font-smoothing: antialiased; display: block; position: absolute; width: 100%; height: calc(100% - 3.2rem); border-radius: 14px; cursor: grab; touch-action: none; }
+#graph canvas { display: block; position: absolute; width: 100%; height: calc(100% - 3.2rem); border-radius: 14px; cursor: grab; touch-action: none; }
 #graph canvas:focus-visible { outline-offset: -3px; }
 #graph canvas:active { cursor: grabbing; }
 #graph canvas.over { cursor: pointer; }
@@ -258,6 +262,10 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
   #files { grid-template: auto minmax(0, 1fr) minmax(7rem, 30%) auto / minmax(200px, 260px) minmax(0, 1fr); }
   #files-side { grid-row: 2 / 4; }
   #files-search { width: 8rem; }
+  /* The panel is low here, and the buttons matter more than the properties. */
+  #files-detail { display: flex; flex-direction: column; }
+  #files-detail > :not(.head, h2) { order: 1; flex: none; }
+  #files-detail .buttons { order: 0; margin: 0.6rem 0; }
   #files-detail .buttons .tool { padding: 0; }
   #files-detail .tool span { display: none; }
   #files-legend { display: none; }

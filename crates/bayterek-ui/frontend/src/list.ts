@@ -36,6 +36,8 @@ export interface ListActions {
 const ROW_HEIGHT = Math.round((parseFloat(getComputedStyle(document.documentElement).fontSize) * 34) / 15);
 const EXTRA_ROWS = 6;
 const DOUBLE_CLICK = 450;
+/** A drag this near to the top or bottom scrolls. */
+const EDGE = 30;
 
 export class List {
   private rows: Row[] = [];
@@ -46,6 +48,9 @@ export class List {
   private drag: { index: number; x: number; y: number } | null = null;
   /** The pointer moved since then, so its click means nothing. */
   private dragged = false;
+  private scrolling: number | undefined;
+  /** Where a dragged row is, and how fast the list scrolls there. */
+  private edge = { index: 0, x: 0, y: 0, speed: 0 };
   private readonly space = el("div", "space");
 
   constructor(
@@ -97,6 +102,7 @@ export class List {
       if (!this.dragged) element.setPointerCapture(event.pointerId);
       this.dragged = true;
       actions.carry(drag.index, event.clientX, event.clientY);
+      this.scrollAtEdge(drag.index, event.clientX, event.clientY);
     };
     // The rows are no text, and dragging would mark what is around them.
     element.onselectstart = (event) => event.preventDefault();
@@ -146,8 +152,33 @@ export class List {
 
   private endDrag(at: { x: number; y: number } | null): void {
     const { drag } = this;
+    clearInterval(this.scrolling);
+    this.scrolling = undefined;
     this.drag = null;
     if (drag && this.dragged) this.actions.drop(drag.index, at);
+  }
+
+  /** Goes on while the pointer rests there. */
+  private scrollAtEdge(index: number, x: number, y: number): void {
+    const { left, right, top, bottom } = this.element.getBoundingClientRect();
+    const isNear = x >= left && x <= right && y >= top - EDGE && y <= bottom + EDGE;
+    this.edge = { index, x, y, speed: !isNear ? 0 : y < top + EDGE ? y - top - EDGE : Math.max(0, y - bottom + EDGE) };
+    // It must not start again with every move of the pointer.
+    this.scrolling ??= window.setInterval(() => {
+      const { index, x, y, speed } = this.edge;
+      const before = this.element.scrollTop;
+      this.element.scrollTop += speed / 3;
+      if (this.element.scrollTop === before) return;
+      this.render();
+      // Another row is below the pointer now.
+      this.actions.carry(index, x, y);
+    }, 16);
+  }
+
+  /** Selects the row above or below. */
+  step(by: number): void {
+    const row = this.rows[this.position() + by];
+    if (row) this.actions.select(row.index, "only");
   }
 
   get scroll(): number {

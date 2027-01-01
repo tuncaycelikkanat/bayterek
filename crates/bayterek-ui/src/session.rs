@@ -66,8 +66,10 @@ impl Session {
 
     pub fn history(&self) -> Result<Vec<ActionView>, ErrorView> {
         let _last = self.lock();
-        let actions = App::from_env()?.history()?;
-        Ok(actions.iter().map(ActionView::new).collect())
+        let app = App::from_env()?;
+        let actions = app.history()?;
+        let view = |action| ActionView::new(app.home(), action);
+        Ok(actions.iter().map(view).collect())
     }
 
     pub fn restore(&self, id: i64) -> Result<(), ErrorView> {

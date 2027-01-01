@@ -645,8 +645,9 @@ fn a_copy_has_everything_and_can_be_undone() {
     assert_eq!(home.last().path, home.at("a"));
 
     // The copy does not share its contents with the original.
-    fs::write(home.at("b/a/sub/file"), "other").unwrap();
-    assert_eq!(fs::read(home.at("a/sub/file")).unwrap(), b"content");
+    fs::write(home.at("a/sub/file"), "other").unwrap();
+    assert_eq!(fs::read(home.at("b/a/sub/file")).unwrap(), b"content");
+    fs::write(home.at("a/sub/file"), "content").unwrap();
     home.store().undo(id).unwrap();
     assert_eq!(home.tree(), before);
     assert_eq!(home.trashed(), [1, 1]);
@@ -747,6 +748,56 @@ fn holes_in_files_stay_holes() {
     // Filesystems without holes, or with shared data, are fine, too.
     let used = |path| fs::metadata(home.at(path)).unwrap().blocks();
     assert!(used("b/image") <= used("a/image"));
+}
+
+#[test]
+fn undo_keeps_a_copy_that_somebody_worked_in() {
+    let home = Home::new("copy-edited");
+    let (file, _) = home.copy("note", "b").unwrap();
+    let (folder, _) = home.copy("a", "b").unwrap();
+    // Away and back again is no work.
+    let moved = home.rename("b/note", "x").unwrap();
+    home.store().undo(moved).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(home.at("b/note"), "work").unwrap();
+    fs::write(home.at("b/a/new"), "work").unwrap();
+    assert_eq!(home.store().undo(file), Err(Failure::Changed));
+    assert_eq!(home.store().undo(folder), Err(Failure::Changed));
+    assert_eq!(fs::read(home.at("b/note")).unwrap(), b"work");
+    fs::remove_file(home.at("b/a/new")).unwrap();
+    home.store().undo(folder).unwrap();
+    assert!(!home.at("b/a").exists());
+}
+
+#[test]
+fn undo_keeps_what_was_moved_into_a_copy() {
+    let home = Home::new("copy-moved-into");
+    fs::create_dir(home.at("project")).unwrap();
+    fs::write(home.at("project/work"), "work").unwrap();
+    let (id, _) = home.copy("a", "b").unwrap();
+    fs::rename(home.at("project"), home.at("b/a/project")).unwrap();
+    assert_eq!(home.store().undo(id), Err(Failure::Changed));
+    fs::rename(home.at("b/a/project"), home.at("project")).unwrap();
+
+    // What was taken back is no work.
+    let renamed = home.rename("b/a/sub", "other").unwrap();
+    home.store().undo(renamed).unwrap();
+    let renamed = home.rename("b/a/sub/file", "other").unwrap();
+    home.store().undo(renamed).unwrap();
+    home.store().undo(id).unwrap();
+}
+
+#[test]
+fn a_copy_from_the_future_can_be_undone() {
+    let home = Home::new("copy-future");
+    let time = std::time::SystemTime::now() + std::time::Duration::from_secs(10_000);
+    let file = fs::File::options()
+        .write(true)
+        .open(home.at("note"))
+        .unwrap();
+    file.set_modified(time).unwrap();
+    let (id, _) = home.copy("note", "b").unwrap();
+    home.store().undo(id).unwrap();
 }
 
 #[test]

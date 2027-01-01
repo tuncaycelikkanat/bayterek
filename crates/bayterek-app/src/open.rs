@@ -19,8 +19,9 @@ const EXECUTE_BITS: u32 = 0o111;
 
 /// Names of files that run something or install something. Names are compared
 /// without case.
-const REFUSED_ENDINGS: [&str; 40] = [
+const REFUSED_ENDINGS: [&str; 46] = [
     "apk",
+    "appx",
     "appimage",
     "bash",
     "bat",
@@ -30,6 +31,7 @@ const REFUSED_ENDINGS: [&str; 40] = [
     "com",
     "command",
     "cpl",
+    "crx",
     "csh",
     "deb",
     "desktop",
@@ -45,6 +47,7 @@ const REFUSED_ENDINGS: [&str; 40] = [
     "ksh",
     "lnk",
     "msi",
+    "msix",
     "msp",
     "pif",
     "ps1",
@@ -54,11 +57,14 @@ const REFUSED_ENDINGS: [&str; 40] = [
     "scr",
     "service",
     "sh",
+    "snap",
     "so",
     "vbe",
     "vbs",
+    "vsix",
     "wsf",
     "wsh",
+    "xpi",
     "zsh",
 ];
 

@@ -5,14 +5,15 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use bayterek_core::Identity;
-use rustix::fs::{AtFlags, Dir, Mode, OFlags};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 
 use crate::changes::{Change, ChangeKind, Changes};
-use crate::copy::{Copier, Progress, free_name};
+use crate::copy::{Copier, MAX_DEPTH, Progress, free_name};
 use crate::directory::{Mark, identify_entry, mark, open_below};
 use crate::failure::{Failure, gone};
 use crate::journal::ActionState;
@@ -264,7 +265,13 @@ impl Store {
                     Err(Failure::Changed)
                 }
             })
+            // Whatever changes in it from now on is work of the user.
+            .and_then(|()| self.log().set_finished(change.id))
             .and_then(|()| self.give_name(change, target, &part.name, mark, to));
+        if result.is_ok() {
+            // Its name came after that, and is no work of the user either.
+            let _ = self.log().set_finished(change.id);
+        }
         if result.is_err() {
             // The first failure matters more. History shows this one, too.
             let _ = self.discard_part(target, &part, mark);
@@ -332,7 +339,7 @@ impl Store {
     }
 
     /// Takes back a change, as a new change. What it made goes to the trash. A
-    /// new folder must still be empty.
+    /// new folder must still be empty, and nobody may have worked in a copy.
     pub fn undo(&self, id: i64) -> Result<i64, Failure> {
         let log = self.log();
         let done = log
@@ -365,6 +372,9 @@ impl Store {
                         expected.check(&parent, &place.name)?;
                         if !is_copy && !is_empty(&parent, &place.name)? {
                             return Err(Failure::NotEmpty);
+                        }
+                        if is_copy && is_edited(&parent, &place.name, &done, 0)? {
+                            return Err(Failure::Changed);
                         }
                         self.put_in_trash(&change, &parent, &place.name, expected, || ())
                     });
@@ -680,6 +690,46 @@ fn record(change: &Change) -> Record<'_> {
         time: &change.time,
         inode: change.mark.inode,
     }
+}
+
+/// Whether something came or changed in a copy after it was complete.
+fn is_edited(parent: &OwnedFd, name: &OsStr, copy: &Change, depth: usize) -> Result<bool, Failure> {
+    if depth > MAX_DEPTH {
+        return Err(Failure::TooDeep);
+    }
+    let stat = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(gone)?;
+    let is_folder = FileType::from_raw_mode(stat.st_mode) == FileType::Directory;
+    let born = mark(parent, name).map_err(gone)?.born;
+    // All that the copy made was born between its first entry and its end.
+    if born != 0 && !(copy.mark.born..=copy.finished).contains(&born) {
+        return Ok(true);
+    }
+    if !is_folder {
+        // A new name or place changes only the first time. That is no work, but
+        // without a time of birth, the file can also come from somewhere else.
+        let is_touched =
+            nanoseconds(stat.st_ctime as i64, stat.st_ctime_nsec as i64) > copy.finished;
+        let is_written =
+            nanoseconds(stat.st_mtime as i64, stat.st_mtime_nsec as i64) > copy.finished;
+        return Ok(is_touched && (is_written || born == 0 && depth > 0));
+    }
+    let folder = open_below(parent, &[name], false).map_err(gone)?;
+    // Another disk is not a part of the copy.
+    if rustix::fs::fstat(parent)?.st_dev != stat.st_dev {
+        return Ok(true);
+    }
+    for entry in Dir::read_from(&folder)? {
+        let entry = entry?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name != "." && name != ".." && is_edited(&folder, name, copy, depth + 1)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn nanoseconds(seconds: i64, rest: i64) -> i64 {
+    seconds.saturating_mul(1_000_000_000).saturating_add(rest)
 }
 
 fn is_empty(parent: &OwnedFd, name: &OsStr) -> Result<bool, Failure> {

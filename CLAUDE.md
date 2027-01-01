@@ -126,13 +126,13 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir sekmedir.
 
 - Yalnızca ev dizini gezilir. Diskler, USB ve ev dizini dışı sonraya kalır.
-- Sayfa yol gönderemez; yalnızca son listedeki bir öğenin numarasını, bir kısa yolun numarasını, üst klasörün derinliğini veya kullanıcının yazdığı tek bir yeni adı söyler.
+- Sayfa yol gönderemez; yalnızca son listedeki bir öğenin numarasını, bir kısa yolun numarasını, üst klasörün derinliğini, taranan bir klasörün veya günlükteki bir işlemin numarasını ya da kullanıcının yazdığı tek bir yeni adı söyler.
 - Sembolik bağlar gösterilir ama içine girilmez. Klasörler adım adım, bağ takip etmeden açılır.
 - Başka bir disk veya ağ klasörü (bağlama noktası) gösterilir ama ona hiçbir şey sorulmaz, içine girilmez.
 - Klasör okunurken kilit tutulmaz ve en son istek geçerlidir; yanıt vermeyen klasör gezgini durdurmaz.
 - Tek tık seçer, çift tık veya Enter açar. Liste, damlalar ve özellikler aynı seçimi gösterir.
 - Dosya, masaüstünün varsayılan programıyla açılır (`gio`, kabuk yok). Açmadan hemen önce dosyanın listelenen dosya olduğu yeniden kontrol edilir.
-- Çalıştırılabilir, betik, `.desktop` ve kurulum dosyaları açılmaz; çalıştırma izni olan her dosya da böyle sayılır.
+- Çalıştırılabilir dosyalar, kabuk ve Windows betikleri, `#!` ile başlayanlar, `.desktop` ve kurulum dosyaları açılmaz; çalıştırma izni olan her dosya da böyle sayılır.
 - Resimler sayfada, sırayla çözülür; 24 MiB'den veya 60 megapikselden büyükler gösterilmez. Diske küçük resim yazılmaz.
 - Damlaların yeri sıralamaya bağlı değildir; gizli dosyalar en sona eklenir. Hepsi sığmazsa listede (aramada, sıralamada) önce gelenler damla alır.
 - Boşluk tuşu resmi büyük gösterir. Klasörün kapladığı alan yalnızca istenince hesaplanır; bağlar ve bağlama noktaları sayılmaz.
@@ -150,7 +150,10 @@ Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir s
 - Birden çok öğeyle yapılan işlem tek adımda geri alınır; her öğenin sonucu günlüğe ayrı yazılır.
 - Birden çok öğeyi değiştiren komut hepsini tek seferde adlandırır; program işe başlamadan önce hepsini belirler.
 - Basılı tutulan tuş işlemi yinelemez. Aramanın gizlediği seçili öğelere işlem uygulanmaz.
-- Yarıda kalan işlem sonraki açılışta sonuçlandırılır; anlaşılamayan kayıt temizliği durdurmaz.
+- Yarıda kalan işlem sonraki açılışta sonuçlandırılır; anlaşılamayan kayıt temizliği durdurmaz. Kopya sürerken pencere kapatılırsa kopya önce durdurulur.
+- Kopyayı geri almak onu çöpe gönderir; kopya bittikten sonra içinde bir dosya değiştiyse veya eklendiyse geri alınmaz.
+- Sürüklemek taşır, Ctrl ile sürüklemek kopyalar.
+- Açık klasör ortadan kalkarsa en yakın üst klasör açılır.
 - Yeni klasörü geri almak, klasör boşsa onu çöpe gönderir.
 - Çöpe göndermede yalnızca gizli yerler için onay sorulur; diğerlerinde "Geri al" düğmesi çıkar.
 - Gezginde görünen dosyalar kalıntı olarak önerilmez.

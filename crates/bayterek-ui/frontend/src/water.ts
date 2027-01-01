@@ -21,6 +21,10 @@ export interface Drop {
   blur: number;
   /** The place of its picture, or 0 for clear water. */
   picture: number;
+  /** Where its strand pulls a tip out of it, in parts of the radius. */
+  pull: readonly [number, number];
+  /** Where it flies, and how much that makes it longer. */
+  stretch: readonly [number, number];
 }
 
 /** The strand of water between two drops. */
@@ -28,8 +32,8 @@ export interface Strand {
   from: Drop;
   to: Drop;
   alpha: number;
-  /** Mostly only the part near the second drop shows. */
-  quiet: boolean;
+  /** At 1, mostly only the part near the second drop shows. */
+  quiet: number;
 }
 
 export interface Backdrop {
@@ -118,23 +122,27 @@ out vec4 color;
 void main() {
   float from = max(v_point.x - v_shape.x * 0.9, 0.0) / max(v_shape.x * 0.32, 0.01);
   float to = max(v_shape.w - v_point.x - v_shape.y * 0.9, 0.0) / max(v_shape.y * 0.5, 0.01);
-  float thin = clamp(v_shape.y * 0.045, 0.35, 1.6);
+  float gap = v_shape.w - v_point.x - v_shape.y;
+  // Drops that just left each other still hang on a thick neck.
+  float near = exp(-max(v_shape.w - v_shape.x - v_shape.y, 0.0) / max(v_shape.y * 0.8, 0.01));
+  float thin = clamp(v_shape.y * 0.045, 0.35, 1.6) + min(v_shape.x, v_shape.y) * 0.4 * near;
   float wide = thin + v_shape.x * v_root * exp(-from) + v_shape.y * 0.3 * exp(-to);
   float inside = 1.0 - smoothstep(wide - 0.7, wide + 0.7, abs(v_point.y));
   // Inside the first drop, all strands together would look like a star.
   float alpha = inside * v_color.a * smoothstep(0.7, 0.95, v_point.x / max(v_shape.x, 0.01));
-  float gap = v_shape.w - v_point.x - v_shape.y;
-  alpha *= mix(1.0, max(0.24, 1.0 - smoothstep(0.3, 1.4, gap / v_shape.y)), v_shape.z);
-  // It ends at the surface of the second drop, or it would show inside like dirt.
-  alpha *= smoothstep(-0.12, 0.02, gap / v_shape.y);
+  alpha *= mix(1.0, max(0.24, 1.0 - smoothstep(0.3, 1.8, gap / v_shape.y)), v_shape.z * (1.0 - near));
+  // It ends just below the tip of the second drop, or it would show inside like dirt.
+  alpha *= smoothstep(-0.16, 0.0, gap / v_shape.y);
   // Round like a jet of water: dark edges and a bright line on the lit side.
   float across = clamp(v_point.y / max(wide, 0.01), -1.0, 1.0);
   vec3 tone = mix(v_start, v_color.rgb, smoothstep(0.0, 0.6, v_point.x / v_shape.w));
-  tone *= 1.0 - 0.28 * across * across;
+  tone = mix(tone, vec3(1.0), 0.22 * (1.0 - u_dark)) * (1.0 - 0.26 * across * across);
   float shine = (1.0 - smoothstep(0.0, 0.32, abs(across - 0.45 * sign(v_light)))) * smoothstep(1.0, 3.0, wide);
-  tone = mix(tone, vec3(1.0), shine * 0.7);
+  tone = mix(tone, vec3(1.0), shine * 0.55);
   // Near the first drop the strand has its pale water, not its full color.
-  tone = mix(mix(v_start, vec3(1.0), 0.45), tone, smoothstep(1.0, 1.6, v_point.x / max(v_shape.x, 0.01)));
+  float foot = 1.0 - smoothstep(1.0, 1.7, v_point.x / max(v_shape.x, 0.01));
+  tone = mix(tone, mix(v_start, vec3(1.0), 0.3 * (1.0 - u_dark)) * (1.0 - 0.2 * across * across), foot);
+  alpha = mix(alpha, max(alpha, inside * v_color.a * smoothstep(0.7, 0.95, v_point.x / max(v_shape.x, 0.01)) * 0.55 * clamp(v_root * 8.0, 0.35, 1.0)), foot);
   color = vec4(tone * alpha, alpha);
 }
 `;
@@ -145,14 +153,18 @@ in vec2 a_corner;
 in vec4 a_place;
 in vec4 a_color;
 in vec4 a_motion;
+in vec4 a_shape;
 out vec2 v_point;
 flat out float v_radius;
 flat out vec4 v_color;
 flat out vec4 v_motion;
 flat out float v_picture;
+flat out vec4 v_shape;
 void main() {
   v_picture = a_color.w;
-  v_point = a_corner * 1.3;
+  v_shape = a_shape;
+  // Space for the tip.
+  v_point = a_corner * 1.42;
   v_radius = a_place.z;
   v_color = vec4(a_color.rgb, a_place.w);
   v_motion = a_motion;
@@ -171,11 +183,12 @@ out vec4 color;
 void main() {
   float r = length(v_point);
   float shade = exp(-r * r * 2.6) * mix(0.42, 0.55, u_dark) * (1.0 - smoothstep(0.9, 1.3, r));
-  float light = exp(-dot(v_point, v_point) * 9.0) * mix(0.55, 0.35, u_dark);
+  // The drop works like a lens: below its middle it is light, not dark.
+  float light = exp(-dot(v_point, v_point) * 3.6) * mix(0.9, 0.4, u_dark);
   vec3 tone = v_color.rgb * mix(0.45, 0.1, u_dark);
   float alpha = shade * v_color.a;
-  vec3 bright = mix(v_color.rgb, vec3(1.0), 0.5) * light * v_color.a;
-  color = vec4(tone * alpha + bright * alpha, alpha * (1.0 - light * 0.6));
+  vec3 bright = mix(v_color.rgb, vec3(1.0), 0.6);
+  color = vec4(mix(tone, bright, light) * alpha, alpha);
 }
 `;
 
@@ -187,15 +200,28 @@ flat in float v_radius;
 flat in vec4 v_color;
 flat in vec4 v_motion;
 flat in float v_picture;
+flat in vec4 v_shape;
 out vec4 color;
 const vec2 LIGHT = vec2(-0.55, 0.835);
 const float CELLS = ${CELLS}.0;
 vec3 behind(vec2 shift) { return texture(u_picture, (gl_FragCoord.xy + shift * u_ratio) / (u_size * u_ratio)).rgb; }
 void main() {
-  float angle = atan(v_point.y, v_point.x);
-  float edge = 1.0 + v_motion.x * (0.6 * sin(2.0 * angle + u_time * 2.1 + v_motion.y)
-    + 0.4 * sin(3.0 * angle - u_time * 2.9 + v_motion.y * 1.7));
-  vec2 p = v_point / edge;
+  // A drop that flies is longer and thinner.
+  float fast = length(v_shape.zw);
+  vec2 way = v_shape.zw / max(fast, 0.001);
+  float along = dot(v_point, way);
+  vec2 point = (v_point - way * along) * (1.0 + fast * 0.5) + way * along / (1.0 + fast);
+  float angle = atan(point.y, point.x);
+  float edge = 1.0 + v_motion.x * (0.75 * sin(2.0 * angle + u_time * 2.1 + v_motion.y)
+    + 0.25 * sin(3.0 * angle - u_time * 2.9 + v_motion.y * 1.7));
+  // The strand pulls a tip out of the drop, so that both are one body of water.
+  float pull = length(v_shape.xy);
+  float aside = 1.0 - dot(point, v_shape.xy) / max(length(point) * pull, 0.0001);
+  // The lights stay round, as if there was no tip.
+  vec2 ball = point / edge;
+  // Only near the surface, or a picture in the drop would get a fold.
+  edge += pull * exp(-aside * 13.0) * smoothstep(0.35, 1.0, length(point));
+  vec2 p = point / edge;
   float r = length(p);
   float soft = 1.5 / (v_radius * u_ratio) + v_motion.w * 0.3;
   float mask = 1.0 - smoothstep(1.0 - soft, 1.0, r);
@@ -230,19 +256,24 @@ void main() {
   // Light enters at the top left and gathers on the other side.
   float side = dot(n.xy, -LIGHT);
   body *= mix(vec3(1.0), mix(tone, vec3(1.0), 0.35), 0.55 * smoothstep(0.0, 1.0, -side) * (1.0 - 0.5 * u_dark));
-  float gather = smoothstep(0.1, 0.85, side) * (1.0 - smoothstep(0.8, 1.0, r));
-  body = mix(body, mix(tone, vec3(1.0), 0.72), gather * mix(0.75, 0.5, u_dark) * (v_picture > 0.5 ? 0.45 : 1.0));
+  float gather = smoothstep(-0.25, 0.8, side) * (1.0 - smoothstep(0.84, 1.0, r));
+  body = mix(body, mix(tone, vec3(1.0), 0.66), gather * mix(0.85, 0.5, u_dark) * (v_picture > 0.5 ? 0.45 : 1.0));
   body = mix(body, tone * mix(0.5, 1.1, u_dark), pow(steep, 2.4) * 0.8);
 
-  float shine = dot(n, normalize(vec3(LIGHT * 0.95, 1.0)));
+  float reach = length(ball);
+  float low = min(reach, 0.995);
+  vec3 m = normalize(vec3(ball * low / max(reach, 0.001) + n.xy - out_way * inside, sqrt(1.0 - low * low)));
+  float shine = dot(m, normalize(vec3(LIGHT * 0.95, 1.0)));
   // A soft window at the top and a thin bright rim, like the sky on water.
   float sky = smoothstep(0.35, 0.8, n.y) * (1.0 - smoothstep(0.86, 0.97, r)) * 0.22;
   float rim = smoothstep(0.9, 0.965, r) * (1.0 - smoothstep(0.975, 1.0, r)) * (0.25 + 0.75 * smoothstep(-0.2, 0.9, side));
   float spot = 0.85 * smoothstep(0.978, 0.996, shine) + 0.22 * pow(max(shine, 0.0), 14.0) + sky + rim * 0.5;
-  float second = smoothstep(0.992, 0.998, dot(n, normalize(vec3(-LIGHT * 1.15, 1.0)))) * 0.55;
+  float second = smoothstep(0.992, 0.998, dot(m, normalize(vec3(-LIGHT * 1.15, 1.0)))) * 0.55;
   body = mix(body, vec3(1.0), clamp(spot + second, 0.0, 1.0) * mix(0.95, 0.8, u_dark));
 
-  float alpha = mask * v_color.a;
+  // At the tip, the water goes over into the strand without an edge.
+  float open = min(pull * 4.0, 1.0) * exp(-aside * 22.0) * smoothstep(0.74, 1.0, r);
+  float alpha = mask * v_color.a * (1.0 - open);
   color = vec4(body * alpha, alpha);
 }
 `;
@@ -288,8 +319,8 @@ export class Water {
     this.backdrop = this.batch(FULL_VERTEX, BACKDROP_FRAGMENT, []);
     this.copy = this.batch(FULL_VERTEX, COPY_FRAGMENT, []);
     this.strand = this.batch(STRAND_VERTEX, STRAND_FRAGMENT, ["a_ends", "a_shape", "a_color", "a_start"]);
-    this.shadow = this.batch(DROP_VERTEX, SHADOW_FRAGMENT, ["a_place", "a_color", "a_motion"]);
-    this.drop = this.batch(DROP_VERTEX, DROP_FRAGMENT, ["a_place", "a_color", "a_motion"]);
+    this.shadow = this.batch(DROP_VERTEX, SHADOW_FRAGMENT, ["a_place", "a_color", "a_motion", "a_shape"]);
+    this.drop = this.batch(DROP_VERTEX, DROP_FRAGMENT, ["a_place", "a_color", "a_motion", "a_shape"]);
     this.picture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.picture);
     for (const [name, value] of [
@@ -367,6 +398,8 @@ export class Water {
       ...[drop.x, drop.y, drop.radius, drop.alpha],
       ...[...drop.color, drop.picture],
       ...[drop.wobble, drop.phase, drop.ripple, drop.blur],
+      // The shader counts upwards.
+      ...[drop.pull[0], -drop.pull[1], drop.stretch[0], -drop.stretch[1]],
     ]);
     // Lower, wider and flatter than the drop.
     gl.uniform4f(use(this.shadow).get("u_grow") ?? null, 1.1, 0.8, 0.14, 0.55);
@@ -376,7 +409,7 @@ export class Water {
       this.strand,
       strands.flatMap(({ from, to, alpha, quiet }) => [
         ...[from.x, from.y, to.x, to.y],
-        ...[from.radius, to.radius, Number(quiet), strands.length > 12 ? Math.max(0.05, 1.9 / strands.length) : 0.16],
+        ...[from.radius, to.radius, quiet, strands.length > 12 ? Math.max(0.05, 1.9 / strands.length) : 0.16],
         ...[...to.color, alpha],
         ...[...from.color, 0],
       ]),

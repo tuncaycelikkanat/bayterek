@@ -29,8 +29,17 @@ pub struct Browser {
 /// What the page can ask or stop while a copy runs.
 #[derive(Default)]
 struct Copying {
+    is_running: AtomicBool,
     bytes: AtomicU64,
     stop: AtomicBool,
+}
+
+struct Running<'a>(&'a AtomicBool);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Relaxed);
+    }
 }
 
 #[derive(Default)]
@@ -248,19 +257,7 @@ impl Browser {
         }
         let app = App::from_env()?;
         if taken.purpose == Purpose::Copy {
-            let Copying { bytes, stop } = &self.copy;
-            bytes.store(0, Relaxed);
-            stop.store(false, Relaxed);
-            return Ok(change_all(&taken.entries, |(folder, entry)| {
-                if stop.load(Relaxed) {
-                    return Err(Failure::Cancelled.into());
-                }
-                let (id, name) = app.copy_entry(folder, entry, &to, &mut |more| {
-                    bytes.fetch_add(more, Relaxed);
-                    !stop.load(Relaxed)
-                })?;
-                Ok(ChangedView::new(id, name))
-            }));
+            return Ok(self.copy_all(&app, &taken.entries, &to));
         }
         let changes = move_all(&app, &taken.entries, &to);
         let mut state = self.lock();
@@ -273,6 +270,33 @@ impl Browser {
         Ok(changes)
     }
 
+    fn copy_all(&self, app: &App, entries: &[(Folder, Entry)], to: &[OsString]) -> ChangesView {
+        let Copying {
+            is_running,
+            bytes,
+            stop,
+        } = &self.copy;
+        bytes.store(0, Relaxed);
+        stop.store(false, Relaxed);
+        is_running.store(true, Relaxed);
+        // Also after a panic, or the window could never close.
+        let _running = Running(is_running);
+        change_all(entries, |(folder, entry)| {
+            if stop.load(Relaxed) {
+                return Err(Failure::Cancelled.into());
+            }
+            let (id, name) = app.copy_entry(folder, entry, to, &mut |more| {
+                bytes.fetch_add(more, Relaxed);
+                !stop.load(Relaxed)
+            })?;
+            Ok(ChangedView::new(id, name))
+        })
+    }
+
+    pub fn is_copying(&self) -> bool {
+        self.copy.is_running.load(Relaxed)
+    }
+
     /// How many bytes the running copy has.
     pub fn copied(&self) -> u64 {
         self.copy.bytes.load(Relaxed)
@@ -282,12 +306,13 @@ impl Browser {
         self.copy.stop.store(true, Relaxed);
     }
 
-    /// Moves entries into another folder.
+    /// Moves or copies entries into another folder.
     pub fn put_into(
         &self,
         listing: u32,
         items: &[usize],
         into: Target,
+        purpose: Purpose,
     ) -> Result<ChangesView, ErrorView> {
         let entries = self.entries(listing, items)?;
         let mut to = self.folder(listing)?;
@@ -301,7 +326,10 @@ impl Browser {
             Target::Depth(_) => return Err(stale()),
         }
         let app = App::from_env()?;
-        Ok(move_all(&app, &entries, &to))
+        Ok(match purpose {
+            Purpose::Move => move_all(&app, &entries, &to),
+            Purpose::Copy => self.copy_all(&app, &entries, &to),
+        })
     }
 
     /// Makes a folder and moves entries into it. The first change is the folder.
@@ -578,7 +606,7 @@ mod tests {
         assert!(up.folder.is_empty() && up.can_back && !up.can_forward);
 
         fs::remove_dir(home.join("a/b")).unwrap();
-        assert_eq!(code(browser.go(Step::Back)), "folder");
+        assert_eq!(code(browser.go(Step::Back)), "folder-gone");
         // Only the visit that failed is gone.
         assert_eq!(browser.go(Step::Back).unwrap().folder, ["a"]);
         browser.go(Step::Forward).unwrap();
@@ -683,11 +711,11 @@ mod tests {
         let (listing, _) = look("note");
         assert_eq!(code(browser.paste(listing, None)), Some("nothing-cut"));
         assert_eq!(
-            code(browser.put_into(listing, &[note], Target::Item(note))),
+            code(browser.put_into(listing, &[note], Target::Item(note), Purpose::Move)),
             Some("not-a-folder")
         );
         assert_eq!(
-            code(browser.put_into(listing, &[folder], Target::Item(folder))),
+            code(browser.put_into(listing, &[folder], Target::Item(folder), Purpose::Move)),
             Some("into-itself")
         );
         assert_eq!(
@@ -700,7 +728,7 @@ mod tests {
         assert_eq!(renamed.unwrap_err().code, "bad-name");
 
         let moved = browser
-            .put_into(listing, &[note], Target::Item(folder))
+            .put_into(listing, &[note], Target::Item(folder), Purpose::Move)
             .unwrap();
         assert_eq!(fs::read(home.join("folder/note")).unwrap(), b"text");
         // The old listing still names an entry that is gone.
@@ -718,7 +746,8 @@ mod tests {
         assert!(!home.join("group").exists());
 
         let (listing, _) = look("note");
-        let to_top = |listing, item| browser.put_into(listing, &[item], Target::Depth(0));
+        let to_top =
+            |listing, item| browser.put_into(listing, &[item], Target::Depth(0), Purpose::Move);
         assert_eq!(code(to_top(listing, note)), Some("stale-listing"));
         let group = browser.go(Step::Into {
             listing,

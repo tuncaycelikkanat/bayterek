@@ -9,7 +9,7 @@ mod scan;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use bayterek_core::{Entry, Leftover, ReadError, ScanError, Size, names_below, read_mount_points};
+use bayterek_core::{Entry, Leftover, ReadError, ScanError, Size, names_below};
 use bayterek_safety::{Action, Change, ChangeKind, Progress, Seen, Store, check_path};
 
 pub use bayterek_safety::Failure;
@@ -83,22 +83,12 @@ impl App {
     /// The folders of the user that exist, like the one for downloads. Links
     /// are left out, because they cannot be opened.
     pub fn places(&self) -> Vec<Vec<OsString>> {
-        // A disk that does not answer must not stop the browser.
-        let Ok(mounts) = read_mount_points() else {
-            return Vec::new();
-        };
         let mut places = Vec::new();
         for path in bayterek_safety::user_folders(&self.home).unwrap_or_default() {
-            let path = self.home.join(path);
-            let is_away =
-                |mount: &PathBuf| path.starts_with(mount) && !self.home.starts_with(mount);
-            if mounts.iter().any(is_away) {
-                continue;
-            }
-            let metadata = path.symlink_metadata();
-            let place = names_below(&self.home, &path);
-            if let Some(place) = place
-                && metadata.is_ok_and(|metadata| metadata.is_dir())
+            // This opens the folder like the browser does. It asks no other
+            // disk, because one that does not answer must not stop everything.
+            if let Some(place) = names_below(&self.home, &self.home.join(path))
+                && self.folder_time(&place).is_ok()
                 && !places.contains(&place)
             {
                 places.push(place);

@@ -69,6 +69,8 @@ export class Files {
   private changing = false;
   /** The entries that wait to be moved or copied. */
   private taken: Taken | null = null;
+  /** The entry whose row is under the pointer. */
+  private touched: string | null = null;
   private taking = 0;
   /** Ctrl is held, so a dragged entry is copied. */
   private ctrl = false;
@@ -149,7 +151,7 @@ export class Files {
       select,
       open,
       menu,
-      touch: (index) => this.droplets.touch(index),
+      touch: (index) => this.touch(index),
       walk: (index, toggle) => {
         this.folder.walk(index, toggle);
         this.showChoice();
@@ -898,6 +900,14 @@ export class Files {
     if (!this.listing) return;
     const actions = this.actionsFor();
     showMenu(x, y, [...actions, ...(actions.length > 0 ? [null] : []), ...this.changesFor()]);
+  }
+
+  private touch(index: number | null): void {
+    const key = this.folder.item(index)?.key ?? null;
+    // New rows under a resting pointer say this again, also with new numbers.
+    if (key === this.touched) return;
+    this.touched = key;
+    if (index !== null) this.droplets.touch(index);
   }
 
   /** Fills the drops of pictures one after the other. */

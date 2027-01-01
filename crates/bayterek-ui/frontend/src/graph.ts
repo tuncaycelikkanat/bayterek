@@ -1,6 +1,7 @@
 // Draws the home directory, the scanned places and their folders in 3D. It uses
 // a plain canvas: a few hundred points need no library and no WebGL.
 
+import { onRatioChange } from "./dom.js";
 import { type Vector, clamp, difference, mix, move, noise, turn } from "./space.js";
 
 export type Kind = "installed" | "known" | "unknown" | "leftover";
@@ -187,6 +188,7 @@ export class Graph {
   ) {
     this.context = canvas.getContext("2d")!;
     new ResizeObserver(() => this.request()).observe(canvas);
+    onRatioChange(() => this.request());
     canvas.onpointerdown = (event) => {
       if (event.button !== 0) return;
       canvas.setPointerCapture(event.pointerId);

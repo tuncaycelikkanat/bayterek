@@ -1,6 +1,7 @@
 // Shows a folder as a drop of water with its contents around it. WebGL draws the
 // water. A plain canvas on top has the names and the icons, and takes the input.
 
+import { onRatioChange } from "./dom.js";
 import { type EntryKind, KINDS, OUTLINES } from "./kinds.js";
 import { type SelectMode, modeOf } from "./list.js";
 import { type Vector, clamp, difference, mix, noise, turn } from "./space.js";
@@ -272,6 +273,7 @@ export class Droplets {
       this.wake();
     });
     new ResizeObserver(() => this.resize()).observe(canvas);
+    onRatioChange(() => this.wake());
     canvas.onpointerdown = (event) => {
       if (event.button !== 0) return;
       canvas.setPointerCapture(event.pointerId);
@@ -343,6 +345,8 @@ export class Droplets {
 
   /** The chosen entries, and the one of them that the keys move from. */
   select(chosen: ReadonlySet<number>, index: number | null): void {
+    // The folder was only read again, so the water can stay calm.
+    if (index === this.selected && chosen.size === this.chosen.size && [...chosen].every((one) => this.chosen.has(one))) return;
     this.chosen = chosen;
     this.wake();
     if (index === this.selected) return;
@@ -353,6 +357,7 @@ export class Droplets {
 
   /** Fades all entries except these. Null ends the search. */
   highlight(found: ReadonlySet<number> | null): void {
+    if (found === null && this.found === null) return;
     this.found = found;
     this.wake();
   }
@@ -362,6 +367,7 @@ export class Droplets {
     const node = this.nodes.find((candidate) => candidate.index === index && candidate.growGoal > 0);
     if (!node || !this.water) return;
     let place = this.places.get(picture);
+    const isShown = place !== undefined && node.picture === place;
     if (place === undefined) {
       place = this.places.size + 1;
       if (place > MAX_PICTURES) {
@@ -373,6 +379,7 @@ export class Droplets {
     } else this.places.delete(picture);
     // Now it is the newest.
     this.places.set(picture, place);
+    if (isShown) return;
     node.picture = place;
     this.wake();
   }
@@ -479,7 +486,9 @@ export class Droplets {
       const items = new Map(scene.items.map((item) => [`${scene.key}/${item.key}`, item]));
       const nodes = this.nodes.filter((node) => node.growGoal > 0 && !node.center);
       const selected = nodes.find((node) => node.index === this.selected && node.index !== null);
+      const chosen = nodes.filter((node) => node.index !== null && this.chosen.has(node.index));
       for (const node of nodes) node.index = items.get(node.key)?.index ?? null;
+      this.chosen = new Set(chosen.flatMap((node) => node.index ?? []));
       this.selected = selected?.index ?? null;
       this.scene = scene;
       return;
@@ -544,14 +553,15 @@ export class Droplets {
     for (const node of this.nodes) for (const axis of [0, 1, 2] as const) node.position[axis] += shift[axis];
     const target = this.view.target.map((value, axis) => value + shift[axis]!) as Vector;
 
-    const kept = new Set<Node>();
+    /** The drops that go on, and what they are now. */
+    const kept = new Map<Node, Node>();
     // What the old strands hang on now.
     let heir = oldCenter ?? null;
     for (const node of nodes) {
       const same = node === center && source ? source : old.get(node.key);
       if (same) {
         // The same drop goes on, with a new size and place.
-        kept.add(same);
+        kept.set(same, node);
         if (same === oldCenter) heir = node;
         const { position, speed, wobble, ripple, phase, presence, glow } = same;
         const nameAlpha = node.center === same.center ? same.nameAlpha : 0;
@@ -567,11 +577,13 @@ export class Droplets {
     for (const node of this.nodes) {
       if (kept.has(node)) continue;
       if (node.growGoal > 0) node.root = node.center ? null : heir;
+      // One that left before still hangs on the same drop.
+      else if (node.root) node.root = kept.get(node.root) ?? node.root;
       node.growGoal = 0;
       node.delay = 0;
       // Contents flow back into their folder. The camera dives past what is next to an opened one.
       const apart = typeof way === "object" && "into" in way ? 1.45 : 1;
-      node.goal = outOf ? [...shift] : node === sunk?.node ? [...sunk.into.goal] : (node.position.map((value) => value * apart) as Vector);
+      node.goal = outOf ? [...shift] : node === sunk?.node ? (sunk.into.goal.map((value, axis) => value + shift[axis]!) as Vector) : (node.position.map((value) => value * apart) as Vector);
     }
     this.nodes = [...this.nodes.filter((node) => !kept.has(node)), ...nodes];
     if (way !== "refresh") center.wobble = Math.max(center.wobble, 0.06);
@@ -617,6 +629,8 @@ export class Droplets {
   /** Where the camera has to look to show all nodes in the middle. */
   private lookAt(all: Node[]): { target: Vector; distance: number } {
     const nodes = all.filter((node) => node.growGoal > 0);
+    // Before the first folder is there, nothing has a middle.
+    if (nodes.length === 0) return { target: this.goal.target, distance: this.goal.distance };
     const width = this.canvas.clientWidth || 1;
     const height = this.canvas.clientHeight || 1;
     const turned = nodes.map(({ goal, radius }) => ({ goal: turn(goal, 0, PITCH), radius }));
@@ -1049,7 +1063,9 @@ export class Droplets {
     // Names of drops on their way would only flicker.
     const isThere = ({ position, goal }: Node) => Math.hypot(goal[0] - position[0], goal[1] - position[1]) < 24;
     const named = ({ node, radius }: Shown) => node.growGoal > 0 && (node.center || node === this.carried?.node || (node !== this.sunk?.node && isThere(node))) && radius > 5 && (node.center || node.index !== null) && isFound(node) && (height >= LOW || rank({ node, radius } as Shown) >= 1e5);
-    const items = this.shown.filter(named).sort((a, b) => rank(b) - rank(a));
+    // Without its drop, a name at the edge of a zoomed picture would mean nothing.
+    const isInside = ({ x, y, radius }: Shown) => x + radius > 0 && x - radius < width && y + radius > 0 && y - radius < height;
+    const items = this.shown.filter((item) => isInside(item) && named(item)).sort((a, b) => rank(b) - rank(a));
     const taken: [number, number, number, number][] = [];
     const center = this.shown.find(({ node }) => node.center && node.growGoal > 0);
     for (const node of this.nodes) node.named = false;
@@ -1126,8 +1142,9 @@ export class Droplets {
     const { context } = this;
     if (context.measureText(text).width <= width) return text;
     const letters = [...text];
-    const end = letters.slice(-5).join("");
-    let count = Math.min(letters.length - 5, 40);
+    const last = Math.min(5, Math.floor(letters.length / 2));
+    const end = last > 0 ? letters.slice(-last).join("") : "";
+    let count = Math.min(letters.length - last, 40);
     const cut = () => `${letters.slice(0, count).join("")}…${end}`;
     while (count > 2 && context.measureText(cut()).width > width) count -= 1;
     return cut();

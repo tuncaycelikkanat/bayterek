@@ -107,7 +107,12 @@ export function loadPicture(
   }[size];
   const key = `${folder}/${entry.name}/${entry.modified}/${entry.size}`;
   const known = kept.get(key);
-  if (known !== undefined) return Promise.resolve(known);
+  if (known !== undefined) {
+    // Now it is the newest.
+    kept.delete(key);
+    kept.set(key, known);
+    return Promise.resolve(known);
+  }
   const work = last.then(async () => {
     const known = kept.get(key);
     if (known !== undefined || !wanted()) return known ?? null;

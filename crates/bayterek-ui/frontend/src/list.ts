@@ -24,8 +24,8 @@ export interface ListActions {
   open(index: number): void;
   /** The right button, on a row or below them. */
   menu(index: number | null, x: number, y: number): void;
-  /** The pointer is over this row. */
-  touch(index: number): void;
+  /** The pointer is over this row. Null if it left the list. */
+  touch(index: number | null): void;
   /** A row is dragged over this place of the window. */
   carry(index: number, x: number, y: number): void;
   /** The drag ended there. Null if it was given up. */
@@ -88,6 +88,7 @@ export class List {
       const index = rowOf(event);
       if (index !== null) actions.touch(index);
     };
+    element.onpointerleave = () => actions.touch(null);
     element.onpointerdown = (event) => {
       this.stopDrag();
       const index = rowOf(event);

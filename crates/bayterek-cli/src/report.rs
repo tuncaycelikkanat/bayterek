@@ -217,7 +217,7 @@ pub fn history(actions: &[Action], changes: &[Change]) -> String {
             ActionKind::Trash => "trash".to_owned(),
             ActionKind::Restore(source) => format!("restore {source}"),
         };
-        let state = state(&action.state, action.restored);
+        let state = state(&action.state, action.restored, "restored");
         let _ = writeln!(
             text,
             "{}  {}  {kind}  {}\n    {state}",
@@ -227,7 +227,10 @@ pub fn history(actions: &[Action], changes: &[Change]) -> String {
         );
     }
     if !changes.is_empty() {
-        text.push_str("\nChanges in the file browser. The window can take them back:\n");
+        if !actions.is_empty() {
+            text.push('\n');
+        }
+        text.push_str("Changes in the file browser. Only the desktop interface can undo them:\n");
     }
     for change in changes {
         let kind = match &change.kind {
@@ -253,16 +256,17 @@ pub fn history(actions: &[Action], changes: &[Change]) -> String {
             "{}  {undo}{kind}  {}{to}\n    {}",
             change.time,
             printable(change.path.as_os_str()),
-            state(&change.state, change.undone)
+            state(&change.state, change.undone, "undone")
         );
     }
     text
 }
 
-fn state(state: &ActionState, undone: bool) -> String {
+/// `word` says how a later action took it back.
+fn state(state: &ActionState, undone: bool, word: &str) -> String {
     match state {
         ActionState::Pending => "not finished".to_owned(),
-        ActionState::Done if undone => "done, restored later".to_owned(),
+        ActionState::Done if undone => format!("done, {word} later"),
         ActionState::Done => "done".to_owned(),
         ActionState::Failed(reason) => format!("failed: {}", failure(reason)),
     }
@@ -271,7 +275,7 @@ fn state(state: &ActionState, undone: bool) -> String {
 fn failure(failure: &Failure) -> String {
     let text = match failure {
         Failure::Path(PathError::NotAllowed) => "this location is never moved",
-        Failure::Path(PathError::Protected) => "this directory is protected",
+        Failure::Path(PathError::Protected) => "this place is protected",
         Failure::Busy => "another bayterek process is working",
         Failure::Unclear => "it was interrupted, and it is not clear whether it happened",
         Failure::BadName => "this name cannot be used",
@@ -282,23 +286,24 @@ fn failure(failure: &Failure) -> String {
         Failure::Cancelled => "it was stopped",
         Failure::TooDeep => "the folders are nested too deeply",
         Failure::SpecialFile => "sockets, pipes and devices cannot be copied",
-        Failure::Journal(_) => "nothing was moved, because the history cannot be used",
+        Failure::Journal(_) => "the history cannot be used, so nothing was changed",
         Failure::NotRecorded(_) => {
-            "the files were moved, but the result could not be recorded; \
+            "it was done, but the result could not be recorded; \
              see 'bayterek history'"
         }
         Failure::TrashUnusable(_) => "the trash cannot be used",
-        Failure::OtherFilesystem => "the trash is on another filesystem",
-        Failure::Changed => "the directory changed since it was checked",
+        Failure::OtherFilesystem => "the target is on another filesystem",
+        Failure::Changed => "something changed since it was checked",
         Failure::MovedWrongDirectory => {
-            "the directory was replaced during the move; the replacement is in the trash"
+            "it was replaced during the move, so the replacement was moved; \
+             look in the trash or in the target folder"
         }
         Failure::NothingToRestore => "no trashed leftover has this number",
         Failure::AlreadyRestored => "it was already restored",
         Failure::NotInTrash => "it is no longer in the trash",
-        Failure::PathTaken => "something else exists at the original path",
-        Failure::Interrupted => "it was interrupted before the move",
-        Failure::Io(_) => "the files could not be moved",
+        Failure::PathTaken => "something with this name is already there; nothing was overwritten",
+        Failure::Interrupted => "it was interrupted and did not happen",
+        Failure::Io(_) => "it could not be done",
     };
     match failure.detail() {
         "" => text.to_owned(),

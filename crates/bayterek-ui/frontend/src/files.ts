@@ -593,7 +593,7 @@ export class Files {
       this.error = () => {
         const reason = this.options.failureText(first.error);
         const isAlone = failed.length + done.length === 1 || first.error.code === "cancelled";
-        return isAlone ? reason : t("files.failed", { count: failed.length, name: visible(first.name), reason });
+        return isAlone ? reason : t("files.failed", { what: itemsText(failed.length), name: visible(first.name), reason });
       };
     } else if (problem) this.error = () => this.options.failureText(problem);
     this.newsUndo = remember && ids.length > 0 ? ids : null;
@@ -672,10 +672,12 @@ export class Files {
   /** The entries move into the new folder. */
   private async askForFolder(chosen: Item[] = []): Promise<void> {
     if (!this.listing || this.isBusy()) return;
+    const free = chosen.filter((item) => !item.entry.locked);
+    if (chosen.length > 0 && free.length === 0) return this.tellLocked(chosen);
     const place = this.place();
     const name = await ask({
       title: t(chosen.length > 0 ? "files.gather" : "files.newFolder"),
-      ...(chosen.length > 0 ? { text: t("files.gather.text", { what: whatText(chosen.map(({ entry }) => entry)) }) } : {}),
+      ...(chosen.length > 0 ? { text: t("files.gather.text", { what: whatText(free.map(({ entry }) => entry)) }) } : {}),
       yes: t("files.create"),
       value: "",
       check: (value) => this.checkName(value, null),
@@ -720,7 +722,7 @@ export class Files {
   private async askToDiscard(): Promise<void> {
     const chosen = this.folder.chosenItems();
     if (!this.listing || chosen.length === 0 || this.isBusy()) return;
-    if (chosen.every((item) => item.entry.locked)) return this.tell(() => t("files.locked"));
+    if (chosen.every((item) => item.entry.locked)) return this.tellLocked(chosen);
     const place = this.place();
     const { folder } = this.listing;
     // Programs keep their data in hidden places. Everything else only needs undo.
@@ -748,11 +750,15 @@ export class Files {
     );
   }
 
+  private tellLocked(items: Item[]): void {
+    this.tell(() => t(items.length > 1 ? "files.locked.all" : "files.locked"));
+  }
+
   private takeChosen(copy: boolean): void {
     const chosen = this.folder.chosenItems();
     const items = copy ? chosen : chosen.filter((item) => !item.entry.locked);
     if (!this.listing || chosen.length === 0 || this.isBusy()) return;
-    if (items.length === 0) return this.tell(() => t("files.locked"));
+    if (items.length === 0) return this.tellLocked(chosen);
     const taken: Taken = {
       copy,
       folder: this.place(),
@@ -788,14 +794,19 @@ export class Files {
     if (!taken || this.isBusy()) return;
     const names = ({ done }: api.Changes) => done.map((changed) => changed.name);
     const work = () => api.paste(this.number(), into?.index ?? null);
+    const folder = into ? visible(into.entry.name) : null;
     // Nothing changes here, and the user may have gone on in the meantime.
-    if (taken.copy) return this.copy(work, (what) => t("files.copy.made", { what }), into ? () => null : names);
+    if (taken.copy) {
+      const news = (what: string) => (folder === null ? t("files.copy.made", { what }) : t("files.copiedInto", { what, folder }));
+      return this.copy(work, news, into ? () => null : names);
+    }
     if (!into && taken.folder === this.place()) {
       // It is where it should go.
       this.clearNews();
       return this.setTaken(null);
     }
-    void this.change(work, (what) => t("files.moved", { what }), into ? () => [into.key] : names).then((changes) => {
+    const news = (what: string) => (folder === null ? t("files.moved", { what }) : t("files.movedInto", { what, folder }));
+    void this.change(work, news, into ? () => [into.key] : names).then((changes) => {
       if (!changes || this.taken !== taken) return;
       // What could not move still waits.
       const items = changes.failed.map(({ position }) => taken.items[position]!);
@@ -1254,7 +1265,7 @@ export class Files {
     if (note.dataset.state !== state) {
       note.dataset.state = state;
       note.textContent = text;
-      if (undo) this.addToNote(t("restore"), () => this.undo(undo), "Ctrl+Z");
+      if (undo) this.addToNote(t("undo"), () => this.undo(undo), "Ctrl+Z");
       if (this.refused && !this.waiting) this.addToNote(t("files.showOutside"), () => this.showOutside());
     }
     if (hadFocus && !note.contains(document.activeElement)) (note.querySelector("button") ?? this.ui.list).focus();

@@ -397,7 +397,7 @@ fn change_during_the_question_is_refused_and_recorded() {
         assert!(path.join("data").exists());
         let history = text(&home.run(&["history"]));
         assert!(
-            history.contains(&format!("{id}\n    failed: the directory changed")),
+            history.contains(&format!("{id}\n    failed: something changed")),
             "{history}"
         );
     }

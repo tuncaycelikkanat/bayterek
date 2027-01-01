@@ -158,7 +158,7 @@ fn skip_reason(reason: SkipReason) -> &'static str {
         }
         SkipReason::NoEvidence => "Unclear, no evidence of a removed app",
         SkipReason::VariantInstalled => "Another variant or a replacement is installed",
-        SkipReason::ProgramExists => "A program with this name exists outside pacman",
+        SkipReason::ProgramExists => "May belong to a program outside pacman",
         SkipReason::ModifiedAfterRemoval => "Changed after the package was removed",
         SkipReason::Unreadable => "Could not be read",
     }

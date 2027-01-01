@@ -17,7 +17,7 @@ const MENU: &str = "/usr/share/applications";
 /// Desktops keep programs here that are not meant to be typed as a command.
 const PROGRAMS: &str = "/usr/lib";
 const DATA: [&str; 4] = ["/etc/xdg", "/opt", "/usr/lib", "/usr/share"];
-const USER_MENU: [&str; 3] = [".local", "share", "applications"];
+pub(crate) const USER_MENU: [&str; 3] = [".local", "share", "applications"];
 
 /// Something that an installed package owns.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +99,7 @@ impl KnownFiles {
 }
 
 /// Makes names comparable: `Antigravity IDE` is `antigravity-ide` in the menu.
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     name.trim().to_lowercase().replace(' ', "-")
 }
 
@@ -134,6 +134,18 @@ fn menu_names(path: &Path) -> BTreeSet<String> {
         names.insert(key(name));
     }
     names.extend(entry_value(path, "StartupWMClass"));
+    names
+}
+
+/// Every name that a menu entry may have in common with the directory of its
+/// program. Enough to block a leftover, but not to say where one came from.
+pub(crate) fn possible_names(path: &Path) -> BTreeSet<String> {
+    let Some(id) = entry_id(path) else {
+        return BTreeSet::new();
+    };
+    let mut names = shortcut_names(path);
+    names.extend(entry_value(path, "StartupWMClass"));
+    names.extend(id.split('.').map(key));
     names
 }
 

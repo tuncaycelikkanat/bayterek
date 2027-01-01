@@ -7,6 +7,7 @@ use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
+use crate::files::{USER_MENU, possible_names};
 use crate::model::ScanError;
 use crate::pacman::base_name;
 
@@ -77,23 +78,38 @@ impl Programs {
                 .add_directory(&directory, false)
                 .map_err(|error| ScanError::Io(directory, error))?;
         }
+        let menu = home.join(USER_MENU.iter().collect::<PathBuf>());
+        programs
+            .add_shortcuts(&menu)
+            .map_err(|error| ScanError::Io(menu, error))?;
         Ok(programs)
     }
 
-    fn add_directory(&mut self, directory: &Path, commands: bool) -> io::Result<()> {
-        // If even this fails, no program in the directory can be run.
-        match fs::metadata(directory) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => return Ok(()),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied
-                ) =>
-            {
-                return Ok(());
+    /// Someone who installs a program by hand often gives it a menu entry.
+    fn add_shortcuts(&mut self, menu: &Path) -> io::Result<()> {
+        if !is_usable(menu)? {
+            return Ok(());
+        }
+        let mut pending = vec![menu.to_owned()];
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(directory)? {
+                let entry = entry?;
+                let path = entry.path();
+                if entry.file_type()?.is_dir() {
+                    pending.push(path);
+                } else if fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+                    let names = possible_names(&path);
+                    self.possible
+                        .extend(names.iter().map(|name| base_name(name)));
+                }
             }
-            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    fn add_directory(&mut self, directory: &Path, commands: bool) -> io::Result<()> {
+        if !is_usable(directory)? {
+            return Ok(());
         }
         for entry in fs::read_dir(directory)? {
             self.add_file(&entry?.file_name().to_string_lossy(), commands);
@@ -127,6 +143,23 @@ impl Programs {
                 name.strip_prefix(base)
                     .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
             })
+    }
+}
+
+/// Whether there is such a directory. If even this cannot be seen, no program
+/// in the directory can be run.
+fn is_usable(directory: &Path) -> io::Result<bool> {
+    match fs::metadata(directory) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
     }
 }
 

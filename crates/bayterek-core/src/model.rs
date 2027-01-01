@@ -104,7 +104,7 @@ pub enum SkipReason {
     NoEvidence,
     /// Another variant of the removed package, or a replacement, is installed.
     VariantInstalled,
-    /// A program with the same name exists outside of pacman.
+    /// A program outside of pacman may use the directory.
     ProgramExists,
     /// Something wrote to the directory after the package was removed.
     ModifiedAfterRemoval,

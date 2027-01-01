@@ -168,6 +168,40 @@ fn program_outside_pacman_blocks() {
 }
 
 #[test]
+fn a_menu_shortcut_of_the_user_blocks() {
+    let home = Home::new("shortcut");
+    home.write(".config/zip/a");
+    let mut state = home.state(&["zip"]);
+    for (file, text, blocks) in [
+        ("zip.desktop", "", true),
+        ("org.example.Zip.desktop", "", true),
+        (
+            "wine/Programs/a.desktop",
+            "[Desktop Entry]\nName=Zip\n",
+            true,
+        ),
+        ("b.desktop", "[Desktop Entry]\nStartupWMClass=zip\n", true),
+        ("c.desktop", "[Desktop Entry]\nName=Zip Viewer\n", false),
+        ("zip.txt", "", false),
+    ] {
+        let path = home.0.join(".local/share/applications").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        state.programs = Programs::find(&home.0, OsStr::new(""), &BTreeSet::new()).unwrap();
+        if blocks {
+            assert_eq!(
+                home.skip_reason(&state),
+                SkipReason::ProgramExists,
+                "{file}"
+            );
+        } else {
+            assert_eq!(home.scan(&state).leftovers.len(), 1, "{file}");
+        }
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn directories_with_many_users_are_no_leftovers() {
     let home = Home::new("shared");
     for directory in [

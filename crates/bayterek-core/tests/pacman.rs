@@ -19,7 +19,8 @@ fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
 }
 
-const REMOVED: u64 = 1_000_000;
+/// In the future, because the tests cannot choose when a file is made.
+const REMOVED: u64 = 4_000_000_000;
 
 impl Home {
     fn new(test: &str) -> Self {
@@ -149,6 +150,19 @@ fn installed_variant_or_replacement_blocks() {
 }
 
 #[test]
+fn related_package_blocks() {
+    let home = Home::new("related");
+    home.write(".config/Spotify/a");
+    let mut state = home.state(&["spotify"]);
+    for other in ["spotifyd", "my-spotify-launcher", "libspotify"] {
+        state.installed.insert(other.to_owned());
+    }
+    assert_eq!(home.scan(&state).leftovers.len(), 1);
+    state.installed.insert("spotify-launcher".to_owned());
+    assert_eq!(home.skip_reason(&state), SkipReason::RelatedInstalled);
+}
+
+#[test]
 fn program_outside_pacman_blocks() {
     let home = Home::new("program");
     home.write(".config/zip/a");
@@ -165,6 +179,85 @@ fn program_outside_pacman_blocks() {
     state.programs =
         Programs::find(&home.0, home.0.join("tools").as_os_str(), &BTreeSet::new()).unwrap();
     assert_eq!(home.skip_reason(&state), SkipReason::ProgramExists);
+}
+
+#[test]
+fn command_with_another_name_blocks() {
+    let home = Home::new("command");
+    home.write(".config/helix/a");
+    let mut state = home.state(&["helix"]);
+    let find = || Programs::find(&home.0, OsStr::new(""), &BTreeSet::new()).unwrap();
+    state.programs = find();
+    assert_eq!(home.scan(&state).leftovers.len(), 1);
+    home.write(".cargo/bin/hx");
+    state.programs = find();
+    assert_eq!(home.skip_reason(&state), SkipReason::ProgramExists);
+}
+
+#[test]
+fn a_menu_shortcut_of_the_user_blocks() {
+    let home = Home::new("shortcut");
+    home.write(".config/zip/a");
+    let mut state = home.state(&["zip"]);
+    for (file, text, blocks) in [
+        ("zip.desktop", "", true),
+        ("org.example.Zip.desktop", "", true),
+        (
+            "wine/Programs/a.desktop",
+            "[Desktop Entry]\nName=Zip\n",
+            true,
+        ),
+        ("b.desktop", "[Desktop Entry]\nStartupWMClass=zip\n", true),
+        ("c.desktop", "[Desktop Entry]\nName=Zip Viewer\n", false),
+        ("zip.txt", "", false),
+    ] {
+        let path = home.0.join(".local/share/applications").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        state.programs = Programs::find(&home.0, OsStr::new(""), &BTreeSet::new()).unwrap();
+        if blocks {
+            assert_eq!(
+                home.skip_reason(&state),
+                SkipReason::ProgramExists,
+                "{file}"
+            );
+        } else {
+            assert_eq!(home.scan(&state).leftovers.len(), 1, "{file}");
+        }
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn a_directory_with_a_program_in_use_blocks() {
+    let home = Home::new("in-use");
+    let tool = home.write(".local/share/zip/tools/other/run");
+    let mut state = home.state(&["zip"]);
+    let find = |path: &Path| Programs::find(&home.0, path.as_os_str(), &BTreeSet::new()).unwrap();
+    let none = Path::new("");
+    let bin = home.0.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+
+    // A broken link runs nothing, and neither does one to another place.
+    symlink(home.0.join(".local/share/zip/missing"), bin.join("gone")).unwrap();
+    symlink(home.write(".local/share/zipper/run"), bin.join("zipper")).unwrap();
+    state.programs = find(none);
+    assert_eq!(home.scan(&state).leftovers.len(), 1);
+
+    symlink("../share/zip/tools/other/run", bin.join("other")).unwrap();
+    state.programs = find(none);
+    assert_eq!(home.skip_reason(&state), SkipReason::InUse);
+    fs::remove_file(bin.join("other")).unwrap();
+
+    state.programs = find(tool.parent().unwrap());
+    assert_eq!(home.skip_reason(&state), SkipReason::InUse);
+
+    let menu = home.0.join(".local/share/applications");
+    fs::create_dir_all(&menu).unwrap();
+    let entry = format!("[Desktop Entry]\nExec=env A=1 \"{}\" %U\n", tool.display());
+    fs::write(menu.join("a.desktop"), entry).unwrap();
+    state.programs = find(none);
+    assert_eq!(home.skip_reason(&state), SkipReason::InUse);
 }
 
 #[test]
@@ -193,6 +286,18 @@ fn newer_file_blocks() {
     assert_eq!(home.scan(&state).leftovers.len(), 1);
 
     set_time(&home.write(".config/zip/deep/new"), REMOVED + 1);
+    assert_eq!(home.skip_reason(&state), SkipReason::ModifiedAfterRemoval);
+}
+
+#[test]
+fn old_file_that_was_made_later_blocks() {
+    let home = Home::new("made-later");
+    // The modification time is old, as in files from an archive.
+    set_time(&home.write(".config/zip/old"), 1_000_000);
+    let mut state = home.state(&["zip"]);
+    assert_eq!(home.scan(&state).leftovers.len(), 1);
+
+    state.removed_at.insert("zip".to_owned(), at(2_000_000));
     assert_eq!(home.skip_reason(&state), SkipReason::ModifiedAfterRemoval);
 }
 

@@ -31,6 +31,18 @@ impl Home {
         Self(path)
     }
 
+    /// Writes a log in which pacman removed these packages just now. Folders
+    /// that are made later are no leftovers.
+    fn removed(&self, packages: &[&str]) {
+        let date = Command::new("date").args(["-u", "+%FT%T%z"]).output();
+        let date = String::from_utf8(date.unwrap().stdout).unwrap();
+        let log: String = packages
+            .iter()
+            .map(|name| format!("[{}] [ALPM] removed {name} (1-1)\n", date.trim()))
+            .collect();
+        fs::write(self.0.join("pacman.log"), log).unwrap();
+    }
+
     fn launch(&self, id: &str) {
         for name in ["cache", "config", "data"] {
             fs::create_dir_all(self.0.join(".var/app").join(id).join(name)).unwrap();
@@ -193,13 +205,6 @@ fn lists_nothing_when_an_installation_cannot_be_read() {
 fn lists_pacman_leftovers() {
     let home = Home::new("pacman");
     home.installed("");
-    let log = "[2020-01-01T00:00:00+0000] [ALPM] removed gone-app (1-1)\n\
-               [2020-01-01T00:00:00+0000] [ALPM] removed replaced (1-1)\n\
-               [2020-01-01T00:00:00+0000] [ALPM] removed renamed (1-1)\n\
-               [2020-01-01T00:00:00+0000] [ALPM] removed replaced-git (1-1)\n\
-               [2020-01-01T00:00:00+0000] [ALPM] removed other-bin (1-1)\n\
-               [2001-01-01T00:00:00+0000] [ALPM] removed used (1-1)\n";
-    fs::write(home.0.join("pacman.log"), log).unwrap();
     fs::write(home.0.join("pacman-provided"), "replaced").unwrap();
     fs::write(home.0.join("pacman-replaced"), "renamed<=2-1  other").unwrap();
     for name in [
@@ -213,6 +218,16 @@ fn lists_pacman_leftovers() {
     ] {
         write_old(&home.0.join(".config").join(name).join("settings"));
     }
+    home.removed(&[
+        "gone-app",
+        "replaced",
+        "renamed",
+        "replaced-git",
+        "other-bin",
+    ]);
+    let old = "[2001-01-01T00:00:00+0000] [ALPM] removed used (1-1)\n";
+    let log = home.0.join("pacman.log");
+    fs::write(&log, fs::read_to_string(&log).unwrap() + old).unwrap();
 
     let output = home.scan(FAKE_PATH);
     let text = String::from_utf8(output.stdout).unwrap();
@@ -228,7 +243,7 @@ fn lists_pacman_leftovers() {
         "{text}"
     );
     assert!(
-        skipped.contains("Changed after the package was removed (1):\n    .config/used"),
+        skipped.contains("Changed or made after the package was removed (1):\n    .config/used"),
         "{text}"
     );
     assert!(!text.contains("unrelated"), "{text}");
@@ -237,11 +252,9 @@ fn lists_pacman_leftovers() {
 #[test]
 fn works_without_flatpak() {
     let home = Home::new("no-flatpak");
-    let log = "[2020-01-01T00:00:00+0000] [ALPM] removed gone-app (1-1)\n\
-               [2020-01-01T00:00:00+0000] [ALPM] removed moved-app (1-1)\n";
-    fs::write(home.0.join("pacman.log"), log).unwrap();
     fs::create_dir_all(home.0.join(".config/gone-app")).unwrap();
     fs::create_dir_all(home.0.join(".config/moved-app")).unwrap();
+    home.removed(&["gone-app", "moved-app"]);
     // An AppImage in a translated download directory.
     let line = "XDG_DOWNLOAD_DIR=\"$HOME/İndirilenler\"\n";
     fs::write(home.0.join(".config/user-dirs.dirs"), line).unwrap();
@@ -342,10 +355,9 @@ fn trash_moves_only_listed_leftovers() {
     home.installed("org.example.Kept\n");
     let documents = home.0.join("Documents");
     fs::create_dir(&documents).unwrap();
-    let log = "[2020-01-01T00:00:00+0000] [ALPM] removed kwalletd (1-1)\n";
-    fs::write(home.0.join("pacman.log"), log).unwrap();
     let protected = home.0.join(".local/share/kwalletd");
     fs::create_dir_all(protected.join("login")).unwrap();
+    home.removed(&["kwalletd"]);
 
     for (path, message) in [
         (home.0.join(".var/app/org.example.Kept"), "does not list"),

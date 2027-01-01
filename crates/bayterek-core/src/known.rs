@@ -175,6 +175,35 @@ const PROGRAMS: [(&str, &str, &str); 66] = [
     (".local/state", "pnpm", "pnpm"),
 ];
 
+/// Programs whose command has another name than their package and directory.
+/// Each command was seen in the source or the documentation of the program.
+const COMMANDS: [(&str, &str); 8] = [
+    // bottom: Cargo.toml
+    ("bottom", "btm"),
+    // helix: helix-term/Cargo.toml
+    ("helix", "hx"),
+    // ImageMagick: utilities/Makefile.am
+    ("imagemagick", "magick"),
+    // nushell: Cargo.toml
+    ("nushell", "nu"),
+    // obs-studio: frontend/CMakeLists.txt
+    ("obs-studio", "obs"),
+    // sublimemerge.com: docs/command_line
+    ("sublime-merge", "smerge"),
+    // sublimetext.com: docs/command_line.html
+    ("sublime-text", "subl"),
+    // tealdeer: Cargo.toml
+    ("tealdeer", "tldr"),
+];
+
+/// The command of a package, if it is known to have another name.
+pub(crate) fn command(package: &str) -> Option<&'static str> {
+    COMMANDS
+        .iter()
+        .find(|(known, _)| *known == package)
+        .map(|(_, command)| *command)
+}
+
 /// `place` is relative to the home directory. Programs use these exact names,
 /// so letter case matters.
 pub(crate) fn shared(place: &str, name: &str) -> Option<Origin> {
@@ -217,6 +246,14 @@ mod tests {
         ] {
             assert_eq!(shared(place, name), origin, "{place}/{name}");
         }
+    }
+
+    #[test]
+    fn commands_are_sorted_and_differ() {
+        assert!(COMMANDS.is_sorted_by(|a, b| a.0 < b.0));
+        assert!(COMMANDS.iter().all(|(package, command)| package != command));
+        assert_eq!(command("helix"), Some("hx"));
+        assert_eq!(command("hx"), None);
     }
 
     #[test]

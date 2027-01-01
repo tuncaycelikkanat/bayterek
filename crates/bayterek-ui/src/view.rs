@@ -606,7 +606,9 @@ fn skip_code(reason: SkipReason) -> &'static str {
         SkipReason::CreatedBy(KnownWriter::PlasmaBrowserIntegration) => "created-by-plasma",
         SkipReason::NoEvidence => "no-evidence",
         SkipReason::VariantInstalled => "variant-installed",
+        SkipReason::RelatedInstalled => "related-installed",
         SkipReason::ProgramExists => "program-exists",
+        SkipReason::InUse => "in-use",
         SkipReason::ModifiedAfterRemoval => "modified-after-removal",
         SkipReason::Unreadable => "unreadable",
     }
@@ -665,7 +667,9 @@ mod tests {
             SkipReason::CreatedBy(KnownWriter::PlasmaBrowserIntegration),
             SkipReason::NoEvidence,
             SkipReason::VariantInstalled,
+            SkipReason::RelatedInstalled,
             SkipReason::ProgramExists,
+            SkipReason::InUse,
             SkipReason::ModifiedAfterRemoval,
             SkipReason::Unreadable,
         ]

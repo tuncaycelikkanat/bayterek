@@ -92,8 +92,11 @@ Paketler `crates/` altında `bayterek-` ön ekiyle durur ve ihtiyaç duyulan aş
 - Paketi olmayan dosya kendiliğinden kalıntı değildir. Program AppImage, pip, cargo, npm veya elle kurulmuş olabilir.
 - pacman eşleşmesini listelemeyi engelleyenler:
   - Paket, başka bir sürümü (`-git` gibi) veya yerine geçen bir paket kurulu.
-  - Aynı adlı program `PATH`'te, Flatpak'ta veya AppImage olarak duruyor.
-  - Klasörde paketin kaldırılmasından sonra değişmiş dosya var veya klasörün tamamı okunamıyor.
+  - Adı paketin adı ve tire ile başlayan başka bir paket kurulu (`spotify` için `spotify-launcher`).
+  - Aynı adlı program `PATH`'te, Flatpak'ta veya AppImage olarak duruyor ya da kullanıcının menü kısayolunda adı geçiyor.
+  - Paketin başka adlı olduğu bilinen komutu duruyor (`helix` için `hx`). Bu tabloya (`known.rs`, `COMMANDS`) yalnızca programın kaynak kodunda veya belgesinde görülen ad eklenir.
+  - Bir komut bağı, `PATH` klasörü veya menü kısayolunun komutu klasörün içini gösteriyor.
+  - Klasörde paketin kaldırılmasından sonra değişmiş veya diskte oluşmuş bir şey var ya da klasörün tamamı okunamıyor. Bu yüzden yeni diske kopyalanan ev dizininde, kopyadan önce kaldırılan paketlerin klasörleri listelenmez.
   - Klasörü birçok program ortak kullanıyor (`~/.local/share/icons`, `~/.config/Electron` gibi).
 - Günlükteki kaldırma tarihi gelecekteyse o satır kanıt sayılmaz.
 - Flatpak listesi okunamazsa pacman sonucu da verilmez, çünkü engellerden biri ona dayanır.

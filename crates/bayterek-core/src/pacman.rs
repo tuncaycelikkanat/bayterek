@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::DirEntry;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::contents::{ContentKind, read_tree};
 use crate::directory;
@@ -224,6 +224,17 @@ impl<'a> Rules<'a> {
         Some(self.check(&entry.path(), name, &base, packages, kind))
     }
 
+    /// Whether a package like `zip-tools` is installed for `zip`. It may use
+    /// the same directory.
+    fn has_related(&self, base: &str) -> bool {
+        self.state.installed.iter().any(|package| {
+            let package = package.to_lowercase();
+            package
+                .strip_prefix(base)
+                .is_some_and(|rest| rest.starts_with('-'))
+        })
+    }
+
     fn check(
         &self,
         path: &Path,
@@ -235,14 +246,27 @@ impl<'a> Rules<'a> {
         if self.present.contains(base) {
             return Err(SkipReason::VariantInstalled);
         }
-        if self.state.programs.contains(base) {
+        if self.has_related(base) {
+            return Err(SkipReason::RelatedInstalled);
+        }
+        let programs = &self.state.programs;
+        if programs.contains(base)
+            || known::command(base).is_some_and(|command| programs.has_command(command))
+        {
             return Err(SkipReason::ProgramExists);
+        }
+        if self.state.programs.uses(path) {
+            return Err(SkipReason::InUse);
         }
 
         let (package, removed_at) = owner(packages, name).ok_or(SkipReason::NoEvidence)?;
 
         let tree = read_tree(path, kind, |_| kind).map_err(|_| SkipReason::Unreadable)?;
-        if tree.newest_file.is_some_and(|time| time > removed_at) {
+        // The log has whole seconds, so the same second proves nothing.
+        let later = removed_at + Duration::from_secs(1);
+        if tree.newest_file.is_some_and(|time| time > removed_at)
+            || tree.newest_birth.is_some_and(|time| time >= later)
+        {
             return Err(SkipReason::ModifiedAfterRemoval);
         }
         // An unread part may contain newer files.

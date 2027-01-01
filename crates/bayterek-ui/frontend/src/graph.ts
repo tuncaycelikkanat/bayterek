@@ -45,7 +45,7 @@ interface Camera {
   focus: number;
 }
 
-type Colors = Record<Tone | "strong" | "text" | "halo", string>;
+type Colors = Record<Tone | "strong" | "text" | "halo" | "plate" | "plateText", string>;
 
 /** The colors are in style.css, where the legend uses them too. */
 function readColors(): Colors {
@@ -60,6 +60,8 @@ function readColors(): Colors {
     strong: read("strong"),
     text: read("text"),
     halo: read("halo"),
+    plate: style.getPropertyValue("--accent").trim(),
+    plateText: style.getPropertyValue("--accent-text").trim(),
   };
 }
 
@@ -93,8 +95,11 @@ function direction(index: number, count: number): Vector {
   return [Math.cos(angle) * ring, y, Math.sin(angle) * ring];
 }
 
-/** Positions depend only on the folders, so the picture is the same each time. */
-function layout(folders: GraphFolder[]): GraphNode[] {
+/**
+ * Positions depend only on the folders and the shape of the picture, so they are
+ * the same each time. In a high picture, the places are farther above each other.
+ */
+function layout(folders: GraphFolder[], rise: number): GraphNode[] {
   const home: GraphNode = {
     label: HOME,
     tone: "hub",
@@ -107,11 +112,12 @@ function layout(folders: GraphFolder[]): GraphNode[] {
   const nodes = [home];
   const places = [...new Set(folders.map((folder) => folder.place))].sort();
   places.forEach((place, number) => {
+    const [across, up, away] = direction(number, places.length);
     const hub: GraphNode = {
       ...home,
       label: place,
       radius: 15,
-      position: move(home.position, direction(number, places.length), PLACE_DISTANCE),
+      position: move(home.position, [across, up * rise, away], PLACE_DISTANCE),
       parent: home,
     };
     nodes.push(hub);
@@ -138,7 +144,7 @@ function layout(folders: GraphFolder[]): GraphNode[] {
 
 const sprites = new Map<string, HTMLCanvasElement>();
 
-/** A shaded ball. `blur` from 0 to 3 makes its edge soft. */
+/** A drop like those of the file browser. `blur` from 0 to 3 makes its edge soft. */
 function sprite(color: string, blur: number): HTMLCanvasElement {
   const key = `${color}${blur}`;
   const known = sprites.get(key);
@@ -146,21 +152,25 @@ function sprite(color: string, blur: number): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 128;
   const context = canvas.getContext("2d")!;
+  const paint = (fill: CanvasGradient, ...stops: [number, string][]) => {
+    for (const [at, tone] of stops) fill.addColorStop(at, tone);
+    context.fillStyle = fill;
+    context.fillRect(0, 0, 128, 128);
+  };
   const edge = 0.97 - blur * 0.22;
-  const ball = context.createRadialGradient(64, 64, 0, 64, 64, 64);
-  ball.addColorStop(0, color);
-  ball.addColorStop(edge, color);
-  ball.addColorStop(1, `${color}00`);
-  context.fillStyle = ball;
-  context.fillRect(0, 0, 128, 128);
-  // Light and shade only where the ball already is.
+  paint(context.createRadialGradient(64, 64, 0, 64, 64, 64), [0, color], [edge, color], [1, `${color}00`]);
+  // Light and shade only where the drop already is.
   context.globalCompositeOperation = "source-atop";
-  const light = context.createRadialGradient(46, 40, 4, 58, 56, 74);
-  light.addColorStop(0, "rgba(255, 255, 255, 0.75)");
-  light.addColorStop(0.45, "rgba(255, 255, 255, 0.08)");
-  light.addColorStop(1, "rgba(0, 20, 30, 0.28)");
-  context.fillStyle = light;
-  context.fillRect(0, 0, 128, 128);
+  // The light enters at the top left and gathers on the other side.
+  paint(context.createRadialGradient(80, 88, 4, 64, 64, 66), [0, "rgb(255 255 255 / 0.5)"], [0.5, "rgb(255 255 255 / 0.2)"], [0.8, "rgb(0 30 50 / 0.06)"], [1, "rgb(0 30 50 / 0.34)"]);
+  const spot = (x: number, y: number, width: number, height: number, strength: number) => {
+    context.fillStyle = `rgb(255 255 255 / ${strength})`;
+    context.beginPath();
+    context.ellipse(x, y, width, height, -0.6, 0, 2 * Math.PI);
+    context.fill();
+  };
+  spot(41, 32, 13, 8, 0.85);
+  spot(88, 100, 6, 3, 0.5);
   sprites.set(key, canvas);
   return canvas;
 }
@@ -221,7 +231,8 @@ export class Graph {
   }
 
   setFolders(folders: GraphFolder[]): void {
-    this.nodes = layout(folders);
+    const { clientWidth, clientHeight } = this.canvas;
+    this.nodes = layout(folders, clientWidth > 0 ? clamp(clientHeight / clientWidth, 1, 1.5) : 1);
     this.selected = this.hovered = null;
     this.projected = [];
     this.goal = { ...OVERVIEW, yaw: this.camera.yaw };
@@ -474,17 +485,34 @@ export class Graph {
     this.drawLabels(width, height);
   }
 
+  /** A strand of water: wide at both drops and thin between them. */
   private drawBranch(item: Projected, parent: Projected): void {
     const { context } = this;
     const hub = item.node.index === null;
     const strong = item.node === this.selected;
-    context.globalAlpha = Math.min(item.alpha, parent.alpha + 0.1) * (hub ? 0.5 : strong ? 0.9 : 0.3);
-    context.strokeStyle = strong ? this.colors.strong : this.colors[item.node.tone];
-    context.lineWidth = clamp((hub ? 3 : strong ? 2.6 : 1.3) * item.scale, 0.5, 4);
+    const [x, y] = [item.x - parent.x, item.y - parent.y];
+    const length = Math.hypot(x, y);
+    // From edge to edge, because the strand would show through a faded drop.
+    const begin = parent.node.radius * parent.scale * 0.9;
+    const finish = length - item.node.radius * item.scale * 0.9;
+    if (finish - begin < 1) return;
+    const [along, across] = [x / length, y / length];
+    /** A point of the strand, and half of its width there. */
+    const at = (part: number, width: number): [number, number] => {
+      const way = mix(begin, finish, part);
+      return [parent.x + along * way - across * width, parent.y + across * way + along * width];
+    };
+    const start = parent.node.radius * parent.scale * (hub ? 0.42 : 0.2);
+    const end = item.node.radius * item.scale * 0.5;
+    const thin = clamp((hub ? 1.2 : strong ? 1.1 : 0.5) * item.scale, 0.35, 2);
+    context.globalAlpha = Math.min(item.alpha, parent.alpha + 0.1) * (hub ? 0.5 : strong ? 0.9 : 0.4);
+    context.fillStyle = strong ? this.colors.strong : this.colors[item.node.tone];
     context.beginPath();
-    context.moveTo(parent.x, parent.y);
-    context.lineTo(item.x, item.y);
-    context.stroke();
+    context.moveTo(...at(0, start));
+    context.bezierCurveTo(...at(0.25, thin), ...at(0.75, thin), ...at(1, end));
+    context.lineTo(...at(1, -end));
+    context.bezierCurveTo(...at(0.75, -thin), ...at(0.25, -thin), ...at(0, -start));
+    context.fill();
   }
 
   /** Connects the folders of the same program in different places. */
@@ -524,7 +552,7 @@ export class Graph {
     if (!selected && node.tone !== "leftover") return;
     context.globalAlpha = alpha * (selected ? 1 : 0.45);
     context.strokeStyle = selected ? this.colors.strong : this.colors[node.tone];
-    context.lineWidth = selected ? 3 : 2;
+    context.lineWidth = selected ? 2.5 : 1.5;
     context.beginPath();
     context.arc(x, y, radius + 5, 0, 2 * Math.PI);
     context.stroke();
@@ -559,23 +587,42 @@ export class Graph {
     for (const { item, rank } of items) {
       if (taken.length >= MAX_LABELS) break;
       const strong = rank >= 1.5;
-      const size = item.node === this.selected ? 16 : strong ? 13.5 : 12;
+      const size = strong ? 13 : 12;
       // The folders of one program often share a name, so the place matters.
       const related = item.node.index !== null && item.node !== this.selected && this.isRelated(item.node);
       const label = related ? `${item.node.parent?.label}/${item.node.label}` : item.node.label;
-      context.font = `${strong ? 600 : 400} ${size}px system-ui, sans-serif`;
-      const half = context.measureText(label).width / 2 + 3;
+      context.font = `${strong ? 600 : 500} ${size}px system-ui, sans-serif`;
+      const half = context.measureText(label).width / 2 + 5;
       const x = clamp(item.x, half, Math.max(half, width - half));
       const grown = item.node === this.selected ? 1.7 : 1;
-      const gap = item.node.radius * item.scale * grown + (strong ? 9 : 4);
+      const gap = item.node.radius * item.scale * grown + (item.node === this.selected ? 11 : strong ? 9 : 4);
       const isFree = (y: number) =>
-        !taken.some((b) => x - half < b[2] && b[0] < x + half && y < b[3] && b[1] < y + size + 3);
+        !taken.some((b) => x - half < b[2] && b[0] < x + half && y < b[3] && b[1] < y + size + 3) &&
+        // Only the important names may cover other drops.
+        (strong ||
+          !this.projected.some(
+            (other) =>
+              other !== item &&
+              other.alpha > 0.3 &&
+              Math.abs(other.x - x) < half - 4 + other.node.radius * other.scale &&
+              Math.abs(other.y - y - size / 2) < size / 2 + other.node.radius * other.scale - 2,
+          ));
       // Below the ball, or above it if another name is there.
       const free = [item.y + gap, item.y - gap - size].find(isFree);
       if (free === undefined && rank < 4) continue;
       const y = free ?? item.y + gap;
       taken.push([x - half, y, x + half, y + size + 3]);
-      context.globalAlpha = strong ? 1 : clamp(item.alpha + 0.15, 0.4, 0.9);
+      context.globalAlpha = strong ? 1 : clamp(item.alpha + 0.15, 0.66, 0.9);
+      if (item.node === this.selected) {
+        // The same plate as in the file browser.
+        context.fillStyle = this.colors.plate;
+        context.beginPath();
+        context.roundRect(x - half, y - 3, half * 2, size + 6, 6);
+        context.fill();
+        context.fillStyle = this.colors.plateText;
+        context.fillText(label, x, y);
+        continue;
+      }
       // An edge in the color of the background keeps names readable on top of lines.
       context.lineWidth = 4;
       context.lineJoin = "round";

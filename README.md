@@ -37,7 +37,7 @@ application menu. Flatpak is optional.
 | --- | --- |
 | `bayterek scan` | Lists leftovers. Changes nothing. |
 | `bayterek trash <path>` | Moves one listed leftover to the trash, after you type `yes`. |
-| `bayterek history` | Lists what was moved and restored. |
+| `bayterek history` | Lists what was moved and restored, also in the file browser. |
 | `bayterek restore <id>` | Moves a trashed leftover back. |
 | `bayterek-ui` | Opens the desktop interface, in English or Turkish. |
 

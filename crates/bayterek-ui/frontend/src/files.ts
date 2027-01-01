@@ -446,12 +446,18 @@ export class Files {
     }
   }
 
-  private showPreview(): void {
+  private showPreview(again = false): void {
     const item = this.folder.onlyItem();
     if (!item || !this.listing) return this.closePreview();
     const name = visible(item.entry.name);
+    const tell = () => {
+      const text = `${name}, ${t("files.preview.none")}`;
+      // The same news at every reading of the folder would disturb.
+      if (again) announce(this.ui.spoken, text);
+      else this.say(text);
+    };
     if (!hasPicture(item.entry)) {
-      this.say(`${name}, ${t("files.preview.none")}`);
+      tell();
       return this.preview.show(name, null, t("files.preview.none"));
     }
     const { items } = this.folder;
@@ -461,7 +467,7 @@ export class Files {
     void loadPicture(this.place(), item.entry, "full", wanted, read).then((picture) => {
       if (!wanted()) return;
       this.preview.show(name, picture, t("files.preview.none"));
-      if (!picture) this.say(`${name}, ${t("files.preview.none")}`);
+      if (!picture) tell();
     });
   }
 
@@ -1062,7 +1068,7 @@ export class Files {
     if (!same) this.list.scrollTo(this.scrolled.get(place) ?? 0);
     // When something else changes, the list stays where it was scrolled to.
     this.list.select(folder.chosen, folder.selected, !same || isFollowed);
-    if (this.preview.isOpen) this.showPreview();
+    if (this.preview.isOpen) this.showPreview(true);
     // It was read before a change ended.
     if (outdated) this.refresh();
   }

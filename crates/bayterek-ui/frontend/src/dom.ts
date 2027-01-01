@@ -18,13 +18,17 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-/** Joins an emoji of several parts, or separates letters in Persian words. These change the look. */
-const JOINER = String.raw`(?<=[\p{ExtPict}\p{EMod}\ufe0f])\u200d\p{ExtPict}|(?<=\p{Script=Arabic})\u200c\p{Script=Arabic}`;
+// Joiners change the look inside an emoji of several parts and inside Persian
+// words. They come first, because WebKit cannot look behind an emoji.
+const PART = String.raw`\p{ExtPict}[\p{EMod}\ufe0f]*`;
+const JOINED = String.raw`${PART}(?:\u200d${PART})+|\p{Script=Arabic}+(?:\u200c\p{Script=Arabic}+)+`;
 /** Some of the empty characters count as letters. */
-const HIDDEN = new RegExp(String.raw`(?!${JOINER})[\p{C}\u2028\u2029\u034f\u115f\u1160\u180b-\u180f\u2800\u3164\uffa0\u{e0100}-\u{e01ef}]`, "gu");
+const HIDDEN = String.raw`[\p{C}\u2028\u2029\u034f\u115f\u1160\u180b-\u180f\u2800\u3164\uffa0\u{e0100}-\u{e01ef}]`;
+const JOINED_OR_HIDDEN = new RegExp(`${JOINED}|(${HIDDEN})`, "gu");
 
 /** Makes invisible characters visible, so that a file name cannot mislead. */
-export const visible = (text: string) => text.replace(HIDDEN, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
+export const visible = (text: string) =>
+  text.replace(JOINED_OR_HIDDEN, (found: string, hidden?: string) => (hidden ? `\\u{${hidden.codePointAt(0)?.toString(16)}}` : found));
 
 /** The same picture for another place. WebKit can also lose the contents of a canvas that is moved. */
 export function copyOf(picture: HTMLCanvasElement): HTMLCanvasElement {

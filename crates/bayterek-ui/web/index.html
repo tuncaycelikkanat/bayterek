@@ -28,7 +28,7 @@
         </select>
       </label>
     </header>
-    <p id="message" role="status" tabindex="-1" hidden></p>
+    <p id="message" role="status" tabindex="-1"></p>
     <main id="folders">
       <div id="side" class="card">
         <form id="filters" role="search">
@@ -36,6 +36,7 @@
           <label><span id="status-label"></span> <select id="status"></select></label>
           <label><span id="place-label"></span> <select id="place"></select></label>
         </form>
+        <p id="found" class="spoken" role="status"></p>
         <section id="list"></section>
       </div>
       <div id="graph" class="card">
@@ -79,7 +80,7 @@
         <ul id="files-legend"></ul>
       </div>
     </main>
-    <main id="history" class="card" hidden></main>
+    <main id="history" class="card" tabindex="0" aria-labelledby="tab-history" hidden></main>
     <dialog id="ask" aria-labelledby="ask-title"></dialog>
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>

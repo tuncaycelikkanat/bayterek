@@ -1,6 +1,6 @@
 import * as api from "./api.js";
 import { diagram } from "./diagram.js";
-import { type Child, byId, el, visible } from "./dom.js";
+import { type Child, announce, byId, el, visible } from "./dom.js";
 import { Files } from "./files.js";
 import { Graph, type Kind } from "./graph.js";
 import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
@@ -16,6 +16,7 @@ const ui = {
   status: byId<HTMLSelectElement>("status"),
   place: byId<HTMLSelectElement>("place"),
   list: byId("list"),
+  found: byId("found"),
   detail: byId("detail"),
   graph: byId<HTMLCanvasElement>("graph-canvas"),
   graphAll: byId<HTMLButtonElement>("graph-all"),
@@ -26,6 +27,8 @@ const ui = {
 };
 
 type Tab = keyof typeof ui.tabs;
+
+const HISTORY_PAGE = 200;
 
 const state = {
   tab: "folders" as Tab,
@@ -39,6 +42,8 @@ const state = {
   changes: [] as api.Change[],
   /** Stops a failed load from being repeated until the user asks again. */
   historyFailed: false,
+  /** How many rows of the history exist. Thousands of them would block the window. */
+  historyRows: HISTORY_PAGE,
   /** Rebuilt on every render, so that it follows the language. */
   message: null as { error: boolean; text: () => string } | null,
 };
@@ -55,6 +60,7 @@ function failureText(error: unknown): string {
 /** Runs one command at a time and shows its error, if any. */
 async function run(busy: Key, work: () => Promise<void>): Promise<void> {
   if (state.busy) return;
+  const before = document.activeElement;
   state.busy = busy;
   state.message = null;
   render();
@@ -67,7 +73,8 @@ async function run(busy: Key, work: () => Promise<void>): Promise<void> {
   render();
   // Rendering may have removed or disabled the element that had the focus.
   if (document.activeElement === document.body) {
-    (ui.message.hidden ? ui.tabs[state.tab] : ui.message).focus();
+    if (!ui.message.textContent && before instanceof HTMLElement) before.focus();
+    if (document.activeElement === document.body) (ui.message.textContent ? ui.message : ui.tabs[state.tab]).focus();
   }
   showHistory();
 }
@@ -134,6 +141,8 @@ function askToTrash(number: number, item: number, leftover: api.Leftover): void 
   };
   ui.confirm.showModal();
   ui.confirmNo.focus();
+  // With large text, the focus would scroll past the question.
+  ui.confirm.scrollTop = 0;
 }
 
 function contents(leftover: api.Leftover): string {
@@ -367,7 +376,6 @@ function leftoverDetail(number: number, item: number, leftover: api.Leftover): C
 
 /** A row of the history. */
 interface Entry {
-  time: string;
   what: string;
   path: string;
   result: string;
@@ -389,67 +397,95 @@ const undo = (change: api.Change) =>
   });
 
 function renderHistory(): Child[] {
-  if (!state.history) return [];
+  // Without its rows, the view scrolls to the top. That must not add rows.
+  ui.views.history.onscroll = null;
+  if (!state.history || state.tab !== "history") return [];
   if (state.history.length + state.changes.length === 0) return [el("p", "", t("history.empty"))];
   const head = (["history.time", "history.action", "history.path", "history.state"] as const).map((key) =>
     el("th", "", t(key)),
   );
-  const actions = state.history.map((action): Entry => {
-    const kind = action.restores === null ? "trash" : "restore";
-    const actionKey: Key = action.state === "done" ? `history.${kind}` : `history.${kind}.failed`;
-    const result =
-      action.state === "failed"
-        ? t("state.failed", { reason: failureText(action) })
-        : t(action.restored ? "state.restored" : `state.${action.state}`);
-    return {
-      time: action.time,
-      what: `${action.id}. ${t(actionKey, { id: action.restores ?? "" })}`,
-      path: visible(action.path),
-      result,
-      undo: action.canRestore ? () => restore(action) : null,
-      undoLabel: "restore",
-    };
-  });
-  const changes = state.changes.map((change): Entry => {
-    // A stopped copy left it, and nobody wants it back.
-    const isPart = change.kind === "discard" && /\/\.bayterek-copy-\d+(\.test)?$/.test(change.path);
-    const kind = t(isPart ? "history.part" : `history.${change.kind}`);
-    // Tells what was taken back. The path tells where the entry is now.
-    const source = change.undoes === null ? undefined : state.changes.find(({ id }) => id === change.undoes);
-    return {
-      time: change.time,
-      what: source ? t("history.undo", { kind: t(`history.${source.kind}`) }) : kind,
-      path: visible(change.path) + (change.destination === null ? "" : ` → ${visible(change.destination)}`),
-      result:
-        change.state === "failed"
-          ? t("state.failed", { reason: failureText(change) })
-          : t(change.undone ? "state.undone" : `state.${change.state}`),
-      undo: change.canUndo && !isPart ? () => undo(change) : null,
-      undoLabel: "undo",
-    };
-  });
+  const body = el("tbody");
+  const entries = historyEntries(state.history, state.changes);
+  const fill = () => {
+    const next = entries.slice(body.rows.length, state.historyRows);
+    body.append(...next.map(({ time, read }) => historyRow(time, read())));
+  };
+  fill();
+  // More rows come when somebody scrolls down to them.
+  const { history } = ui.views;
+  history.onscroll = () => {
+    if (body.rows.length === entries.length || history.scrollTop + 2 * history.clientHeight < history.scrollHeight) return;
+    state.historyRows = body.rows.length + HISTORY_PAGE;
+    fill();
+  };
+  return [el("table", "", el("thead", "", el("tr", "", ...head, el("th", "", el("span", "spoken", t("files.more"))))), body)];
+}
+
+/** Both histories together, the newest first. `read` makes the texts of a row. */
+function historyEntries(history: api.Action[], changes: api.Change[]): { time: string; read: () => Entry }[] {
+  const numbered = new Map(changes.map((change) => [change.id, change]));
+  const entries = [
+    ...history.map((action) => ({ time: action.time, read: () => actionEntry(action) })),
+    ...changes.map((change) => ({ time: change.time, read: () => changeEntry(change, numbered) })),
+  ];
   // Both lists are in order, so equal times keep their order, too.
-  const entries = [...actions, ...changes].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)).reverse();
-  const rows = entries.map((entry) => {
-    const last = el("td");
-    if (entry.undo) {
-      const button = el("button", "", t(entry.undoLabel));
-      button.type = "button";
-      button.disabled = state.busy !== null;
-      button.onclick = () => void entry.undo?.();
-      last.append(button);
-    }
-    return el(
-      "tr",
-      "",
-      el("td", "", new Date(entry.time).toLocaleString(language(), { dateStyle: "medium", timeStyle: "short" })),
-      el("td", "", entry.what),
-      el("td", "path", entry.path),
-      el("td", "", entry.result),
-      last,
-    );
-  });
-  return [el("table", "", el("thead", "", el("tr", "", ...head, el("th"))), el("tbody", "", ...rows))];
+  return entries.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)).reverse();
+}
+
+function actionEntry(action: api.Action): Entry {
+  const kind = action.restores === null ? "trash" : "restore";
+  const actionKey: Key = action.state === "done" ? `history.${kind}` : `history.${kind}.failed`;
+  const result =
+    action.state === "failed"
+      ? t("state.failed", { reason: failureText(action) })
+      : t(action.restored ? "state.restored" : `state.${action.state}`);
+  return {
+    what: `${action.id}. ${t(actionKey, { id: action.restores ?? "" })}`,
+    path: visible(action.path),
+    result,
+    undo: action.canRestore ? () => restore(action) : null,
+    undoLabel: "restore",
+  };
+}
+
+function changeEntry(change: api.Change, changes: ReadonlyMap<number, api.Change>): Entry {
+  // A stopped copy left it, and nobody wants it back.
+  const isPart = change.kind === "discard" && /\/\.bayterek-copy-\d+(\.test)?$/.test(change.path);
+  const kind = t(isPart ? "history.part" : `history.${change.kind}`);
+  // Tells what was taken back. The path tells where the entry is now.
+  const source = change.undoes === null ? undefined : changes.get(change.undoes);
+  return {
+    what: source ? t("history.undo", { kind: t(`history.${source.kind}`) }) : kind,
+    path: visible(change.path) + (change.destination === null ? "" : ` → ${visible(change.destination)}`),
+    result:
+      change.state === "failed"
+        ? t("state.failed", { reason: failureText(change) })
+        : t(change.undone ? "state.undone" : `state.${change.state}`),
+    undo: change.canUndo && !isPart ? () => undo(change) : null,
+    undoLabel: "undo",
+  };
+}
+
+function historyRow(time: string, entry: Entry): HTMLElement {
+  const last = el("td");
+  if (entry.undo) {
+    const button = el("button", "", t(entry.undoLabel));
+    button.type = "button";
+    // All buttons of the column have the same text.
+    button.setAttribute("aria-label", `${t(entry.undoLabel)}: ${entry.what}, ${entry.path}`);
+    button.disabled = state.busy !== null;
+    button.onclick = () => void entry.undo?.();
+    last.append(button);
+  }
+  return el(
+    "tr",
+    "",
+    el("td", "", new Date(time).toLocaleString(language(), { dateStyle: "medium", timeStyle: "short" })),
+    el("td", "", entry.what),
+    el("td", "path", entry.path),
+    el("td", "", entry.result),
+    last,
+  );
 }
 
 /** Shows what the last scan says about a folder of the file browser. */
@@ -503,6 +539,10 @@ const files = new Files({
   },
 });
 const graph = new Graph(ui.graph, select);
+/** What the details were made from. Screen readers would read new ones again. */
+let drawnDetail: unknown[] = [];
+/** How far the history was scrolled when it was last shown. */
+let historyTop = 0;
 /** The scan that the graph shows now. */
 let drawn: api.Scan | null = null;
 
@@ -567,8 +607,9 @@ function render(): void {
   ui.confirmYes.textContent = t("confirm.yes");
 
   const message = state.busy ? { error: false, text: () => t(state.busy!) } : state.message;
-  ui.message.hidden = message === null;
-  ui.message.textContent = message?.text() ?? "";
+  const text = message?.text() ?? "";
+  // It is never hidden, because screen readers miss the text of what just appears.
+  announce(ui.message, text);
   ui.message.className = message?.error ? "error" : "";
 
   const { scan } = state;
@@ -584,10 +625,19 @@ function render(): void {
   const reachable = items();
   const first = reachable.find((item) => item.getAttribute("aria-current") === "true") ?? reachable[0];
   for (const item of reachable) item.tabIndex = item === first ? 0 : -1;
-  ui.detail.replaceChildren(...(scan ? renderDetail(scan) : []));
+  const detail = [scan, state.selected, state.busy, language()];
+  if (detail.some((value, index) => value !== drawnDetail[index])) {
+    drawnDetail = detail;
+    ui.detail.replaceChildren(...(scan ? renderDetail(scan) : []));
+  }
+  announce(ui.found, scan && isFiltered() ? t("files.found", { count: reachable.length }) : "");
   renderGraph(scan);
   files.render();
-  ui.views.history.replaceChildren(...renderHistory());
+  const { history } = ui.views;
+  // The rows are gone while they load again, and the place should stay.
+  if (history.querySelector("table")) historyTop = history.scrollTop;
+  history.replaceChildren(...renderHistory());
+  if (history.querySelector("table")) history.scrollTop = historyTop;
 }
 
 ui.scan.onclick = () => {
@@ -609,6 +659,8 @@ ui.tabs.history.onclick = () => {
   state.tab = "history";
   state.history = null;
   state.historyFailed = false;
+  state.historyRows = HISTORY_PAGE;
+  ui.views.history.scrollTop = 0;
   render();
   showHistory();
 };

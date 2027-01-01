@@ -18,6 +18,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
+/**
+ * Changes the text of a live region. WebKit tells screen readers about new
+ * elements there, but not about plain text, so the text gets its own element.
+ */
+export function announce(region: HTMLElement, text: string): void {
+  if (region.textContent !== text) region.replaceChildren(...(text ? [el("p", "said", text)] : []));
+}
+
 // Joiners change the look inside an emoji of several parts and inside Persian
 // words. They come first, because WebKit cannot look behind an emoji.
 const PART = String.raw`\p{ExtPict}[\p{EMod}\ufe0f]*`;

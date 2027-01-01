@@ -264,10 +264,7 @@ impl Store {
 
     /// Finds out what happened to actions that have no result.
     fn recover(&self) -> Result<(), Failure> {
-        for action in self.journal.all()? {
-            if action.state != ActionState::Pending {
-                continue;
-            }
+        for action in self.journal.pending()? {
             let is_done = match action.kind {
                 ActionKind::Trash => self.recover_trash(&action),
                 ActionKind::Restore(_) => self.is_at_path(&action),

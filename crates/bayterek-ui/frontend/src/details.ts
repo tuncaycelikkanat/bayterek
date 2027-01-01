@@ -105,7 +105,7 @@ export class Details {
         ...counts.filter(([, count]) => count > 0).flatMap(([kind, count]) => pair(t(`files.kind.${kind}`), String(count))),
         ...(items.some(({ entry }) => entry.kind === "file") ? pair(t("files.filesHere.chosen"), formatSize(bytesOf(items))) : []),
       ),
-      ...(items.some(({ entry }) => entry.locked) ? [note(t("files.locked.some"))] : []),
+      ...(items.some(({ entry }) => entry.locked) ? [note(t(items.every(({ entry }) => entry.locked) ? "files.locked.all" : "files.locked.some"))] : []),
       this.buttons(undefined),
     );
   }

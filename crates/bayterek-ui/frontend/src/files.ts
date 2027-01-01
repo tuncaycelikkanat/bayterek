@@ -4,7 +4,7 @@
 
 import * as api from "./api.js";
 import { ask, isAsking } from "./ask.js";
-import { type Child, byId, el, visible } from "./dom.js";
+import { type Child, announce, byId, el, visible } from "./dom.js";
 import { type DropItem, Droplets, type Way } from "./droplets.js";
 import { type Change, Details, canOpen } from "./details.js";
 import { Folder, type Item, SORTS, keyOf } from "./folder.js";
@@ -67,6 +67,8 @@ export class Files {
   private readonly undoable: number[][] = [];
   /** One change at a time. */
   private changing = false;
+  /** A change takes so long that a note says it. */
+  private working = false;
   /** The entries that wait to be moved or copied. */
   private taken: Taken | null = null;
   /** The entry whose row is under the pointer. */
@@ -181,7 +183,7 @@ export class Files {
       explain: (names) => options.explain(names),
       showOutside: () => this.showOutside(),
       fail: (error) => this.fail(error),
-      speak: (text) => (ui.spoken.textContent = text),
+      speak: (text) => this.say(text),
       leave: () => ui.list.focus(),
     });
     // Downloads and other programs change folders, too.
@@ -449,7 +451,7 @@ export class Files {
     if (!item || !this.listing) return this.closePreview();
     const name = visible(item.entry.name);
     if (!hasPicture(item.entry)) {
-      this.ui.spoken.textContent = `${name}, ${t("files.preview.none")}`;
+      this.say(`${name}, ${t("files.preview.none")}`);
       return this.preview.show(name, null, t("files.preview.none"));
     }
     const { items } = this.folder;
@@ -457,7 +459,9 @@ export class Files {
     this.preview.show(name, null, t("files.preview.waiting"));
     const read = () => api.picture(this.number(), item.index);
     void loadPicture(this.place(), item.entry, "full", wanted, read).then((picture) => {
-      if (wanted()) this.preview.show(name, picture, t("files.preview.none"));
+      if (!wanted()) return;
+      this.preview.show(name, picture, t("files.preview.none"));
+      if (!picture) this.say(`${name}, ${t("files.preview.none")}`);
     });
   }
 
@@ -564,6 +568,11 @@ export class Files {
       this.waiting = null;
     }
     this.renderNote();
+    // Many entries take a while. A copy shows its own progress.
+    const slow = setTimeout(() => {
+      this.working = this.ui.progress.hidden === true;
+      this.renderNote();
+    }, SLOW);
     let changes: api.Changes | null = null;
     let problem: unknown = null;
     let isUnseen = false;
@@ -572,7 +581,8 @@ export class Files {
     } catch (error) {
       problem = error;
     }
-    this.changing = false;
+    clearTimeout(slow);
+    this.changing = this.working = false;
     this.options.changed();
     const done = changes?.done ?? [];
     const failed = changes?.failed ?? [];
@@ -828,7 +838,7 @@ export class Files {
     const watch = setInterval(() => void api.copied().then(show), 400);
     this.ui.progress.hidden = false;
     show(0);
-    this.ui.spoken.textContent = this.ui.copied.textContent;
+    this.say(this.ui.copied.textContent ?? "");
     void this.change(work, news, follow).finally(() => {
       clearInterval(watch);
       const hadFocus = document.activeElement === this.ui.stop;
@@ -1094,10 +1104,17 @@ export class Files {
     this.list.select(folder.chosen, folder.selected);
     this.details.render();
     this.renderNote();
+    // The list tells about its rows itself.
+    const isSilent = !item || document.activeElement === this.ui.list;
+    this.say(isSilent ? "" : [visible(item.entry.name), t(`files.kind.${item.kind}`), sizeText(item.entry)].filter(Boolean).join(", "));
+    // It can have something to say, too.
     if (this.preview.isOpen) this.showPreview();
-    this.ui.spoken.textContent = item
-      ? [visible(item.entry.name), t(`files.kind.${item.kind}`), sizeText(item.entry)].filter(Boolean).join(", ")
-      : "";
+  }
+
+  /** Tells something to screen readers, also if it is the same as before. */
+  private say(text: string): void {
+    this.ui.spoken.replaceChildren();
+    announce(this.ui.spoken, text);
   }
 
   private chosenText(): string {
@@ -1280,18 +1297,19 @@ export class Files {
   private renderNote(): void {
     const { note, legend } = this.ui;
     const hadFocus = note.contains(document.activeElement);
-    const undo = this.waiting ? null : this.newsUndo;
-    const text = this.waiting ? t(`files.${this.waiting}`) : ([this.news?.(), this.error?.()].filter(Boolean).join(" · ") || this.counts());
+    const undo = this.waiting || this.working ? null : this.newsUndo;
+    const text = this.waiting ? t(`files.${this.waiting}`) : this.working ? t("files.working") : ([this.news?.(), this.error?.()].filter(Boolean).join(" · ") || this.counts());
     // Screen readers read it again when it is replaced.
-    const state = `${text}/${language()}/${undo?.join() ?? ""}/${this.refused}`;
+    const state = `${text}/${language()}/${undo?.join() ?? ""}/${this.refused && !this.working}`;
     if (note.dataset.state !== state) {
       note.dataset.state = state;
-      note.textContent = text;
+      note.replaceChildren();
+      announce(note, text);
       if (undo) this.addToNote(t("undo"), () => this.undo(undo), "Ctrl+Z");
-      if (this.refused && !this.waiting) this.addToNote(t("files.showOutside"), () => this.showOutside());
+      if (this.refused && !this.waiting && !this.working) this.addToNote(t("files.showOutside"), () => this.showOutside());
     }
     if (hadFocus && !note.contains(document.activeElement)) (note.querySelector("button") ?? this.ui.list).focus();
-    note.classList.toggle("error", this.error !== null || this.waiting === "very-slow");
+    note.classList.toggle("error", (this.error !== null && !this.working) || this.waiting === "very-slow");
     const present = new Set(this.folder.items.filter((item) => this.folder.isShown(item)).map((item) => item.kind));
     legend.replaceChildren(...KINDS.filter((kind) => present.has(kind)).map((kind) => el("li", kind, t(`files.kind.${kind}`))));
   }

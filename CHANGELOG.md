@@ -21,7 +21,9 @@
   cannot be settled does not stop the others.
 - Suggests fewer wrong leftovers: finds AppImages whose name starts with the vendor and in
   more folders, notices a replacement of a `-bin` or `-git` package, and leaves out folders
-  that many programs share and removals with a date in the future.
+  that many programs share and removals with a date in the future. Also leaves out folders
+  with something made after the removal, folders that a command or a menu shortcut leads
+  into, and packages with a menu shortcut, a related package or a command of another name.
 - Scans pacman folders also when the desktop made a Flatpak folder but Flatpak is missing.
 
 ## 0.1.0 (2026-12-31)

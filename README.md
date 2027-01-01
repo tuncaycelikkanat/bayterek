@@ -74,9 +74,14 @@ such as `~/.config` are protected. Programs and scripts are not started from her
 | A folder has the same name as a package that pacman removed | High |
 | Its name differs only in letter case or in `-bin`, `-git` or `-desktop` | Guess |
 
-A folder is **not** listed if a variant or a replacement of the package is installed, if a
-program with that name exists elsewhere, if many programs share the folder, or if a file in
-it changed after the removal.
+A folder is **not** listed if
+
+- a variant, a replacement or a related package is installed,
+- a program with that name exists elsewhere, or you have a menu shortcut with that name,
+- a command or a menu shortcut leads into the folder,
+- many programs share the folder,
+- something in it was changed or made after the removal. So after you copy your home
+  directory to a new disk, folders of packages removed before that are not listed.
 
 High confidence means that the folder belonged to a removed program. It does not mean that
 you no longer need what is inside: settings, saves and keys can be in there.
@@ -85,6 +90,8 @@ you no longer need what is inside: settings, saves and keys can be in there.
 
 - Only `~/.cache`, `~/.config`, `~/.local/share`, `~/.local/state` and `~/.var/app` are scanned,
   and only the folders directly inside them.
+- Renamed Flatpak apps, programs that only your shell knows (such as those of nvm) and
+  programs inside containers are not noticed. Look at a folder before you trash it.
 - pacman's log is the only record of removed packages. What is not in it is not found.
 - Folders on another filesystem than your home directory cannot be moved to the trash.
 - The file browser shows only your home directory, and does not enter links or other disks.

@@ -280,6 +280,8 @@ dialog { width: min(34rem, 92vw); color: inherit; background: var(--panel); bord
 dialog h2 { margin-bottom: 0.7rem; }
 dialog form p { white-space: pre-line; overflow-wrap: anywhere; }
 dialog input[type="text"] { width: 100%; }
+/* Else the outline of the field covers the end of the letters. */
+dialog p + input[type="text"] { margin-top: 0.6rem; }
 dialog .problem { min-height: 1.3em; margin: 0.4rem 0 0; color: var(--warn); font-size: var(--small); }
 dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1rem; }

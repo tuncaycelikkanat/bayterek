@@ -60,7 +60,11 @@ export class List {
     this.space.setAttribute("role", "presentation");
     element.setAttribute("aria-multiselectable", "true");
     element.append(this.space);
-    element.onscroll = () => this.render();
+    element.onscroll = () => {
+      this.render();
+      // Another row is below the pointer now, and the new rows have no mark.
+      if (this.drag && this.dragged) actions.carry(this.drag.index, this.edge.x, this.edge.y);
+    };
     new ResizeObserver(() => this.render()).observe(element);
     const rowOf = (event: Event) => {
       const row = (event.target as Element).closest<HTMLElement>("[data-index]");

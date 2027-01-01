@@ -28,7 +28,8 @@ const JOINED_OR_HIDDEN = new RegExp(`${JOINED}|(${HIDDEN})`, "gu");
 
 /** Makes invisible characters visible, so that a file name cannot mislead. */
 export const visible = (text: string) =>
-  text.replace(JOINED_OR_HIDDEN, (found: string, hidden?: string) => (hidden ? `\\u{${hidden.codePointAt(0)?.toString(16)}}` : found));
+  // Of a name that has only spaces, nothing would be there to see.
+  text.replace(text.trim() ? JOINED_OR_HIDDEN : /(.)/gsu, (found: string, hidden?: string) => (hidden ? `\\u{${hidden.codePointAt(0)?.toString(16)}}` : found));
 
 /** The same picture for another place. WebKit can also lose the contents of a canvas that is moved. */
 export function copyOf(picture: HTMLCanvasElement): HTMLCanvasElement {

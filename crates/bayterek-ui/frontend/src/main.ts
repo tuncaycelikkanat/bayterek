@@ -486,6 +486,7 @@ function lookInside(scan: api.Scan, index: number): HTMLElement {
   button.type = "button";
   button.onclick = () => {
     state.tab = "files";
+    state.message = null;
     render();
     files.openScanned(scan.scan, index);
     byId("files-list").focus();
@@ -599,6 +600,8 @@ ui.tabs.folders.onclick = () => {
 };
 ui.tabs.files.onclick = () => {
   state.tab = "files";
+  // The browser has its own news, and this would stay above them.
+  state.message = null;
   render();
   files.start();
 };

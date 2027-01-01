@@ -174,7 +174,8 @@ const css = (color: Color, factor: number, alpha: number) =>
 
 /** Like the seeds of a sunflower, on a bowl that opens away from the viewer. */
 function place(number: number, key: string, stretch: number): Vector {
-  const angle = number * Math.PI * (3 - Math.sqrt(5)) - 0.6;
+  // The first two are above the name of the folder.
+  const angle = number * Math.PI * (3 - Math.sqrt(5)) + 0.6;
   const distance = Math.sqrt(FIRST_RING * FIRST_RING + number * SPACING * SPACING);
   return [
     Math.cos(angle) * distance * stretch,
@@ -1080,7 +1081,7 @@ export class Droplets {
       context.font = `${strong ? 600 : 500} ${size}px system-ui, sans-serif`;
       const others = node === this.carried?.node && this.isChosen(node) ? this.chosen.size - 1 : 0;
       const target = node === this.carried?.node && this.hovered ? ` → ${this.hovered.label}` : "";
-      const label = others > 0 || target ? `${node.label}${others > 0 ? ` +${others}` : ""}${target}` : strong ? node.label : this.shorten(node.label, clamp(Math.round((radius * 3) / 8) * 8, 88, 128));
+      const label = others > 0 || target ? `${node.label}${others > 0 ? ` +${others}` : ""}${target}` : strong ? this.shorten(node.label, Math.max(128, 0.6 * width)) : this.shorten(node.label, clamp(Math.round((radius * 3) / 8) * 8, 88, 128));
       const half = context.measureText(label).width / 2 + 5;
       const x = clamp(item.x, half, Math.max(half, width - half));
       const below = Math.min(item.y + radius + (this.isChosen(node) ? 11 : 7), height - size - 4);

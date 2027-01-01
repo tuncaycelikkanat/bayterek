@@ -7,6 +7,7 @@ const { visible } = await import("../../web/js/dom.js");
 test("characters that nobody can see are shown", () => {
   for (const [name, shown] of [
     ["a\nb", "a\\u{a}b"],
+    ["  ", "\\u{20}\\u{20}"],
     ["a\u202egpj.exe", "a\\u{202e}gpj.exe"],
     ["a.pdf\u3164", "a.pdf\\u{3164}"],
     ["a\u200db\u200cc", "a\\u{200d}b\\u{200c}c"],

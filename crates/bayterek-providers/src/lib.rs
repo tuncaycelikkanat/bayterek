@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 pub use flatpak::Flatpak;
-pub use pacman::{OwnedPath, Pacman, RemovedPackages};
+pub use pacman::{OwnedPath, Pacman};
 
 /// A source that knows which packages are installed right now.
 pub trait PackageProvider {

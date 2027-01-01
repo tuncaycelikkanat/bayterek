@@ -30,7 +30,8 @@ pub struct PackageState {
     pub installed: BTreeSet<String>,
     /// Removed packages that are not installed now, with their removal time.
     pub removed_at: BTreeMap<String, SystemTime>,
-    /// Removed packages that another installed package provides.
+    /// Names that installed packages provide or replace, at least those in
+    /// [`variants`] of the removed packages.
     pub provided: BTreeSet<String>,
     pub programs: Programs,
     /// Used only for [`Folder::origin`], never for leftovers.
@@ -57,7 +58,7 @@ pub fn scan_pacman(home: &Path, state: &PackageState) -> (ScanResult, Vec<ScanEr
         };
         let place = components.join("/");
         for entry in entries {
-            let inspected = rules.inspect(&entry, kind);
+            let inspected = rules.inspect(&entry, &place, kind);
             // Symbolic links are not directories here.
             if inspected.is_some() || entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 let skipped = inspected.as_ref().and_then(|result| result.as_ref().err());
@@ -78,6 +79,15 @@ pub fn scan_pacman(home: &Path, state: &PackageState) -> (ScanResult, Vec<ScanEr
         }
     }
     (result, errors)
+}
+
+/// The names that a replacement of `package` can provide instead of it.
+pub fn variants(package: &str) -> Vec<String> {
+    let base = base_name(package);
+    let mut names = vec![package.to_owned()];
+    names.extend(VARIANT_SUFFIXES.map(|suffix| format!("{base}{suffix}")));
+    names.push(base);
+    names
 }
 
 /// The name without letter case and variant suffixes.
@@ -192,7 +202,12 @@ impl<'a> Rules<'a> {
     }
 
     /// Returns `None` if the entry has nothing to do with a removed package.
-    fn inspect(&self, entry: &DirEntry, kind: ContentKind) -> Option<Result<Leftover, SkipReason>> {
+    fn inspect(
+        &self,
+        entry: &DirEntry,
+        place: &str,
+        kind: ContentKind,
+    ) -> Option<Result<Leftover, SkipReason>> {
         let name = entry.file_name();
         let name = name.to_str()?;
         let base = base_name(name);
@@ -202,6 +217,9 @@ impl<'a> Rules<'a> {
             Ok(file_type) if file_type.is_dir() => {}
             Ok(_) => return None,
             Err(_) => return Some(Err(SkipReason::Unreadable)),
+        }
+        if known::has_many_users(place, name) {
+            return Some(Err(SkipReason::NoEvidence));
         }
         Some(self.check(&entry.path(), name, &base, packages, kind))
     }

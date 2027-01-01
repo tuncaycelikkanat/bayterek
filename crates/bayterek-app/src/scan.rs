@@ -5,7 +5,7 @@ use std::path::Path;
 
 use bayterek_core::{
     KnownFiles, PackageFile, PackageState, Programs, ScanError, ScanResult, scan_flatpak,
-    scan_pacman,
+    scan_pacman, variants,
 };
 use bayterek_providers::{Flatpak, PackageProvider, Pacman, ProviderError};
 
@@ -87,7 +87,11 @@ fn pacman(
         Err(ProviderError::CommandNotFound { .. }) if !installed.contains("flatpak") => &none,
         Err(_) => return Err(Problem::FlatpakNeeded),
     };
-    let removed = Pacman.removed(&installed).map_err(Problem::Provider)?;
+    let removed_at = Pacman.removed(&installed).map_err(Problem::Provider)?;
+    let names = removed_at.keys().flat_map(|name| variants(name)).collect();
+    let provided = Pacman
+        .provided(&names, installed.len())
+        .map_err(Problem::Provider)?;
     let files = Pacman
         .owned(&KnownFiles::DIRECTORIES)
         .map_err(Problem::Provider)?
@@ -102,8 +106,8 @@ fn pacman(
     let state = PackageState {
         programs: Programs::find(home, &path, flatpak_apps).map_err(Problem::Scan)?,
         installed,
-        removed_at: removed.removed_at,
-        provided: removed.provided,
+        removed_at,
+        provided,
         files: KnownFiles::find(home, files),
         // Only a hint, so the scan is complete without it.
         available: Pacman.available().unwrap_or_default(),

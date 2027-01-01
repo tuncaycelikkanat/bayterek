@@ -22,5 +22,5 @@ pub use model::{
     Confidence, Contents, Evidence, FileEvidence, Folder, Identity, KnownWriter, Leftover, Origin,
     ScanError, ScanResult, SkipReason, Skipped, Usage,
 };
-pub use pacman::{PackageState, scan_pacman};
+pub use pacman::{PackageState, scan_pacman, variants};
 pub use programs::Programs;

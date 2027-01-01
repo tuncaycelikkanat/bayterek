@@ -91,12 +91,13 @@ you no longer need what is inside: settings, saves and keys can be in there.
 
 ## Develop
 
-You need Rust, npm and WebKitGTK 4.1.
+You need Rust 1.97 or newer, Node.js with npm, and WebKitGTK 4.1 with its development files.
 
 ```sh
 (cd crates/bayterek-ui/frontend && npm ci --ignore-scripts && npm run build)
 cargo run -p bayterek-ui
 cargo test --workspace
+(cd crates/bayterek-ui/frontend && npm test)
 ```
 
 ## Contributing

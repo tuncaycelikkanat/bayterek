@@ -487,11 +487,9 @@ mod tests {
 
     #[test]
     fn links_are_followed_but_not_to_other_disks() {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()
+        let home = std::env::current_exe()
             .unwrap()
-            .join(format!("safety-links-{}", std::process::id()));
+            .with_extension(format!("safety-links-{}", std::process::id()));
         fs::create_dir_all(home.join("a/b")).unwrap();
         for (target, link) in [
             ("a/b".into(), "relative"),

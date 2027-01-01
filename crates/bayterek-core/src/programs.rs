@@ -13,7 +13,15 @@ use crate::pacman::base_name;
 /// Searched in addition to `PATH`, which can differ between sessions.
 const HOME_COMMAND_DIRS: [&str; 3] = [".local/bin", ".cargo/bin", "bin"];
 /// People keep AppImages here, but also files that are not programs.
-const HOME_DOWNLOAD_DIRS: [&str; 4] = ["Applications", "AppImages", "Desktop", "Downloads"];
+const HOME_DOWNLOAD_DIRS: [&str; 7] = [
+    "Applications",
+    "AppImages",
+    "Apps",
+    "Desktop",
+    "Downloads",
+    "opt",
+    ".local/share/AppImages",
+];
 /// Desktops can use other names for two of them, for example translated ones.
 const USER_DIRS: &str = ".config/user-dirs.dirs";
 const USER_DIR_KEYS: [&str; 2] = ["XDG_DESKTOP_DIR", "XDG_DOWNLOAD_DIR"];
@@ -106,7 +114,10 @@ impl Programs {
 
     /// Whether a program with this name may exist.
     pub(crate) fn contains(&self, base: &str) -> bool {
-        self.possible.contains(base) || self.has_command(base)
+        self.possible.contains(base)
+            || self.has_command(base)
+            // The vendor can come first: UltiMaker-Cura-5.4.0.AppImage
+            || self.app_images.iter().any(|name| has_word(name, base))
     }
 
     /// Whether there is a command or an AppImage with this name.
@@ -117,6 +128,14 @@ impl Programs {
                     .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
             })
     }
+}
+
+/// Whether `text` has `word` with no letter or digit directly beside it.
+fn has_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(start, _)| {
+        !text[..start].ends_with(char::is_alphanumeric)
+            && !text[start + word.len()..].starts_with(char::is_alphanumeric)
+    })
 }
 
 /// Reads lines like `XDG_DOWNLOAD_DIR="$HOME/Downloads"`. The format allows
@@ -185,7 +204,9 @@ XDG_DESKTOP_DIR=
         programs.add_file("notes", false);
         programs.add_file("OpenCode-1.2-x86_64.AppImage", false);
 
-        for name in ["meson", "opencode", "spotify", "notes"] {
+        programs.add_file("UltiMaker-Cura-5.4.0-linux-X64.AppImage", false);
+
+        for name in ["meson", "opencode", "spotify", "notes", "cura"] {
             assert!(programs.contains(name), "{name}");
         }
         // A file in Downloads or a part of an app ID is not a known command.
@@ -193,11 +214,12 @@ XDG_DESKTOP_DIR=
             ("meson", true),
             ("opencode", true),
             ("notes", false),
+            ("cura", false),
             ("spotify", false),
         ] {
             assert_eq!(programs.has_command(name), known, "{name}");
         }
-        for name in ["mes", "open", "zip"] {
+        for name in ["mes", "open", "zip", "cur", "maker"] {
             assert!(!programs.contains(name), "{name}");
         }
     }

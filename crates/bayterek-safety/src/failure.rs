@@ -148,3 +148,25 @@ pub(crate) fn gone(error: Errno) -> Failure {
         error => error.into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_journal_keeps_every_reason() {
+        // The compiler checks that `code` names all, but not that `from_code` does.
+        let source = include_str!("failure.rs");
+        let codes = source
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("Self::")?.split_once(" => \""))
+            .filter_map(|(_, code)| code.strip_suffix("\","));
+        let mut count = 0;
+        for code in codes {
+            let failure = Failure::from_code(code, "detail".to_owned());
+            assert_eq!(failure.code(), code);
+            count += 1;
+        }
+        assert!(count > 20);
+    }
+}

@@ -14,15 +14,6 @@ const UNSATISFIED: i32 = 127;
 
 pub struct Pacman;
 
-/// Packages that the log says were removed and that are not installed now.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct RemovedPackages {
-    /// Package name and the time of its latest removal.
-    pub removed_at: BTreeMap<String, SystemTime>,
-    /// Those of them that another installed package provides or replaces.
-    pub provided: BTreeSet<String>,
-}
-
 /// A file or directory that an installed package owns.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OwnedPath {
@@ -58,8 +49,13 @@ impl Pacman {
         parse_list(&command::output_text(COMMAND, &output)?)
     }
 
-    /// The log can be short or rotated, so packages may be missing here.
-    pub fn removed(&self, installed: &BTreeSet<String>) -> Result<RemovedPackages, ProviderError> {
+    /// Packages that the log says were removed and that are not installed now,
+    /// with the time of their latest removal. The log can be short or rotated,
+    /// so packages may be missing here.
+    pub fn removed(
+        &self,
+        installed: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, SystemTime>, ProviderError> {
         let output = command::run(CONFIG_COMMAND, &["LogFile"])?;
         let path = PathBuf::from(command::output_text(CONFIG_COMMAND, &output)?.trim_end());
         let log = fs::read(&path).map_err(|error| ProviderError::FileUnreadable {
@@ -67,38 +63,34 @@ impl Pacman {
             detail: error.to_string(),
         })?;
 
-        let mut removed_at = parse_log(&String::from_utf8_lossy(&log));
-        removed_at.retain(|name, _| !installed.contains(name));
-        let mut provided = provided(&removed_at)?;
-        if !removed_at.is_empty() {
-            let replaced = replaced(installed.len())?;
-            provided.extend(
-                replaced
-                    .into_iter()
-                    .filter(|name| removed_at.contains_key(name)),
-            );
+        let mut removed = parse_log(&String::from_utf8_lossy(&log), SystemTime::now());
+        removed.retain(|name, _| !installed.contains(name));
+        Ok(removed)
+    }
+
+    /// Those of `names` that an installed package provides, and all names that
+    /// installed packages replace. `installed` is the number of packages.
+    pub fn provided(
+        &self,
+        names: &BTreeSet<String>,
+        installed: usize,
+    ) -> Result<BTreeSet<String>, ProviderError> {
+        if names.is_empty() {
+            return Ok(BTreeSet::new());
         }
-        Ok(RemovedPackages {
-            removed_at,
-            provided,
-        })
+        let mut provided = satisfied(names)?;
+        provided.extend(replaced(installed)?);
+        Ok(provided)
     }
 }
 
-fn provided(packages: &BTreeMap<String, SystemTime>) -> Result<BTreeSet<String>, ProviderError> {
-    if packages.is_empty() {
-        return Ok(BTreeSet::new());
-    }
+fn satisfied(names: &BTreeSet<String>) -> Result<BTreeSet<String>, ProviderError> {
     let mut args = vec!["-T"];
-    args.extend(packages.keys().map(String::as_str));
+    args.extend(names.iter().map(String::as_str));
     let output = command::run(COMMAND, &args)?;
     let text = command::output_text_with_codes(COMMAND, &output, &[0, UNSATISFIED])?;
     let missing = parse_list(&text)?;
-    Ok(packages
-        .keys()
-        .filter(|name| !missing.contains(*name))
-        .cloned()
-        .collect())
+    Ok(names.difference(&missing).cloned().collect())
 }
 
 /// Names in the `Replaces` field of all installed packages. `pacman -T` does
@@ -189,13 +181,17 @@ fn is_package_name(text: &str) -> bool {
 }
 
 /// Finds lines like `[2026-12-10T14:43:35+0300] [ALPM] removed zip (3.0-14)`.
-/// Lines that we do not understand are not evidence, so they are ignored.
-fn parse_log(text: &str) -> BTreeMap<String, SystemTime> {
+/// Lines that we do not understand are not evidence, so they are ignored. So are
+/// removals after `now`: the clock was wrong, and no file could be newer.
+fn parse_log(text: &str, now: SystemTime) -> BTreeMap<String, SystemTime> {
     let mut removed: BTreeMap<String, SystemTime> = BTreeMap::new();
     for line in text.lines() {
         let Some((time, name)) = parse_removal(line) else {
             continue;
         };
+        if time > now {
+            continue;
+        }
         let latest = removed.entry(name.to_owned()).or_insert(time);
         *latest = time.max(*latest);
     }
@@ -290,13 +286,15 @@ mod tests {
         let log = "\
 [1970-01-01T00:00:10+0000] [ALPM] removed zip (3.0-14)
 [1970-01-01T00:00:05+0000] [ALPM] removed zip (3.0-13)
+[1970-01-01T00:01:00+0000] [ALPM] removed zip (3.0-15)
 [1970-01-01T00:00:01+0000] [ALPM] installed foo (1-1)
 [1970-01-01T00:00:01+0000] [ALPM-SCRIPTLET] removed bar (1-1)
 [1970-01-01T00:00:01+0000] [PACMAN] Running 'pacman -R baz'
 [1970-01-01 00:00] [ALPM] removed old (1-1)
 [1970-01-01T00:00:01+0000] [ALPM] removed --bad (1-1)
 [1970-01-01T00:00:01+0000] [ALPM] removed cut";
-        assert_eq!(parse_log(log), BTreeMap::from([("zip".to_owned(), at(10))]));
+        let removed = BTreeMap::from([("zip".to_owned(), at(10))]);
+        assert_eq!(parse_log(log, at(30)), removed);
     }
 
     #[test]

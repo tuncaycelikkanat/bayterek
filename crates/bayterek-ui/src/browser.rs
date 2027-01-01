@@ -524,6 +524,25 @@ fn change_all(
     changes
 }
 
+/// Takes back changes in this order.
+pub fn undo(ids: Vec<i64>) -> Result<ChangesView, ErrorView> {
+    let app = App::from_env()?;
+    let known = app.changes()?;
+    let mut changes = ChangesView::default();
+    for (position, id) in ids.into_iter().enumerate() {
+        match app.undo(id) {
+            Ok(change) => changes.done.push(ChangedView::of(app.home(), &change)),
+            Err(error) => {
+                let change = known.iter().find(|change| change.id == id);
+                let name = change.map(|change| ChangedView::of(app.home(), change).name);
+                let name = name.unwrap_or_default();
+                changes.failed.push(FailedView::new(position, name, error));
+            }
+        }
+    }
+    Ok(changes)
+}
+
 impl State {
     fn folder_at(&self, listing: u32, item: usize) -> Result<OsString, ErrorView> {
         let entry = self
@@ -552,11 +571,9 @@ mod tests {
     /// The browser reads `HOME`, so this runs the ignored test in a new process.
     #[test]
     fn walks_by_number() {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()
+        let home = std::env::current_exe()
             .unwrap()
-            .join(format!("ui-browser-{}", process::id()));
+            .with_extension(format!("ui-browser-{}", process::id()));
         fs::create_dir_all(home.join("a/b")).unwrap();
         fs::write(home.join("file"), "").unwrap();
         let output = Command::new(env::current_exe().unwrap())
@@ -628,11 +645,9 @@ mod tests {
 
     /// Runs an ignored test in a new process, because the commands read `HOME`.
     fn run_in_fake_home(test: &str, prepare: impl FnOnce(&Path)) {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()
+        let home = std::env::current_exe()
             .unwrap()
-            .join(format!("ui-{test}-{}", process::id()));
+            .with_extension(format!("ui-{test}-{}", process::id()));
         fs::create_dir_all(home.join("folder")).unwrap();
         fs::write(home.join("gio-type"), "text/plain").unwrap();
         prepare(&home);
@@ -698,7 +713,7 @@ mod tests {
             Ok(changes) => changes.failed.first().map(|failed| failed.error.code),
             Err(error) => Some(error.code),
         };
-        let undo = |id| App::from_env().unwrap().undo(id).unwrap();
+        let undo = |id| assert_eq!(code(super::undo(vec![id])), None);
 
         // The journal makes a new folder, so the numbers change once.
         drop(App::from_env().unwrap().create_folder(&[], "folder"));
@@ -740,9 +755,12 @@ mod tests {
         let gathered = browser.gather(listing, &[note], "group").unwrap();
         assert_eq!(fs::read(home.join("group/note")).unwrap(), b"text");
         assert!(browser.is_outdated(listing).unwrap());
-        for change in gathered.done.iter().rev() {
-            undo(change.id);
-        }
+        let mut ids: Vec<_> = gathered.done.iter().rev().map(|change| change.id).collect();
+        // One that fails does not stop the others.
+        ids.insert(1, 0);
+        let undone = super::undo(ids).unwrap();
+        assert_eq!(undone.done.len(), 2);
+        assert_eq!(undone.failed[0].position, 1);
         assert!(!home.join("group").exists());
 
         let (listing, _) = look("note");

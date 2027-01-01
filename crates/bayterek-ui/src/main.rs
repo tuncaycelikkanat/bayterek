@@ -19,8 +19,7 @@ use bayterek_app::App;
 use browser::{Browser, Purpose, Step, Target};
 use session::Session;
 use view::{
-    ActionView, ChangeView, ChangedView, ChangesView, ErrorView, FailedView, ListingView, ScanView,
-    SizeView,
+    ActionView, ChangeView, ChangedView, ChangesView, ErrorView, ListingView, ScanView, SizeView,
 };
 
 const WIDTH: f64 = 1280.0;
@@ -261,24 +260,9 @@ async fn discard(
     browse(&browser, move |browser| browser.discard(listing, &items)).await
 }
 
-/// Takes back changes in this order.
 #[tauri::command(async)]
 fn undo(ids: Vec<i64>) -> Result<ChangesView, ErrorView> {
-    let app = App::from_env()?;
-    let known = app.changes()?;
-    let mut changes = ChangesView::default();
-    for (position, id) in ids.into_iter().enumerate() {
-        match app.undo(id) {
-            Ok(change) => changes.done.push(ChangedView::of(app.home(), &change)),
-            Err(error) => {
-                let change = known.iter().find(|change| change.id == id);
-                let name = change.map(|change| ChangedView::of(app.home(), change).name);
-                let name = name.unwrap_or_default();
-                changes.failed.push(FailedView::new(position, name, error));
-            }
-        }
-    }
-    Ok(changes)
+    browser::undo(ids)
 }
 
 #[tauri::command(async)]

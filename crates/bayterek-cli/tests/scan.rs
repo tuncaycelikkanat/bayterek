@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime};
 
 const FAKE_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -12,6 +13,13 @@ const FAKE_PATH: &str = concat!(
 );
 
 struct Home(PathBuf);
+
+/// Writes a file that is older than the removals in the log.
+fn write_old(path: &Path) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+    fs::File::create(path).unwrap().set_modified(time).unwrap();
+}
 
 impl Home {
     fn new(test: &str) -> Self {
@@ -185,25 +193,25 @@ fn lists_nothing_when_an_installation_cannot_be_read() {
 fn lists_pacman_leftovers() {
     let home = Home::new("pacman");
     home.installed("");
-    // Removed in the future, so that the new files are older.
-    let log = "[2100-01-01T00:00:00+0000] [ALPM] removed gone-app (1-1)\n\
-               [2100-01-01T00:00:00+0000] [ALPM] removed replaced (1-1)\n\
-               [2100-01-01T00:00:00+0000] [ALPM] removed renamed (1-1)\n\
+    let log = "[2020-01-01T00:00:00+0000] [ALPM] removed gone-app (1-1)\n\
+               [2020-01-01T00:00:00+0000] [ALPM] removed replaced (1-1)\n\
+               [2020-01-01T00:00:00+0000] [ALPM] removed renamed (1-1)\n\
+               [2020-01-01T00:00:00+0000] [ALPM] removed replaced-git (1-1)\n\
+               [2020-01-01T00:00:00+0000] [ALPM] removed other-bin (1-1)\n\
                [2001-01-01T00:00:00+0000] [ALPM] removed used (1-1)\n";
     fs::write(home.0.join("pacman.log"), log).unwrap();
     fs::write(home.0.join("pacman-provided"), "replaced").unwrap();
-    fs::write(home.0.join("pacman-replaced"), "renamed<=2-1  x").unwrap();
+    fs::write(home.0.join("pacman-replaced"), "renamed<=2-1  other").unwrap();
     for name in [
         "renamed",
+        "other",
         "gone-app",
         "Gone-App",
         "replaced",
         "used",
         "unrelated",
     ] {
-        let directory = home.0.join(".config").join(name);
-        fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join("settings"), "x").unwrap();
+        write_old(&home.0.join(".config").join(name).join("settings"));
     }
 
     let output = home.scan(FAKE_PATH);
@@ -216,7 +224,7 @@ fn lists_pacman_leftovers() {
     assert!(listed.contains("Confidence: guess"), "{text}");
     assert!(
         skipped
-            .contains("replacement is installed (2):\n    .config/renamed\n    .config/replaced"),
+            .contains("replacement is installed (3):\n    .config/other\n    .config/renamed\n    .config/replaced"),
         "{text}"
     );
     assert!(
@@ -229,8 +237,8 @@ fn lists_pacman_leftovers() {
 #[test]
 fn works_without_flatpak() {
     let home = Home::new("no-flatpak");
-    let log = "[2100-01-01T00:00:00+0000] [ALPM] removed gone-app (1-1)\n\
-               [2100-01-01T00:00:00+0000] [ALPM] removed moved-app (1-1)\n";
+    let log = "[2020-01-01T00:00:00+0000] [ALPM] removed gone-app (1-1)\n\
+               [2020-01-01T00:00:00+0000] [ALPM] removed moved-app (1-1)\n";
     fs::write(home.0.join("pacman.log"), log).unwrap();
     fs::create_dir_all(home.0.join(".config/gone-app")).unwrap();
     fs::create_dir_all(home.0.join(".config/moved-app")).unwrap();
@@ -247,6 +255,8 @@ fn works_without_flatpak() {
         symlink(Path::new(source).join(name), bin.join(name)).unwrap();
     }
     symlink("/bin/cat", bin.join("cat")).unwrap();
+    // The desktop creates this without Flatpak.
+    fs::create_dir_all(home.0.join(".local/share/flatpak/db")).unwrap();
 
     let output = home.scan(bin.to_str().unwrap());
     let text = String::from_utf8_lossy(&output.stdout);
@@ -332,9 +342,9 @@ fn trash_moves_only_listed_leftovers() {
     home.installed("org.example.Kept\n");
     let documents = home.0.join("Documents");
     fs::create_dir(&documents).unwrap();
-    let log = "[2100-01-01T00:00:00+0000] [ALPM] removed keyrings (1-1)\n";
+    let log = "[2020-01-01T00:00:00+0000] [ALPM] removed kwalletd (1-1)\n";
     fs::write(home.0.join("pacman.log"), log).unwrap();
-    let protected = home.0.join(".local/share/keyrings");
+    let protected = home.0.join(".local/share/kwalletd");
     fs::create_dir_all(protected.join("login")).unwrap();
 
     for (path, message) in [
@@ -348,7 +358,7 @@ fn trash_moves_only_listed_leftovers() {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(text(&output).contains(message), "{output:?}");
     }
-    assert!(home.0.join(".local/share/keyrings/login").exists());
+    assert!(home.0.join(".local/share/kwalletd/login").exists());
     assert!(!home.0.join(".local/share/Trash").exists());
 }
 
@@ -387,7 +397,7 @@ fn change_during_the_question_is_refused_and_recorded() {
         assert!(path.join("data").exists());
         let history = text(&home.run(&["history"]));
         assert!(
-            history.contains(&format!("{id}\n    failed: the directory changed")),
+            history.contains(&format!("{id}\n    failed: something changed")),
             "{history}"
         );
     }

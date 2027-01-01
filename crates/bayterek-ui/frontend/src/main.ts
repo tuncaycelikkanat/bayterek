@@ -372,11 +372,12 @@ interface Entry {
   path: string;
   result: string;
   undo: (() => Promise<void>) | null;
+  undoLabel: Key;
 }
 
 /** Takes back a change of the file browser from the history. */
 const undo = (change: api.Change) =>
-  run("restore.running", async () => {
+  run("undo.running", async () => {
     try {
       const { failed } = await api.undo([change.id]);
       if (failed[0]) throw failed[0].error;
@@ -384,7 +385,7 @@ const undo = (change: api.Change) =>
     } finally {
       state.history = null;
     }
-    state.message = { error: false, text: () => t("restore.done", { path: visible(change.path) }) };
+    state.message = { error: false, text: () => t("files.undone", { what: `${t(`history.${change.kind}`)} (${visible(change.path)})` }) };
   });
 
 function renderHistory(): Child[] {
@@ -406,6 +407,7 @@ function renderHistory(): Child[] {
       path: visible(action.path),
       result,
       undo: action.canRestore ? () => restore(action) : null,
+      undoLabel: "restore",
     };
   });
   const changes = state.changes.map((change): Entry => {
@@ -423,6 +425,7 @@ function renderHistory(): Child[] {
           ? t("state.failed", { reason: failureText(change) })
           : t(change.undone ? "state.undone" : `state.${change.state}`),
       undo: change.canUndo && !isPart ? () => undo(change) : null,
+      undoLabel: "undo",
     };
   });
   // Both lists are in order, so equal times keep their order, too.
@@ -430,7 +433,7 @@ function renderHistory(): Child[] {
   const rows = entries.map((entry) => {
     const last = el("td");
     if (entry.undo) {
-      const button = el("button", "", t("restore"));
+      const button = el("button", "", t(entry.undoLabel));
       button.type = "button";
       button.disabled = state.busy !== null;
       button.onclick = () => void entry.undo?.();

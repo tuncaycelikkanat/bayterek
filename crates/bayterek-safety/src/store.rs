@@ -504,11 +504,9 @@ mod tests {
 
     #[test]
     fn a_directory_swapped_before_the_move_is_put_back() {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()
+        let home = std::env::current_exe()
             .unwrap()
-            .join(format!("safety-swap-{}", std::process::id()));
+            .with_extension(format!("safety-swap-{}", std::process::id()));
         let path = home.join(".config/zip");
         fs::create_dir_all(&path).unwrap();
         let store = Store::open(&home).unwrap();

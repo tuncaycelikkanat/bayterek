@@ -176,9 +176,7 @@ void main() {
 /** The shadow, with the light that the drop gathers in the middle. */
 const SHADOW_FRAGMENT = `${HEADER}
 in vec2 v_point;
-flat in float v_radius;
 flat in vec4 v_color;
-flat in vec4 v_motion;
 out vec4 color;
 void main() {
   float r = length(v_point);
@@ -250,7 +248,9 @@ void main() {
     // The picture lies in the drop, which makes its middle larger.
     vec2 spot = 0.5 + vec2(p.x, -p.y) * (0.36 + 0.12 * r * r) + vec2(n.x, -n.y) * ring * 0.05;
     vec2 cell = vec2(mod(v_picture, CELLS), floor(v_picture / CELLS));
-    vec3 inner = texture(u_gallery, (cell + clamp(spot, 0.01, 0.99)) / CELLS).rgb;
+    vec4 picture = texture(u_gallery, (cell + clamp(spot, 0.01, 0.99)) / CELLS);
+    // Where the picture is transparent, the water shows.
+    vec3 inner = picture.rgb + body * (1.0 - picture.a);
     body = mix(inner, inner * tone, 0.6 * steep);
   }
   // Light enters at the top left and gathers on the other side.
@@ -299,6 +299,8 @@ export class Water {
   private readonly frame: WebGLFramebuffer;
   private width = 0;
   private height = 0;
+  /** The gallery has new pictures, but its smaller versions do not. */
+  private isGalleryNew = false;
 
   /** Returns null if the system cannot do it. */
   static create(canvas: HTMLCanvasElement): Water | null {
@@ -337,6 +339,7 @@ export class Water {
     // Three smaller versions, so that pictures in small drops do not flicker.
     gl.texStorage2D(gl.TEXTURE_2D, 4, gl.RGBA8, CELLS * SMALL, CELLS * SMALL);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.activeTexture(gl.TEXTURE0);
     this.frame = gl.createFramebuffer();
     gl.enable(gl.BLEND);
@@ -350,8 +353,8 @@ export class Water {
     gl.activeTexture(gl.TEXTURE1);
     const [x, y] = [(place % CELLS) * SMALL, Math.floor(place / CELLS) * SMALL];
     gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, picture);
-    gl.generateMipmap(gl.TEXTURE_2D);
     gl.activeTexture(gl.TEXTURE0);
+    this.isGalleryNew = true;
   }
 
   /** `drops` must be sorted, the farthest first. `time` is in seconds. */
@@ -370,6 +373,13 @@ export class Water {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.picture, 0);
     }
     gl.viewport(0, 0, width, height);
+    if (this.isGalleryNew) {
+      // Once for all pictures that came since the last frame.
+      gl.activeTexture(gl.TEXTURE1);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.activeTexture(gl.TEXTURE0);
+      this.isGalleryNew = false;
+    }
 
     const use = (batch: Batch) => {
       gl.useProgram(batch.program);

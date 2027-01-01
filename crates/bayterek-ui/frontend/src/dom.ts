@@ -29,3 +29,12 @@ export function copyOf(picture: HTMLCanvasElement): HTMLCanvasElement {
   copy.getContext("2d")?.drawImage(picture, 0, 0);
   return copy;
 }
+
+/** Runs when the window gets another pixel density. Its size in CSS pixels can stay the same. */
+export function onRatioChange(run: () => void): void {
+  const change = () => {
+    run();
+    onRatioChange(run);
+  };
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", change, { once: true });
+}

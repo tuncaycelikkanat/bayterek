@@ -22,10 +22,12 @@ impl PackageProvider for Flatpak {
     fn installed(&self) -> Result<BTreeSet<String>, ProviderError> {
         // `flatpak list` silently leaves out installations that it cannot open.
         // Check them first, so that their apps are not mistaken for removed ones.
+        // A missing command must be noticed before that: the desktop can create
+        // the directory of the user installation without Flatpak.
+        let system = output_text(&run(&INSTALLATIONS_ARGS)?)?;
         let user = user_installation()
             .ok_or_else(|| failed("the user installation path is unknown".to_owned()))?;
         check_user_installation(&user)?;
-        let system = output_text(&run(&INSTALLATIONS_ARGS)?)?;
         if system.is_empty() {
             return Err(failed("no system installation was found".to_owned()));
         }

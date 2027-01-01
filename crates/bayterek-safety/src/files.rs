@@ -750,11 +750,9 @@ mod tests {
 
     /// A home directory with a file `note` and a directory `b`.
     fn in_home(test: &str, work: impl FnOnce(&Path, &Store, Seen<'_>)) {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()
+        let home = std::env::current_exe()
             .unwrap()
-            .join(format!("safety-files-{test}-{}", std::process::id()));
+            .with_extension(format!("safety-files-{test}-{}", std::process::id()));
         fs::create_dir_all(home.join("b")).unwrap();
         fs::write(home.join("note"), "text").unwrap();
         let store = Store::open(&home).unwrap();

@@ -25,8 +25,9 @@ CREATE TABLE actions (
 ) STRICT;
 PRAGMA user_version = 1;
 ";
+/// The list of restored actions is made once for all rows, so it needs no index.
 const COLUMNS: &str = "id, time, kind, path, inode, trash_name, source, state, code, detail, \
-    EXISTS (SELECT 1 FROM actions r WHERE r.source = a.id AND r.state = 'done')";
+    id IN (SELECT source FROM actions WHERE state = 'done' AND source IS NOT NULL)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
@@ -153,7 +154,7 @@ impl Journal {
         Ok(self
             .0
             .query_row(
-                &format!("SELECT {COLUMNS} FROM actions a WHERE id = ?"),
+                &format!("SELECT {COLUMNS} FROM actions WHERE id = ?"),
                 [id],
                 read_action,
             )
@@ -162,9 +163,16 @@ impl Journal {
 
     /// All actions, oldest first.
     pub(crate) fn all(&self) -> Result<Vec<Action>, Failure> {
-        let mut statement = self
-            .0
-            .prepare(&format!("SELECT {COLUMNS} FROM actions a ORDER BY id"))?;
+        self.list("")
+    }
+
+    pub(crate) fn pending(&self) -> Result<Vec<Action>, Failure> {
+        self.list("WHERE state = 'pending'")
+    }
+
+    fn list(&self, filter: &str) -> Result<Vec<Action>, Failure> {
+        let sql = format!("SELECT {COLUMNS} FROM actions {filter} ORDER BY id");
+        let mut statement = self.0.prepare(&sql)?;
         let actions = statement
             .query_map([], read_action)?
             .collect::<Result<_, _>>()?;

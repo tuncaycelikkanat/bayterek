@@ -67,6 +67,8 @@ export class Files {
   private readonly undoable: number[][] = [];
   /** One change at a time. */
   private changing = false;
+  /** A change takes so long that a note says it. */
+  private working = false;
   /** The entries that wait to be moved or copied. */
   private taken: Taken | null = null;
   /** The entry whose row is under the pointer. */
@@ -566,6 +568,11 @@ export class Files {
       this.waiting = null;
     }
     this.renderNote();
+    // Many entries take a while. A copy shows its own progress.
+    const slow = setTimeout(() => {
+      this.working = this.ui.progress.hidden === true;
+      this.renderNote();
+    }, SLOW);
     let changes: api.Changes | null = null;
     let problem: unknown = null;
     let isUnseen = false;
@@ -574,7 +581,8 @@ export class Files {
     } catch (error) {
       problem = error;
     }
-    this.changing = false;
+    clearTimeout(slow);
+    this.changing = this.working = false;
     this.options.changed();
     const done = changes?.done ?? [];
     const failed = changes?.failed ?? [];
@@ -1282,8 +1290,8 @@ export class Files {
   private renderNote(): void {
     const { note, legend } = this.ui;
     const hadFocus = note.contains(document.activeElement);
-    const undo = this.waiting ? null : this.newsUndo;
-    const text = this.waiting ? t(`files.${this.waiting}`) : ([this.news?.(), this.error?.()].filter(Boolean).join(" · ") || this.counts());
+    const undo = this.waiting || this.working ? null : this.newsUndo;
+    const text = this.waiting ? t(`files.${this.waiting}`) : this.working ? t("files.working") : ([this.news?.(), this.error?.()].filter(Boolean).join(" · ") || this.counts());
     // Screen readers read it again when it is replaced.
     const state = `${text}/${language()}/${undo?.join() ?? ""}/${this.refused}`;
     if (note.dataset.state !== state) {

@@ -607,6 +607,7 @@ fn skip_code(reason: SkipReason) -> &'static str {
         SkipReason::NoEvidence => "no-evidence",
         SkipReason::VariantInstalled => "variant-installed",
         SkipReason::ProgramExists => "program-exists",
+        SkipReason::InUse => "in-use",
         SkipReason::ModifiedAfterRemoval => "modified-after-removal",
         SkipReason::Unreadable => "unreadable",
     }
@@ -666,6 +667,7 @@ mod tests {
             SkipReason::NoEvidence,
             SkipReason::VariantInstalled,
             SkipReason::ProgramExists,
+            SkipReason::InUse,
             SkipReason::ModifiedAfterRemoval,
             SkipReason::Unreadable,
         ]

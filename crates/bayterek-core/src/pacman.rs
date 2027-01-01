@@ -238,6 +238,9 @@ impl<'a> Rules<'a> {
         if self.state.programs.contains(base) {
             return Err(SkipReason::ProgramExists);
         }
+        if self.state.programs.uses(path) {
+            return Err(SkipReason::InUse);
+        }
 
         let (package, removed_at) = owner(packages, name).ok_or(SkipReason::NoEvidence)?;
 

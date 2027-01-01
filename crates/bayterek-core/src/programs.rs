@@ -7,7 +7,7 @@ use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-use crate::files::{USER_MENU, possible_names};
+use crate::files::{USER_MENU, command_paths, possible_names};
 use crate::model::ScanError;
 use crate::pacman::base_name;
 
@@ -38,6 +38,9 @@ pub struct Programs {
     possible: HashSet<String>,
     /// Lowercase file names. They usually include a version.
     app_images: Vec<String>,
+    /// Files and directories below the home directory that commands and menu
+    /// entries lead to. They are in use, whatever their names are.
+    used: Vec<PathBuf>,
 }
 
 impl Programs {
@@ -58,6 +61,10 @@ impl Programs {
             .chain(HOME_COMMAND_DIRS.iter().map(|name| home.join(name)))
             .collect::<BTreeSet<PathBuf>>();
         for directory in directories {
+            programs.add_used(home, &directory);
+            programs
+                .add_links(home, &directory)
+                .map_err(|error| ScanError::Io(directory.clone(), error))?;
             programs
                 .add_directory(&directory, true)
                 .map_err(|error| ScanError::Io(directory, error))?;
@@ -80,13 +87,13 @@ impl Programs {
         }
         let menu = home.join(USER_MENU.iter().collect::<PathBuf>());
         programs
-            .add_shortcuts(&menu)
+            .add_shortcuts(home, &menu)
             .map_err(|error| ScanError::Io(menu, error))?;
         Ok(programs)
     }
 
     /// Someone who installs a program by hand often gives it a menu entry.
-    fn add_shortcuts(&mut self, menu: &Path) -> io::Result<()> {
+    fn add_shortcuts(&mut self, home: &Path, menu: &Path) -> io::Result<()> {
         if !is_usable(menu)? {
             return Ok(());
         }
@@ -101,10 +108,51 @@ impl Programs {
                     let names = possible_names(&path);
                     self.possible
                         .extend(names.iter().map(|name| base_name(name)));
+                    for used in command_paths(&path) {
+                        self.add_used(home, &used);
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Tools like uv keep programs in their own directory and link to them.
+    fn add_links(&mut self, home: &Path, directory: &Path) -> io::Result<()> {
+        if !is_usable(directory)? {
+            return Ok(());
+        }
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            if entry.file_type()?.is_symlink() {
+                self.add_used(home, &entry.path());
+                if let Ok(target) = fs::read_link(entry.path()) {
+                    self.add_used(home, &directory.join(target));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Remembers `path` and where it leads to, if it exists.
+    fn add_used(&mut self, home: &Path, path: &Path) {
+        let Ok(target) = fs::canonicalize(path) else {
+            return;
+        };
+        let real_home = fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
+        for path in [path.to_owned(), target] {
+            if path.starts_with(home) || path.starts_with(&real_home) {
+                self.used.push(path);
+            }
+        }
+    }
+
+    /// Whether a command or a menu entry leads into the directory.
+    pub(crate) fn uses(&self, directory: &Path) -> bool {
+        let real = fs::canonicalize(directory);
+        self.used.iter().any(|used| {
+            used.starts_with(directory) || real.as_ref().is_ok_and(|real| used.starts_with(real))
+        })
     }
 
     fn add_directory(&mut self, directory: &Path, commands: bool) -> io::Result<()> {

@@ -149,6 +149,17 @@ pub(crate) fn possible_names(path: &Path) -> BTreeSet<String> {
     names
 }
 
+/// The absolute paths in the command of a menu entry.
+pub(crate) fn command_paths(path: &Path) -> Vec<PathBuf> {
+    let text = fs::read(path).unwrap_or_default();
+    let command = parse_raw(&String::from_utf8_lossy(&text), "Exec").unwrap_or_default();
+    command
+        .split(['"', '\'', ' ', '='])
+        .filter(|word| word.starts_with('/'))
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// The user knows these entries, so the displayed name is useful here.
 fn shortcut_names(path: &Path) -> BTreeSet<String> {
     let Some(id) = entry_id(path) else {
@@ -171,16 +182,21 @@ fn entry_value(path: &Path, field: &str) -> Option<String> {
     parse_entry(&String::from_utf8_lossy(&text), field)
 }
 
-/// Reads a field of the main group. Other groups describe menu actions.
 fn parse_entry(text: &str, field: &str) -> Option<String> {
+    parse_raw(text, field)
+        .map(|value| key(&value))
+        .filter(|value| !value.is_empty())
+}
+
+/// Reads a field of the main group. Other groups describe menu actions.
+fn parse_raw(text: &str, field: &str) -> Option<String> {
     text.lines()
         .skip_while(|line| line.trim_end() != "[Desktop Entry]")
         .skip(1)
         .take_while(|line| !line.starts_with('['))
         .filter_map(|line| line.split_once('='))
         .find(|(name, _)| name.trim_end() == field)
-        .map(|(_, value)| key(value))
-        .filter(|value| !value.is_empty())
+        .map(|(_, value)| value.to_owned())
 }
 
 #[cfg(test)]

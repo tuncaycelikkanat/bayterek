@@ -203,6 +203,38 @@ fn a_menu_shortcut_of_the_user_blocks() {
 }
 
 #[test]
+fn a_directory_with_a_program_in_use_blocks() {
+    let home = Home::new("in-use");
+    let tool = home.write(".local/share/zip/tools/other/run");
+    let mut state = home.state(&["zip"]);
+    let find = |path: &Path| Programs::find(&home.0, path.as_os_str(), &BTreeSet::new()).unwrap();
+    let none = Path::new("");
+    let bin = home.0.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+
+    // A broken link runs nothing, and neither does one to another place.
+    symlink(home.0.join(".local/share/zip/missing"), bin.join("gone")).unwrap();
+    symlink(home.write(".local/share/zipper/run"), bin.join("zipper")).unwrap();
+    state.programs = find(none);
+    assert_eq!(home.scan(&state).leftovers.len(), 1);
+
+    symlink("../share/zip/tools/other/run", bin.join("other")).unwrap();
+    state.programs = find(none);
+    assert_eq!(home.skip_reason(&state), SkipReason::InUse);
+    fs::remove_file(bin.join("other")).unwrap();
+
+    state.programs = find(tool.parent().unwrap());
+    assert_eq!(home.skip_reason(&state), SkipReason::InUse);
+
+    let menu = home.0.join(".local/share/applications");
+    fs::create_dir_all(&menu).unwrap();
+    let entry = format!("[Desktop Entry]\nExec=env A=1 \"{}\" %U\n", tool.display());
+    fs::write(menu.join("a.desktop"), entry).unwrap();
+    state.programs = find(none);
+    assert_eq!(home.skip_reason(&state), SkipReason::InUse);
+}
+
+#[test]
 fn directories_with_many_users_are_no_leftovers() {
     let home = Home::new("shared");
     for directory in [

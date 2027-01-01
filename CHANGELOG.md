@@ -15,6 +15,8 @@
 - Links the cleanup to the browser: "Look inside" for a folder, and where a folder in the
   browser came from.
 - Opens the window maximised on small screens.
+- Draws the graph of the cleanup with drops, too, and gives all tabs the same columns and
+  text sizes.
 - The history can be read while something is being moved, and one unfinished action that
   cannot be settled does not stop the others.
 - Suggests fewer wrong leftovers: finds AppImages whose name starts with the vendor and in

@@ -22,6 +22,7 @@ use crate::changes::{Change, Changes};
 use crate::directory::{identify, open_below, open_home, rename};
 use crate::failure::Failure;
 use crate::journal::{Action, ActionKind, ActionState, Journal};
+use crate::place::is_plain;
 use crate::protected::{Target, check_path};
 
 const STATE: [&str; 3] = [".local", "state", "bayterek"];
@@ -395,6 +396,10 @@ impl Trash {
         record: &Record<'_>,
         identify: Identify,
     ) -> Result<bool, Failure> {
+        // The name comes from the journal, which can be damaged.
+        if !is_plain(name) {
+            return Ok(false);
+        }
         match identify(&self.files, name) {
             Ok(identity) => Ok(identity.inode == record.inode && self.describes(name, record)?),
             Err(Errno::NOENT | Errno::NOTDIR) => Ok(false),
@@ -404,6 +409,9 @@ impl Trash {
 
     /// Whether the trash has exactly this record for `name`.
     fn describes(&self, name: &OsStr, record: &Record<'_>) -> Result<bool, Failure> {
+        if !is_plain(name) {
+            return Ok(false);
+        }
         let file = match rustix::fs::openat(
             &self.info,
             info_name(name),

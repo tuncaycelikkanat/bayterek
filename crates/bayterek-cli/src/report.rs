@@ -222,7 +222,7 @@ pub fn history(actions: &[Action], changes: &[Change]) -> String {
             text,
             "{}  {}  {kind}  {}\n    {state}",
             action.id,
-            action.time,
+            escape(&action.time),
             printable(action.path.as_os_str())
         );
     }
@@ -254,7 +254,7 @@ pub fn history(actions: &[Action], changes: &[Change]) -> String {
         let _ = writeln!(
             text,
             "{}  {undo}{kind}  {}{to}\n    {}",
-            change.time,
+            escape(&change.time),
             printable(change.path.as_os_str()),
             state(&change.state, change.undone, "undone")
         );
@@ -332,11 +332,19 @@ fn is_invisible(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'
+            | '\u{34f}'
             | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{180b}'..='\u{180f}'
             | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
+            | '\u{3164}'
             | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e0fff}'
     )
 }
 
@@ -376,5 +384,6 @@ mod tests {
     fn escapes_only_misleading_characters() {
         assert_eq!(escape("çöp\u{1b}[2J\n"), "çöp\\u{1b}[2J\\n");
         assert_eq!(escape("a\u{202e}b 日本 é"), "a\\u{202e}b 日本 é");
+        assert_eq!(escape("a\u{3164}\u{e0061}"), "a\\u{3164}\\u{e0061}");
     }
 }

@@ -83,12 +83,6 @@ pub(crate) struct Place {
 
 impl Place {
     pub(crate) fn new(folder: &[OsString], name: &OsStr) -> Result<Self, PathError> {
-        let is_plain = |name: &OsStr| {
-            let mut components = Path::new(name).components();
-            // Also refuses names like "a/" and "a/.".
-            matches!(components.next(), Some(Component::Normal(only)) if only == name)
-                && components.next().is_none()
-        };
         if !is_plain(name) || !folder.iter().all(|name| is_plain(name)) {
             return Err(PathError::NotAllowed);
         }
@@ -121,6 +115,14 @@ impl Place {
             && folder.starts_with(&self.folder)
             && folder[self.folder.len()] == self.name
     }
+}
+
+/// Whether this is one name and not a path that leads somewhere else.
+pub(crate) fn is_plain(name: &OsStr) -> bool {
+    let mut components = Path::new(name).components();
+    // Also refuses names like "a/" and "a/.".
+    matches!(components.next(), Some(Component::Normal(only)) if only == name)
+        && components.next().is_none()
 }
 
 /// Checks a name that the user typed.

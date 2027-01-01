@@ -37,13 +37,25 @@ const keptFull = new Map<string, HTMLCanvasElement | null>();
 let last: Promise<unknown> = Promise.resolve();
 
 /** Reads the number of pixels from the start of the file. Null if unknown. */
-function pixelsOf(bytes: ArrayBuffer): number | null {
+export function pixelsOf(bytes: ArrayBuffer): number | null {
   const data = new DataView(bytes);
   const has = (at: number, text: string) => [...text].every((letter, index) => data.getUint8(at + index) === letter.charCodeAt(0));
   const uint24 = (at: number) => data.getUint16(at, true) + data.getUint8(at + 2) * 65536;
   try {
-    if (has(1, "PNG")) return data.getUint32(16) * data.getUint32(20);
-    if (has(0, "GIF8")) return data.getUint16(6, true) * data.getUint16(8, true);
+    if (has(1, "PNG") && has(12, "IHDR")) return data.getUint32(16) * data.getUint32(20);
+    if (has(0, "GIF8")) {
+      const tableSize = (flags: number) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
+      let at = 13 + tableSize(data.getUint8(10));
+      // Extensions come first. Each has blocks, and an empty one is the last.
+      while (data.getUint8(at) === 0x21) {
+        for (at += 2; data.getUint8(at) !== 0; ) at += 1 + data.getUint8(at);
+        at += 1;
+      }
+      if (data.getUint8(at) !== 0x2c) return null;
+      // WebKit takes the size of the first picture if that is larger.
+      const side = (screen: number, picture: number) => Math.max(data.getUint16(screen, true), data.getUint16(at + picture, true));
+      return side(6, 5) * side(8, 7);
+    }
     if (has(0, "BM")) return Math.abs(data.getInt32(18, true) * data.getInt32(22, true));
     if (has(0, "RIFF") && has(8, "WEBP")) {
       if (has(12, "VP8X")) return (uint24(24) + 1) * (uint24(27) + 1);
@@ -51,12 +63,15 @@ function pixelsOf(bytes: ArrayBuffer): number | null {
         const size = data.getUint32(21, true);
         return ((size & 0x3fff) + 1) * (((size >> 14) & 0x3fff) + 1);
       }
+      if (!has(12, "VP8 ")) return null;
       return (data.getUint16(26, true) & 0x3fff) * (data.getUint16(28, true) & 0x3fff);
     }
     if (data.getUint16(0) !== 0xffd8) return null;
     for (let at = 2; data.getUint8(at) === 0xff; at += 2 + data.getUint16(at + 2)) {
       while (data.getUint8(at + 1) === 0xff) at += 1;
       const marker = data.getUint8(at + 1);
+      // These have no length, so what follows would be read in the wrong way.
+      if (marker <= 0x01 || (marker >= 0xd0 && marker <= 0xd9)) return null;
       // The start of a frame, but not a table with a number between them.
       if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
         return data.getUint16(at + 5) * data.getUint16(at + 7);

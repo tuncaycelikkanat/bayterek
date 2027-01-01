@@ -201,9 +201,12 @@ impl Browser {
         let (mut folder, entry) = self.optional_entry(listing, item)?;
         folder.extend(entry.map(|entry| entry.name));
         let path = App::from_env()?.path_of(&folder);
+        // A terminal would run what comes before a line break.
         path.into_os_string()
             .into_string()
-            .map_err(|_| ErrorView::new("not-text"))
+            .ok()
+            .filter(|path| !path.contains(char::is_control))
+            .ok_or_else(|| ErrorView::new("not-text"))
     }
 
     /// The bytes of a picture that is small enough to show.
@@ -685,6 +688,7 @@ mod tests {
             let executable = fs::Permissions::from_mode(0o755);
             fs::set_permissions(home.join("d.txt"), executable).unwrap();
             symlink("a file.txt", home.join("e.txt")).unwrap();
+            fs::write(home.join("f\nrm x\n"), "text").unwrap();
         });
     }
 
@@ -860,8 +864,19 @@ mod tests {
             browser.path(view.listing, item("a file.txt")).unwrap(),
             path
         );
+        let odd = browser.path(view.listing, item("f\nrm x\n"));
+        assert_eq!(odd.unwrap_err().code, "not-text");
         let bytes = browser.picture(view.listing, item("a file.txt").unwrap());
         assert_eq!(bytes.unwrap(), b"text");
+
+        // Only the permissions change, so it is still the listed file.
+        let set_mode = |mode| {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(home.join("a file.txt"), mode).unwrap();
+        };
+        set_mode(0o755);
+        assert_eq!(open("a file.txt"), Err("program"));
+        set_mode(0o644);
 
         fs::remove_file(home.join("a file.txt")).unwrap();
         fs::write(home.join("a file.txt"), "another").unwrap();

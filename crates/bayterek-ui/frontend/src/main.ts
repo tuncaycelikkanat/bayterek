@@ -660,7 +660,7 @@ ui.tabs.history.onclick = () => {
   state.history = null;
   state.historyFailed = false;
   state.historyRows = HISTORY_PAGE;
-  ui.views.history.scrollTop = 0;
+  ui.views.history.scrollTop = historyTop = 0;
   render();
   showHistory();
 };

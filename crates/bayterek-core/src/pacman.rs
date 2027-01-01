@@ -224,6 +224,17 @@ impl<'a> Rules<'a> {
         Some(self.check(&entry.path(), name, &base, packages, kind))
     }
 
+    /// Whether a package like `zip-tools` is installed for `zip`. It may use
+    /// the same directory.
+    fn has_related(&self, base: &str) -> bool {
+        self.state.installed.iter().any(|package| {
+            let package = package.to_lowercase();
+            package
+                .strip_prefix(base)
+                .is_some_and(|rest| rest.starts_with('-'))
+        })
+    }
+
     fn check(
         &self,
         path: &Path,
@@ -234,6 +245,9 @@ impl<'a> Rules<'a> {
     ) -> Result<Leftover, SkipReason> {
         if self.present.contains(base) {
             return Err(SkipReason::VariantInstalled);
+        }
+        if self.has_related(base) {
+            return Err(SkipReason::RelatedInstalled);
         }
         if self.state.programs.contains(base) {
             return Err(SkipReason::ProgramExists);

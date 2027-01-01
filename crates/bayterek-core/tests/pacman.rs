@@ -150,6 +150,19 @@ fn installed_variant_or_replacement_blocks() {
 }
 
 #[test]
+fn related_package_blocks() {
+    let home = Home::new("related");
+    home.write(".config/Spotify/a");
+    let mut state = home.state(&["spotify"]);
+    for other in ["spotifyd", "my-spotify-launcher", "libspotify"] {
+        state.installed.insert(other.to_owned());
+    }
+    assert_eq!(home.scan(&state).leftovers.len(), 1);
+    state.installed.insert("spotify-launcher".to_owned());
+    assert_eq!(home.skip_reason(&state), SkipReason::RelatedInstalled);
+}
+
+#[test]
 fn program_outside_pacman_blocks() {
     let home = Home::new("program");
     home.write(".config/zip/a");

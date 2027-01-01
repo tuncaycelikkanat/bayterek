@@ -104,6 +104,9 @@ pub enum SkipReason {
     NoEvidence,
     /// Another variant of the removed package, or a replacement, is installed.
     VariantInstalled,
+    /// An installed package has the name with an addition, such as
+    /// `spotify-launcher` for `spotify`.
+    RelatedInstalled,
     /// A program outside of pacman may use the directory.
     ProgramExists,
     /// A command or a menu entry leads into the directory.

@@ -82,8 +82,16 @@ interface Node {
   picture: number;
   /** Factor for the size, near the pointer for example. It eases to `scaleFor`. */
   scale: number;
+  /** How visible it is next to the others. It eases to `presenceFor`. */
+  presence: number;
+  /** How strong its strand is, from 0 to 1. It eases to `glowFor`. */
+  glow: number;
+  /** The drop that its strand comes from. */
+  root: Node | null;
   /** Whether the last picture had its name. */
   named: boolean;
+  /** How visible its name is. */
+  nameAlpha: number;
 }
 
 interface Shown extends Drop {
@@ -129,6 +137,8 @@ const LIVELY_TIME = 7;
 const CALM_TIME = 2.5;
 const STIFFNESS = 70;
 const DAMPING = 11.5;
+/** The camera speeds up and slows down softly. */
+const CAMERA_PACE = 12.5;
 
 interface Colors {
   drops: Record<EntryKind, Color>;
@@ -226,6 +236,7 @@ export class Droplets {
   private readonly places = new Map<HTMLCanvasElement, number>();
   private view: View = { target: [0, 0, 0], yaw: 0, pitch: PITCH, distance: 1500 };
   private goal: View = { ...this.view };
+  private viewSpeed: { target: Vector; distance: number } = { target: [0, 0, 0], distance: 0 };
   private readonly still = matchMedia("(prefers-reduced-motion: reduce)");
   private lively = 0;
   /** How far the drops float now. It follows `life`, so waking up does not move them at once. */
@@ -422,7 +433,9 @@ export class Droplets {
     this.sunk = { node, home, into };
     node.goal = [...into.goal];
     into.ripple = 1;
-    into.wobble = Math.max(into.wobble, 0.1);
+    into.wobble = Math.max(into.wobble, 0.08);
+    // It swells for a moment, like after a gulp.
+    into.growSpeed += 3.2;
     this.actions.put(node.index, into.index);
   }
 
@@ -532,29 +545,36 @@ export class Droplets {
     const target = this.view.target.map((value, axis) => value + shift[axis]!) as Vector;
 
     const kept = new Set<Node>();
+    // What the old strands hang on now.
+    let heir = oldCenter ?? null;
     for (const node of nodes) {
       const same = node === center && source ? source : old.get(node.key);
       if (same) {
         // The same drop goes on, with a new size and place.
         kept.add(same);
-        const { position, speed, wobble, ripple, phase } = same;
+        if (same === oldCenter) heir = node;
+        const { position, speed, wobble, ripple, phase, presence, glow } = same;
+        const nameAlpha = node.center === same.center ? same.nameAlpha : 0;
         const picture = same.version === node.version ? same.picture : 0;
         const grown = (same.grown * same.radius) / node.radius;
-        Object.assign(node, { position, speed, wobble, ripple, phase, picture, grown, delay: 0 });
+        Object.assign(node, { position, speed, wobble, ripple, phase, presence, glow, nameAlpha, picture, grown, delay: 0 });
       } else if (outOf) {
         // The folder above appears around the drop that it contains.
         node.position = node.goal.map((value) => value * 0.8) as Vector;
       }
     }
+    for (const node of nodes) node.root = node === center ? (heir === oldCenter ? heir : null) : center;
     for (const node of this.nodes) {
       if (kept.has(node)) continue;
+      if (node.growGoal > 0) node.root = node.center ? null : heir;
       node.growGoal = 0;
       node.delay = 0;
-      // Contents flow back into their folder. Everything else stays and fades.
-      node.goal = outOf ? [...shift] : node === sunk?.node ? [...sunk.into.goal] : [...node.position];
+      // Contents flow back into their folder. The camera dives past what is next to an opened one.
+      const apart = typeof way === "object" && "into" in way ? 1.45 : 1;
+      node.goal = outOf ? [...shift] : node === sunk?.node ? [...sunk.into.goal] : (node.position.map((value) => value * apart) as Vector);
     }
     this.nodes = [...this.nodes.filter((node) => !kept.has(node)), ...nodes];
-    if (way !== "refresh") center.wobble = Math.max(center.wobble, 0.09);
+    if (way !== "refresh") center.wobble = Math.max(center.wobble, 0.06);
 
     this.view = { ...this.view, target };
     if (way === "refresh") this.goal = { ...this.goal, ...(this.zoomed ? {} : this.lookAt(nodes)) };
@@ -586,7 +606,11 @@ export class Droplets {
       phase: noise(key) * 2 * Math.PI,
       picture: 0,
       scale: 1,
+      presence: 1,
+      glow: 0,
+      root: null,
       named: false,
+      nameAlpha: 0,
     };
   }
 
@@ -628,9 +652,14 @@ export class Droplets {
       node.speed = [0, 0, 0];
       node.grown = 1;
       node.scale = this.scaleFor(node);
+      node.presence = this.presenceFor(node);
+      node.glow = this.glowFor(node);
+      node.nameAlpha = 1;
+      if (node.center) node.root = null;
       node.growSpeed = node.delay = node.wobble = node.ripple = 0;
     }
     this.view = { ...this.goal };
+    this.viewSpeed = { target: [0, 0, 0], distance: 0 };
   }
 
   private press(node: Node | null, mode: SelectMode): void {
@@ -797,6 +826,10 @@ export class Droplets {
       node.wobble *= Math.exp(-elapsed * 1.5);
       node.ripple *= Math.exp(-elapsed * 1.7);
       node.scale = mix(node.scale, this.scaleFor(node), 1 - Math.exp(-elapsed / 0.07));
+      node.presence = mix(node.presence, this.presenceFor(node), 1 - Math.exp(-elapsed / 0.09));
+      node.glow = mix(node.glow, this.glowFor(node), 1 - Math.exp(-elapsed / 0.09));
+      node.nameAlpha = mix(node.nameAlpha, Number(node.named), 1 - Math.exp(-elapsed / 0.08));
+      if (node.root && node.root.growGoal === 0 && node.root.grown <= 0.02) node.root = null;
       if (node.delay > 0) {
         node.delay -= elapsed;
         continue;
@@ -818,12 +851,19 @@ export class Droplets {
     this.sway = mix(this.sway, this.pointerInside || this.drag ? 0 : this.life, 1 - Math.exp(-elapsed / 0.6));
     const part = 1 - Math.exp(-elapsed / 0.16);
     const { view, goal } = this;
-    this.view = {
-      target: view.target.map((value, axis) => mix(value, goal.target[axis]!, part)) as Vector,
-      yaw: mix(view.yaw, goal.yaw, part),
-      pitch: mix(view.pitch, goal.pitch, part),
-      distance: mix(view.distance, goal.distance, part),
-    };
+    const { viewSpeed } = this;
+    const pull = (from: number, to: number, speed: number) => speed + ((to - from) * CAMERA_PACE - 2 * speed) * CAMERA_PACE * time;
+    const target = [...view.target] as Vector;
+    let { distance } = view;
+    for (let step = 0; step < steps; step += 1) {
+      for (const axis of [0, 1, 2] as const) {
+        viewSpeed.target[axis] = pull(target[axis], goal.target[axis], viewSpeed.target[axis]);
+        target[axis] += viewSpeed.target[axis] * time;
+      }
+      viewSpeed.distance = pull(distance, goal.distance, viewSpeed.distance);
+      distance += viewSpeed.distance * time;
+    }
+    this.view = { target, yaw: mix(view.yaw, goal.yaw, part), pitch: mix(view.pitch, goal.pitch, part), distance };
   }
 
   private project(node: Node, width: number, height: number): Shown | null {
@@ -842,9 +882,9 @@ export class Droplets {
     const depth = away + distance;
     if (depth < NEAR_PLANE) return null;
     const scale = height / depth;
-    const matches = !this.found || node.center || (node.index !== null && this.found.has(node.index));
-    // What cannot take the dragged drop steps back.
-    const waits = this.carried !== null && this.drag?.moved && node !== this.carried.node && node.kind !== "folder";
+    const [right, rise] = turn(node.speed, yaw, pitch);
+    const fast = node === this.carried?.node ? 0 : Math.hypot(right, rise);
+    const longer = Math.min(0.13, fast / 5000) / Math.max(fast, 1);
     const far = clamp((depth - this.goal.distance) / 900, 0, 1);
     return {
       node,
@@ -853,18 +893,34 @@ export class Droplets {
       y: height / 2 - RAISED - up * scale,
       radius: Math.max(0.01, node.radius * node.grown * node.scale * scale),
       color: this.colors.drops[node.kind],
-      alpha: mix(1, 0.72, far) * (node.hidden ? 0.5 : 1) * (matches ? 1 : 0.16) * (waits ? 0.4 : 1) * clamp(node.grown * 1.6, 0, 1) * clamp((depth - NEAR_PLANE) / 150, 0, 1),
+      alpha: mix(1, 0.72, far) * (node.hidden ? 0.5 : 1) * node.presence * clamp(node.growGoal > 0 ? node.grown * 1.6 : node.grown * 1.3 - 0.1, 0, 1) * clamp((depth - NEAR_PLANE) / 150, 0, 1),
       wobble: node.wobble + 0.016 * breath,
       phase: node.phase,
       ripple: node.ripple,
       blur: far * 0.35,
       picture: node.picture,
+      pull: [0, 0],
+      stretch: [right * longer, -rise * longer],
     };
+  }
+
+  private presenceFor(node: Node): number {
+    const matches = !this.found || node.center || (node.index !== null && this.found.has(node.index));
+    // What cannot take the dragged drop steps back.
+    const waits = this.carried !== null && this.drag?.moved && node !== this.carried.node && node.kind !== "folder";
+    return (matches ? 1 : 0.16) * (waits ? 0.4 : 1);
+  }
+
+  private glowFor(node: Node): number {
+    if (node === this.hovered || node === this.carried?.node) return 1;
+    // Many strong strands would hide the center.
+    return this.isChosen(node) ? (this.chosen.size > MANY_CHOSEN ? 0.5 : 1) : 0;
   }
 
   private scaleFor(node: Node): number {
     // The target must stay visible below the dragged drop.
     if (node === this.carried?.node) return this.hovered ? 0.55 : 1.05;
+    if (node === this.sunk?.node) return 0.3;
     if (node === this.hovered) return this.carried ? 1.28 : 1.1;
     return this.isChosen(node) ? 1.1 : 1;
   }
@@ -877,22 +933,28 @@ export class Droplets {
     const { canvas, context, water, colors } = this;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
+    // The dragged drop is above all others, and a sunk one shows through its folder.
+    const layer = ({ node }: Shown) => (node === this.carried?.node ? 1 : node === this.sunk?.node ? -1 : 0);
     this.shown = this.nodes
       .flatMap((node) => this.project(node, width, height) ?? [])
-      .sort((a, b) => Number(a.node === this.carried?.node) - Number(b.node === this.carried?.node) || b.depth - a.depth);
-    const center = this.shown.find(({ node }) => node.center && node.growGoal > 0);
+      .sort((a, b) => layer(a) - layer(b) || b.depth - a.depth);
     const strands: Strand[] = [];
+    const places = new Map(this.shown.map((item) => [item.node, item]));
+    const quiet = this.shown.length > MANY_STRANDS ? 0.4 : 0.62;
     for (const to of this.shown) {
-      if (!center || to === center || to.node.growGoal === 0) continue;
-      const strong = to.node === this.hovered || to.node === this.carried?.node || this.isChosen(to.node);
-      const alpha = strong ? 1 : this.shown.length > MANY_STRANDS ? 0.4 : 0.62;
-      // Many strong strands would hide the center.
-      strands.push({ from: center, to, alpha: to.alpha * alpha, quiet: !strong || (this.chosen.size > MANY_CHOSEN && this.isChosen(to.node)) });
+      const from = to.node.root && places.get(to.node.root);
+      if (!from) continue;
+      const [x, y] = [from.x - to.x, from.y - to.y];
+      const distance = Math.max(1, Math.hypot(x, y));
+      // A long strand pulls less.
+      const pull = to.node.center ? 0 : 0.27 * clamp(1.15 - (distance - from.radius) / (to.radius * 16), 0.5, 1) * clamp((distance - from.radius) / to.radius, 0, 1);
+      to.pull = [(x / distance) * pull, (y / distance) * pull];
+      strands.push({ from, to, alpha: to.alpha * from.alpha * mix(quiet, 1, to.node.glow), quiet: 1 - to.node.glow });
     }
     // Water pulls the dragged drop into the folder below it.
     const carried = this.shown.find(({ node }) => node === this.carried?.node);
     const into = carried && this.shown.find(({ node }) => node === this.hovered);
-    if (carried && into) strands.push({ from: carried, to: into, alpha: 1, quiet: false });
+    if (carried && into) strands.push({ from: carried, to: into, alpha: 1, quiet: 0 });
     water?.draw(this.time % (20 * Math.PI), colors.backdrop, strands, this.shown);
 
     const ratio = Math.min(devicePixelRatio, 2);
@@ -984,7 +1046,9 @@ export class Droplets {
     };
     // While somebody searches, other names would only distract.
     const isFound = (node: Node) => !this.found || node.center || this.found.has(node.index ?? -1);
-    const named = ({ node, radius }: Shown) => node.growGoal > 0 && radius > 5 && (node.center || node.index !== null) && isFound(node) && (height >= LOW || rank({ node, radius } as Shown) >= 1e5);
+    // Names of drops on their way would only flicker.
+    const isThere = ({ position, goal }: Node) => Math.hypot(goal[0] - position[0], goal[1] - position[1]) < 24;
+    const named = ({ node, radius }: Shown) => node.growGoal > 0 && (node.center || node === this.carried?.node || (node !== this.sunk?.node && isThere(node))) && radius > 5 && (node.center || node.index !== null) && isFound(node) && (height >= LOW || rank({ node, radius } as Shown) >= 1e5);
     const items = this.shown.filter(named).sort((a, b) => rank(b) - rank(a));
     const taken: [number, number, number, number][] = [];
     const center = this.shown.find(({ node }) => node.center && node.growGoal > 0);
@@ -1022,7 +1086,7 @@ export class Droplets {
       node.named = true;
       const note = node.center && node === center?.node ? (this.scene?.note ?? "") : "";
       taken.push([x - half, y, x + half, y + size + (note ? 18 : 2)]);
-      context.globalAlpha = strong ? 1 : clamp(item.alpha + 0.2, 0, 0.95) * clamp(node.grown, 0, 1);
+      context.globalAlpha = (strong ? 1 : clamp(item.alpha + 0.2, 0, 0.95)) * clamp(node.grown, 0, 1) * (this.still.matches ? 1 : node.nameAlpha);
       // A plate in the color of the background keeps names readable.
       const chosen = this.isChosen(node) && (this.chosen.size <= MANY_CHOSEN || node.index === this.selected);
       if (chosen) {
@@ -1040,7 +1104,7 @@ export class Droplets {
       context.fillText(label, x, y);
       if (!note) continue;
       context.font = "500 12px system-ui, sans-serif";
-      context.globalAlpha = 0.75 * clamp(node.grown, 0, 1);
+      context.globalAlpha = 0.75 * clamp(node.grown, 0, 1) * (this.still.matches ? 1 : node.nameAlpha);
       context.strokeText(note, x, y + size + 4);
       context.fillText(note, x, y + size + 4);
     }

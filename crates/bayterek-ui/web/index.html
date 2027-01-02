@@ -7,12 +7,14 @@
     <script type="module" src="js/main.js"></script>
   </head>
   <body>
+    <div id="pool"></div>
     <aside id="rail">
       <h1><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.500c3.800 4.600 6.500 8 6.500 11.700a6.500 6.500 0 0 1-13 0C5.500 10.500 8.200 7.100 12 2.500z" /></svg><span>Bayterek</span></h1>
       <nav id="tabs">
         <button id="tab-files" type="button"></button>
         <button id="tab-folders" type="button"></button>
         <button id="tab-history" type="button"></button>
+        <button id="settings-menu" type="button" aria-haspopup="menu"></button>
       </nav>
       <h2 id="places-title"></h2>
       <nav id="files-places"></nav>
@@ -38,6 +40,8 @@
     <p id="message" role="status" tabindex="-1"></p>
     <main id="folders">
       <form id="filters" class="bar" role="search">
+        <button id="clean-up" type="button"></button>
+        <b id="clean-title"></b>
         <label class="find"><span id="search-label" class="spoken"></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.500 10.500a6 6 0 1 1-12 0 6 6 0 1 1 12 0M15 15l5 5" /></svg><input id="search" type="search" autocomplete="off" spellcheck="false" /></label>
         <label><span id="status-label"></span> <select id="status"></select></label>
         <label><span id="place-label"></span> <select id="place"></select></label>
@@ -91,6 +95,7 @@
       </div>
     </main>
     <main id="history" tabindex="0" aria-labelledby="tab-history" hidden></main>
+    <div id="looks" role="group"></div>
     <dialog id="ask" aria-labelledby="ask-title"></dialog>
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>

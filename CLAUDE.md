@@ -130,10 +130,10 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 
 Aşama 7-10'da eklenir. Temizlik ve gezgin ayrı görünümlerdir; ikisi de aynı düzeni kullanır.
 
-- Düzen: solda tam boy kenar çubuğu (görünümler ve kısa yollar), üstte araç çubuğu, sütun başlıklı liste, ortada damlalar, sağda özellikler. Açık ve Koyu temada bölümler ince çizgiyle ayrılır, kart görünümü kullanılmaz; diğer temalarda bölümler cam gibi suyun üzerinde durur. Dar pencerede kenar çubuğu yalnızca simge gösterir.
+- Düzen: solda tam boy kenar çubuğu (görünümler ve kısa yollar), üstte araç çubuğu, sütun başlıklı liste, ortada damlalar, sağda özellikler. Açık ve Koyu temada bölümler ince çizgiyle ayrılır, kart görünümü kullanılmaz; dar pencerede kenar çubuğu yalnızca simge gösterir.
 - Açık ve Koyu temanın görünümü "Canlı renk"tir: dolgun damlalar, köşelerden yayılan dört renkli arka plan.
-- Dört tema daha vardır: Yörünge (halkalar; seçilen damla öne gelir), Sıvı krom (açık renkli), Plazma (klasör solda, içindekiler sütunlarda) ve Damlanın içi (açık klasör, içindekileri saran büyük damladır; dışına çift tıklamak üst klasöre çıkar). Proje sahibi bunları sonra düzeltecek, birleştirecek veya eleyecek.
-- Yerleşimler `looks.ts`, bu dört temanın suyu `fluid.ts`, Canlı renk'in suyu `water.ts` içindedir. Sistem birini çizemezse Canlı renk'in çizimine dönülür. Bütün temalarda davranış aynıdır.
+- Dört tema daha vardır: Yörünge (halkalar; seçilen damla öne gelir), Sıvı krom (açık renkli), Plazma (klasör solda, içindekiler sütunlarda) ve Damlanın içi (açık klasör, içindekileri saran büyük damladır). Görünümleri proje sahibinin onayladığı demoyla birebir aynıdır: su bütün pencereyi kaplar; simge çubuğu, yol, liste, kısa özellikler ve tema düğmeleri cam gibi üzerinde durur. Sıralama, gizli dosyalar ve dosya işlemleri sağ tık menüsündedir; damlalarda resim değil simge bulunur; 1-4 tuşları temayı değiştirir. Proje sahibi bunları sonra düzeltecek, birleştirecek veya eleyecek.
+- Bu dört temada yerleşim `looks.ts`, hareket `pool.ts`, suyun çizimi `shader.ts` içindedir; Canlı renk'in suyu `water.ts` içindedir. Sistem bu temaları çizemezse Açık veya Koyu temaya dönülür. Dosya işlemlerinin kuralları bütün temalarda aynıdır.
 - Liste, sütun başlığına tıklanarak sıralanır. Sağ bölüm araç çubuğundan kapatılabilir.
 - Kısa yolun simgesi klasörün adına değil, `user-dirs.dirs` içindeki türüne bakar.
 - Yalnızca ev dizini gezilir. Diskler, USB ve ev dizini dışı sonraya kalır.
@@ -150,7 +150,7 @@ Aşama 7-10'da eklenir. Temizlik ve gezgin ayrı görünümlerdir; ikisi de ayn�
 - Pencere öndeyken klasörün değişme zamanına birkaç saniyede bir bakılır; değiştiyse yeniden okunur.
 - Özelliklerde, taranan klasörlerin kaynağı "Nereden geldi?" başlığıyla gösterilir. Gezginde kalıntı rozeti veya çöp önerisi yoktur; yalnızca Temizlik sekmesine bağlantı verilir.
 - Ortadaki damla bulunulan klasördür, çevresindekiler içindekilerdir. Damlanın boyutu dosyada boyutu, klasörde öğe sayısını; rengi dosya türünü gösterir. Gizli dosyalar daha saydamdır.
-- Graph adların okunacağı kadar, en çok 150 öğe gösterir; kalanı "+N" damlasında toplanır. Listede her zaman hepsi bulunur.
+- Graph adların okunacağı kadar, en çok 150 öğe (dört yeni temada 30) gösterir; kalanı "+N" damlasında toplanır. Listede her zaman hepsi bulunur.
 - Çizim WebGL2 ile kütüphanesiz yapılır. WebGL2 yoksa düz canvas'a dönülür.
 - Hareket kendiliğinden durur, böylece boştayken işlemci kullanılmaz. Hareketi azaltma ayarına uyulur.
 - Dosya işlemleri için ayrı koruma kuralları ve testler yazılır; temizlik için olan çöp kuralları gevşetilmez. Var olan dosyanın üzerine yazılmaz, kalıcı silme yoktur.

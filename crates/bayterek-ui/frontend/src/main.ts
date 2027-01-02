@@ -3,8 +3,10 @@ import { diagram } from "./diagram.js";
 import { type Child, announce, byId, el, visible } from "./dom.js";
 import { Files } from "./files.js";
 import { Graph, type Kind } from "./graph.js";
-import { sign } from "./kinds.js";
-import { THEMES, type Theme, isTheme } from "./looks.js";
+import { type PlainKind, plainIcon, sign } from "./kinds.js";
+import { THEMES, type Theme, floating, isTheme } from "./looks.js";
+import { showMenu } from "./menu.js";
+import { Pool, type PoolScene, View } from "./pool.js";
 import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
 
 const ui = {
@@ -48,6 +50,8 @@ const state = {
   historyRows: HISTORY_PAGE,
   /** Rebuilt on every render, so that it follows the language. */
   message: null as { error: boolean; text: () => string } | null,
+  /** The other folders are below the leftovers. In some looks they wait for a click. */
+  othersShown: false,
 };
 
 function failureText(error: unknown): string {
@@ -102,6 +106,11 @@ async function loadScan(): Promise<void> {
 }
 
 const scan = () => run("scan.running", loadScan);
+
+function startScan(): Promise<void> {
+  state.tab = "folders";
+  return scan();
+}
 
 /** Moves files, then scans again. Shows the result of both if both matter. */
 async function change(busy: Key, move: () => Promise<unknown>, success: () => string): Promise<void> {
@@ -197,6 +206,18 @@ function renderList(scan: api.Scan): Child[] {
   ] as const) {
     if (group.length === 0) continue;
     items.push(el("h3", "", t(key, { count: group.length })));
+    if (key === "list.others" && floating() && !isFiltered()) {
+      const button = el("button", "more", t(key, { count: group.length }));
+      button.type = "button";
+      button.setAttribute("aria-expanded", String(state.othersShown));
+      button.onclick = () => {
+        state.othersShown = !state.othersShown;
+        render();
+        ui.list.querySelector<HTMLElement>(".more")?.focus();
+      };
+      items.push(button);
+      if (!state.othersShown && !group.some(({ index }) => index === state.selected)) continue;
+    }
     items.push(...group.map(({ folder, index }) => renderItem(scan, folder, index)));
   }
   return items;
@@ -240,8 +261,9 @@ function renderItem(scan: api.Scan, folder: api.Folder, index: number): HTMLElem
   const button = el(
     "button",
     leftover ? "item leftover" : "item",
+    ...(floating() ? [plainIcon(leftover ? contentOf(leftover) : "folder", 16)] : []),
     el("span", "name", visible(folder.name)),
-    el("span", "", leftover ? formatSize(leftover.bytes) : ""),
+    el("span", "bytes", leftover ? formatSize(leftover.bytes) : ""),
     el("span", "note", `${note}${tCode("status", statusOf(folder))} · ${visible(folder.place)}`),
   );
   button.type = "button";
@@ -286,7 +308,55 @@ function summary(scan: api.Scan): Child[] {
   ];
 }
 
+/** The most precious of its contents. */
+const contentOf = (leftover: api.Leftover): PlainKind =>
+  leftover.userData.files > 0 || leftover.incomplete ? "user" : leftover.config.files > 0 ? "gear" : "cache";
+
+const contentKeys = { user: "kind.userData", gear: "kind.config", cache: "kind.cache" } as const;
+
+/** The details in the looks from the future. */
+function renderShort(scan: api.Scan): Child[] {
+  const folder = state.selected === null ? undefined : scan.folders[state.selected];
+  const leftover = folder?.leftover == null ? undefined : scan.leftovers[folder.leftover];
+  if (!folder) {
+    const again = el("button", "primary", t("scan"));
+    again.type = "button";
+    again.disabled = state.busy !== null;
+    again.onclick = () => void startScan();
+    return [
+      el("h2", "", t("tab.folders")),
+      el("p", "path", t("clean.unchosen")),
+      definitions([
+        ["clean.type", t("clean.kind")],
+        ["detail.size", formatSize(scan.leftovers.reduce((sum, { bytes }) => sum + bytes, 0))],
+        ["files.within", t("clean.count", { count: scan.leftovers.length })],
+      ]),
+      again,
+    ];
+  }
+  const title = el("h2", "", visible(folder.name));
+  title.tabIndex = -1;
+  const head = [title, el("p", "path", visible(folder.path))];
+  if (!leftover) return [...head, ...folderDetail(folder), lookInside(scan, state.selected ?? 0)];
+  const size = formatSize(leftover.bytes);
+  const button = trashButton(scan.scan, folder.leftover!, leftover);
+  const content = contentOf(leftover);
+  return [
+    ...head,
+    definitions([
+      ["clean.type", t(contentKeys[content as keyof typeof contentKeys])],
+      ["detail.size", leftover.incomplete ? t("detail.size.incomplete", { size }) : size],
+      ["detail.confidence", t(`confidence.${leftover.confidence}`)],
+      ["clean.source", tCode("evidence", leftover.evidence, { package: leftover.package ?? "" })],
+    ]),
+    ...warnings(leftover).map(({ textContent }) => el("div", "warn", textContent ?? "")),
+    ...(leftover.blocked ? [el("div", "warn", failureText(leftover.blocked))] : []),
+    button,
+  ];
+}
+
 function renderDetail(scan: api.Scan): Child[] {
+  if (floating()) return renderShort(scan);
   const folder = state.selected === null ? undefined : scan.folders[state.selected];
   if (!folder) return scan.folders.length > 0 ? summary(scan) : [];
   const title = el("h2", "", visible(folder.name));
@@ -362,11 +432,16 @@ function folderDetail(folder: api.Folder): Child[] {
   ];
 }
 
-function leftoverDetail(number: number, item: number, leftover: api.Leftover): Child[] {
+function trashButton(number: number, item: number, leftover: api.Leftover): HTMLElement {
   const button = el("button", "primary", t("trash"));
   button.type = "button";
   button.disabled = state.busy !== null || leftover.blocked !== null;
   button.onclick = () => askToTrash(number, item, leftover);
+  return button;
+}
+
+function leftoverDetail(number: number, item: number, leftover: api.Leftover): Child[] {
+  const button = trashButton(number, item, leftover);
   return [
     facts(leftover),
     ...warnings(leftover),
@@ -522,17 +597,23 @@ function explain(names: string[]): Child[] {
 function lookInside(scan: api.Scan, index: number): HTMLElement {
   const button = el("button", "", t("files.look"));
   button.type = "button";
-  button.onclick = () => {
-    state.tab = "files";
-    state.message = null;
-    render();
-    files.openScanned(scan.scan, index);
-    byId("files-list").focus();
-  };
+  button.onclick = () => openInside(scan, index);
   return el("p", "look", button);
 }
 
+function openInside(scan: api.Scan, index: number): void {
+  state.tab = "files";
+  state.message = null;
+  render();
+  files.openScanned(scan.scan, index);
+  byId("files-list").focus();
+}
+
+/** The water of the looks from the future. All views share it. */
+const pool = Pool.create(byId("pool"), () => applyTheme(THEMES[storedTheme()].dark ? "dark" : "light"));
+
 const files = new Files({
+  pool,
   failureText,
   explain,
   show: () => {
@@ -547,6 +628,94 @@ const files = new Files({
   },
 });
 const graph = new Graph(ui.graph, select);
+/** The leftovers as drops. */
+const cleanup =
+  pool &&
+  new View(pool, {
+    select,
+    open: (index) => {
+      if (state.scan) openInside(state.scan, index);
+    },
+    up: () => openHome(),
+    menu: (index) => select(index),
+    showRest: () => enterList(items()[0]),
+    canTake: () => false,
+    put: () => {},
+    carry: () => {},
+    drop: () => {},
+    resized: () => renderPool(state.scan, true),
+  });
+let pooled = "";
+
+/** Shows the leftovers in the looks from the future. */
+function renderPool(scan: api.Scan | null, isNew = false): void {
+  pool?.setFront(state.tab === "files" ? files.view : state.tab === "folders" ? cleanup : null);
+  if (!cleanup || !pool || !floating()) return;
+  cleanup.canvas.setAttribute("aria-label", t(state.tab === "files" ? "files.label" : "graph.label"));
+  // While it scans again, the old drops stay.
+  if (scan || !state.busy) {
+    const all = (scan?.folders ?? []).flatMap((folder, index) => (folder.leftover === null ? [] : [{ folder, index, leftover: scan!.leftovers[folder.leftover]! }]));
+    const rest = all.length > pool.capacity() ? all.length - pool.capacity() + 1 : 0;
+    const shown = all.slice(0, all.length - rest);
+    const scene: PoolScene = {
+      key: "cleanup",
+      label: t("tab.folders"),
+      note: t("clean.count", { count: all.length }),
+      items: shown.map(({ folder, index, leftover }) => ({
+        index,
+        key: `${folder.place}/${folder.name}`,
+        label: visible(folder.name),
+        kind: contentOf(leftover),
+        radius: 20 + Math.min(18, Math.log2(1 + leftover.bytes / 1e6) * 1.55),
+        note: formatSize(leftover.bytes),
+        hidden: false,
+        locked: true,
+        version: "",
+      })),
+    };
+    if (rest > 0) scene.items.push({ index: null, key: "/", label: `+${rest}`, kind: "other", radius: 30, note: "", hidden: false, locked: true, version: "" });
+    const now = JSON.stringify(scene);
+    if (isNew || now !== pooled) cleanup.show(scene, "refresh");
+    pooled = now;
+  }
+  cleanup.select(new Set(state.selected === null ? [] : [state.selected]), state.selected);
+  const found = scan?.folders.flatMap((folder, index) => (matches(folder) ? [index] : []));
+  cleanup.highlight(found && isFiltered() ? new Set(found) : null);
+}
+
+/** The four looks at the bottom, and what the looks do not show in the side bar. */
+function renderLooks(): void {
+  const names = (Object.keys(THEMES) as Theme[]).filter((name) => THEMES[name].look !== "flow");
+  byId("looks").setAttribute("aria-label", t("theme"));
+  byId("looks").replaceChildren(
+    ...names.map((name, at) => {
+      const button = el("button", "", `${at + 1} ${t(`theme.${name}`)}`);
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(THEMES[name].look === floating()));
+      button.onclick = () => chooseTheme(name);
+      return button;
+    }),
+  );
+  const more = byId("settings-menu");
+  more.title = t("settings");
+  more.setAttribute("aria-label", t("settings"));
+  more.onclick = () => {
+    const { right, top } = more.getBoundingClientRect();
+    showMenu(right + 10, top, [
+      ...(["light", "dark"] as const).map((name) => ({ label: `${t("theme")}: ${t(`theme.${name}`)}`, run: () => chooseTheme(name) })),
+      null,
+      ...(["tr", "en"] as const).map((name) => ({ label: name === "tr" ? "Türkçe" : "English", run: () => chooseLanguage(name) })),
+    ]);
+  };
+  const up = byId("clean-up");
+  up.title = t("files.home");
+  up.setAttribute("aria-label", t("files.home"));
+  byId("clean-title").textContent = t("tab.folders");
+}
+
+function openHome(): void {
+  byId("files-places").querySelector("button")?.click();
+}
 /** What the details were made from. Screen readers would read new ones again. */
 let drawnDetail: unknown[] = [];
 /** How far the history was scrolled when it was last shown. */
@@ -589,12 +758,36 @@ const THEME_KEY = "theme";
 
 /** The page is light unless the user chose another theme. */
 function applyTheme(theme: Theme): void {
-  const { dark, look } = THEMES[theme];
+  const { dark } = THEMES[theme];
+  const look = pool ? THEMES[theme].look : "flow";
+  const isOther = floating() !== null || look !== "flow";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   document.documentElement.dataset.look = look;
   ui.theme.value = theme;
+  // Its files may not be there yet, so it must come first.
+  pool?.setLook(floating());
   graph.updateColors();
   files.updateColors();
+  drawnDetail = [];
+  pooled = "";
+  if (isOther) render();
+}
+
+const storedTheme = (): Theme => {
+  const name = localStorage.getItem(THEME_KEY);
+  return isTheme(name) ? name : "light";
+};
+
+function chooseTheme(theme: Theme): void {
+  const focused = document.activeElement?.parentElement?.id === "looks";
+  localStorage.setItem(THEME_KEY, theme);
+  applyTheme(theme);
+  if (focused) byId("looks").querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+}
+
+function chooseLanguage(name: string): void {
+  setLanguage(name);
+  render();
 }
 
 function render(): void {
@@ -623,7 +816,7 @@ function render(): void {
 
   const { scan } = state;
   byId("search-label").textContent = t("search");
-  ui.search.placeholder = t("search.hint");
+  ui.search.placeholder = t(floating() ? "search.short" : "search.hint");
   byId("status-label").textContent = t("filter.status");
   byId("place-label").textContent = t("filter.place");
   if (scan) {
@@ -639,9 +832,11 @@ function render(): void {
     drawnDetail = detail;
     ui.detail.replaceChildren(...(scan ? renderDetail(scan) : []));
   }
+  renderLooks();
   announce(ui.found, scan && isFiltered() ? t("files.found", { count: reachable.length }) : "");
   renderGraph(scan);
   files.render();
+  renderPool(scan);
   const { history } = ui.views;
   // The rows are gone while they load again, and the place should stay.
   if (history.querySelector("table")) historyTop = history.scrollTop;
@@ -649,10 +844,8 @@ function render(): void {
   if (history.querySelector("table")) history.scrollTop = historyTop;
 }
 
-ui.scan.onclick = () => {
-  state.tab = "folders";
-  void scan();
-};
+ui.scan.onclick = () => void startScan();
+byId("clean-up").onclick = openHome;
 ui.tabs.folders.onclick = () => {
   state.tab = "folders";
   render();
@@ -673,15 +866,8 @@ ui.tabs.history.onclick = () => {
   render();
   showHistory();
 };
-ui.language.onchange = () => {
-  setLanguage(ui.language.value);
-  render();
-};
-ui.theme.onchange = () => {
-  const theme: Theme = isTheme(ui.theme.value) ? ui.theme.value : "light";
-  localStorage.setItem(THEME_KEY, theme);
-  applyTheme(theme);
-};
+ui.language.onchange = () => chooseLanguage(ui.language.value);
+ui.theme.onchange = () => chooseTheme(isTheme(ui.theme.value) ? ui.theme.value : "light");
 ui.graphAll.onclick = () => {
   select(null);
   // The button is hidden now.
@@ -706,6 +892,12 @@ ui.list.onkeydown = (event) => {
   else enterList(all[next]);
 };
 document.onkeydown = (event) => {
+  const isWriting = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
+  const number = /^[1-4]$/.test(event.key) && !event.ctrlKey && !event.altKey && !event.metaKey;
+  if (number && floating() && !isWriting && !document.querySelector("dialog[open], .menu")) {
+    byId("looks").querySelectorAll("button")[Number(event.key) - 1]?.click();
+    return;
+  }
   if (state.tab === "files") {
     if (files.key(event)) event.preventDefault();
     return;
@@ -738,7 +930,8 @@ ui.confirmNo.onclick = () => ui.confirm.close();
 for (const [tab, name] of [["files", "files"], ["folders", "clean"], ["history", "history"]] as const) {
   ui.tabs[tab].append(sign(name), el("span"));
 }
+byId("settings-menu").append(sign("settings"));
+byId("clean-up").append(sign("up"));
 files.loadPlaces();
-const storedTheme = localStorage.getItem(THEME_KEY);
-applyTheme(isTheme(storedTheme) ? storedTheme : "light");
+applyTheme(storedTheme());
 void scan();

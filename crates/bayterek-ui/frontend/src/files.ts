@@ -5,7 +5,7 @@
 import * as api from "./api.js";
 import { ask, isAsking } from "./ask.js";
 import { type Child, announce, byId, el, visible } from "./dom.js";
-import { type DropItem, Droplets, type Way } from "./droplets.js";
+import { type Actions, type DropItem, Droplets, type Way } from "./droplets.js";
 import { type Change, Details, canOpen } from "./details.js";
 import { Folder, type Item, SORTS, keyOf } from "./folder.js";
 import { MAX_COUNT, itemsText, shortDate, sizeText, whatText } from "./format.js";
@@ -13,8 +13,10 @@ import { formatSize, language, t } from "./i18n.js";
 import { Preview } from "./preview.js";
 import { KINDS, icon, sign } from "./kinds.js";
 import { List, type SelectMode } from "./list.js";
+import { type Floating, floating } from "./looks.js";
 import { type MenuItem, closeMenu, isMenuOpen, showMenu } from "./menu.js";
 import { hasPicture, loadPicture } from "./pictures.js";
+import { type Pool, type Surface, View } from "./pool.js";
 
 const SLOW = 400;
 const WATCH = 3000;
@@ -29,6 +31,14 @@ export interface FilesOptions {
   explain(folder: string[]): Child[];
   /** Files changed, so other views are out of date. */
   changed(): void;
+  /** The water of the looks from the future. Null if the system cannot draw it. */
+  pool: Pool | null;
+}
+
+/** Pixels in the looks from the future. */
+function radiusOf({ entry }: Item): number {
+  if (entry.kind === "folder") return 24 + Math.min(entry.size ?? 0, 20) * 0.75;
+  return 20 + Math.min(18, Math.log2(1 + (entry.size ?? 0) / 1e6) * 1.55);
 }
 
 /** The icons of the places that have their own. */
@@ -102,7 +112,10 @@ export class Files {
   /** The newest request goes to another folder. */
   private traveling = false;
   private started = false;
-  private readonly droplets: Droplets;
+  private readonly flow: Droplets;
+  /** The same for the looks from the future. */
+  readonly view: View | null;
+  private look: Floating | null = null;
   private readonly list: List;
   private readonly preview: Preview;
   private readonly details: Details;
@@ -147,7 +160,7 @@ export class Files {
       if (index === null || !this.folder.chosen.has(index)) this.select(index);
       this.showMenu(x, y);
     };
-    this.droplets = new Droplets(byId<HTMLCanvasElement>("files-water"), ui.canvas, {
+    const actions: Actions = {
       select,
       open,
       up: () => this.up(),
@@ -161,7 +174,9 @@ export class Files {
         // Another number of drops may fit now.
         if (this.listing && this.folder.dropCount(this.droplets.capacity()) !== this.withDrop.size) this.drawDrops("refresh");
       },
-    });
+    };
+    this.flow = new Droplets(byId<HTMLCanvasElement>("files-water"), ui.canvas, actions);
+    this.view = options.pool && new View(options.pool, actions);
     this.list = new List(ui.list, {
       select,
       open,
@@ -246,12 +261,7 @@ export class Files {
       const button = el("button", "", el("span"));
       button.type = "button";
       button.dataset.sort = name;
-      button.onclick = () => {
-        // The largest and the newest are what people look for.
-        const down = folder.sort === name ? !folder.down : name === "size" || name === "modified";
-        folder.sort = name;
-        this.setDirection(down);
-      };
+      button.onclick = () => this.sortBy(name);
       ui.order.append(button);
     }
     ui.stop.onclick = () => void api.stopCopy();
@@ -292,6 +302,8 @@ export class Files {
     const button = (position: number | null, folder: string[], name: string, picture: SVGElement, open: () => Promise<api.Listing>) => {
       const item = el("button", "", picture, el("span", "", name));
       item.type = "button";
+      // In some looks, only the icon is visible.
+      item.title = name;
       item.dataset.place = keyOf(folder);
       if (position !== null) item.dataset.position = String(position);
       item.onclick = () => {
@@ -329,8 +341,25 @@ export class Files {
     if (this.listing && this.waiting === null && !this.changing && !this.traveling && !isAsking()) this.load(() => api.refresh(), "refresh");
   }
 
+  /** The theme of the page has changed. */
   updateColors(): void {
     this.droplets.updateColors();
+    const look = floating();
+    const isOther = (look === null) !== (this.look === null);
+    this.look = look;
+    if (!isOther) return;
+    // The other kind of picture knows nothing about this folder yet.
+    this.list.resize();
+    this.drawDrops("jump");
+    this.render();
+  }
+
+  private get droplets(): Surface {
+    return (this.look && this.view) || this.flow;
+  }
+
+  private get canvas(): HTMLCanvasElement {
+    return (this.look && this.view?.canvas) || this.ui.canvas;
   }
 
   /** Handles a key of the whole page. Returns whether it did something. */
@@ -388,7 +417,7 @@ export class Files {
       else if (this.folder.selected === null && this.taken) this.setTaken(null);
       else this.select(null);
       if (writes) this.ui.list.focus();
-    } else if (event.key === " " && (event.target === ui.list || event.target === ui.canvas)) {
+    } else if (event.key === " " && (event.target === ui.list || event.target === this.canvas)) {
       if (!once) return true;
       if (this.preview.isOpen) this.closePreview();
       else if (this.folder.onlyItem()) this.showPreview();
@@ -512,9 +541,9 @@ export class Files {
   /** The folder at this place of the window that can take a dragged entry. */
   private targetAt(index: number, x: number, y: number): { element: HTMLElement | null; target: api.Target; name: string } | null {
     const element = document.elementFromPoint(x, y);
-    if (element !== this.ui.canvas) this.droplets.aim(null);
+    if (element !== this.canvas) this.droplets.aim(null);
     const button = element?.closest<HTMLElement>("#files [data-index], #files-places button, #files-path button");
-    const row = element === this.ui.canvas ? this.droplets.aim({ clientX: x, clientY: y }) : button?.dataset.index;
+    const row = element === this.canvas ? this.droplets.aim({ clientX: x, clientY: y }) : button?.dataset.index;
     if (row !== undefined && row !== null) {
       const item = this.folder.item(Number(row));
       if (!item || !this.folder.canTake(index, item)) return null;
@@ -953,7 +982,26 @@ export class Files {
   private showMenu(x: number, y: number): void {
     if (!this.listing) return;
     const actions = this.actionsFor();
-    showMenu(x, y, [...actions, ...(actions.length > 0 ? [null] : []), ...this.changesFor()]);
+    showMenu(x, y, [...actions, ...(actions.length > 0 ? [null] : []), ...this.changesFor(), ...this.viewItems()]);
+  }
+
+  /** What has a button of its own in the first look. */
+  private viewItems(): (MenuItem | null)[] {
+    const { folder } = this;
+    if (!this.look || folder.chosen.size > 0) return [];
+    const sorts = (["name", "kind", "size", "modified"] as const).map((name) => {
+      const mark = folder.sort === name ? (folder.down ? " ↓" : " ↑") : "";
+      return { label: t("files.sortBy", { name: t(`files.sort.${name}`) }) + mark, run: () => this.sortBy(name) };
+    });
+    return [null, ...sorts, null, { label: `${folder.hiddenShown ? "✓ " : ""}${t("files.hidden.short")}`, key: "Ctrl+H", run: () => this.ui.hidden.click() }];
+  }
+
+  private sortBy(name: (typeof SORTS)[number]): void {
+    const { folder } = this;
+    // The largest and the newest are what people look for.
+    const down = folder.sort === name ? !folder.down : name === "size" || name === "modified";
+    folder.sort = name;
+    this.setDirection(down);
   }
 
   private touch(index: number | null): void {
@@ -1180,17 +1228,19 @@ export class Files {
       label: visible(item.entry.name),
       kind: item.kind,
       size: sizeOf(item),
+      radius: radiusOf(item),
+      note: sizeText(item.entry),
       hidden: item.hidden,
       locked: item.entry.locked,
       version: `${item.entry.kind}/${item.entry.modified}/${item.entry.size}`,
     }));
     // No file name can contain a slash.
-    if (rest > 0) drops.push({ index: null, key: "/", label: `+${rest}`, kind: "other", size: 1, hidden: false, locked: true, version: "" });
+    if (rest > 0) drops.push({ index: null, key: "/", label: `+${rest}`, kind: "other", size: 1, radius: 30, note: "", hidden: false, locked: true, version: "" });
     const { folder } = listing;
     const count = items.length + rest;
     const note = count > 0 ? itemsText(count) : t(this.folder.items.length > 0 ? "files.onlyHidden" : "files.empty");
     this.sceneLanguage = language();
-    this.droplets.show({ key: keyOf(folder), label: visible(folder.at(-1) ?? t("files.home")), note, items: drops }, way);
+    this.droplets.show({ key: keyOf(folder), label: visible(folder.at(-1) ?? t(this.look ? "home.short" : "files.home")), note, items: drops }, way);
     this.droplets.select(this.folder.chosen, this.folder.selected);
     this.highlight();
     this.loadPictures();
@@ -1258,7 +1308,7 @@ export class Files {
     const { ui } = this;
     if (this.listing && this.sceneLanguage !== language()) this.drawDrops("refresh");
     this.renderSteps();
-    ui.search.placeholder = t("files.search");
+    ui.search.placeholder = t(this.look ? "search.short" : "files.search");
     ui.search.setAttribute("aria-label", t("files.search"));
     ui.hidden.title = t("files.hidden");
     ui.hidden.setAttribute("aria-label", t("files.hidden"));
@@ -1282,7 +1332,7 @@ export class Files {
     }
     ui.stop.textContent = t("files.copy.stop");
     ui.list.setAttribute("aria-label", t("files.list"));
-    ui.canvas.setAttribute("aria-label", t("files.label"));
+    for (const canvas of [ui.canvas, this.view?.canvas]) canvas?.setAttribute("aria-label", t("files.label"));
     this.renderPath();
     this.renderList();
     this.details.render();
@@ -1293,7 +1343,7 @@ export class Files {
     const { path } = this.ui;
     const focused = path.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.depth : undefined;
     path.setAttribute("aria-label", t("files.path"));
-    const names = [t("files.home"), ...(this.listing?.folder.map(visible) ?? [])];
+    const names = [t(this.look ? "home.short" : "files.home"), ...(this.listing?.folder.map(visible) ?? [])];
     const buttons = names.map((name, depth) => {
       const button = el("button", "", name);
       button.type = "button";
@@ -1354,6 +1404,9 @@ export class Files {
       if (this.refused && !this.waiting && !this.working) this.addToNote(t("files.showOutside"), () => this.showOutside());
     }
     if (hadFocus && !note.contains(document.activeElement)) (note.querySelector("button") ?? this.ui.list).focus();
+    // Some looks show the note only while it has something to say.
+    note.classList.toggle("news", this.waiting !== null || this.working || this.news !== null || this.error !== null);
+    note.classList.toggle("busy", this.waiting !== null || this.working);
     note.classList.toggle("error", (this.error !== null && !this.working) || this.waiting === "very-slow");
     const present = new Set(this.folder.items.filter((item) => this.folder.isShown(item)).map((item) => item.kind));
     legend.replaceChildren(...KINDS.filter((kind) => present.has(kind)).map((kind) => el("li", kind, t(`files.kind.${kind}`))));

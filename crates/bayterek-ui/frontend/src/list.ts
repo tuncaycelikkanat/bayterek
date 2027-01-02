@@ -1,6 +1,7 @@
 // A list that can have many thousands of rows. Only the visible ones exist.
 
 import { el } from "./dom.js";
+import { floating } from "./looks.js";
 
 export interface Row {
   /** Position in the listing. */
@@ -33,7 +34,7 @@ export interface ListActions {
 }
 
 /** 34 pixels, or more with larger text. The rows have the same height in `style.css`. */
-const ROW_HEIGHT = Math.round((parseFloat(getComputedStyle(document.documentElement).fontSize) * 34) / 15);
+const heightOfRow = () => (floating() ? 33 : Math.round((parseFloat(getComputedStyle(document.documentElement).fontSize) * 34) / 15));
 const EXTRA_ROWS = 6;
 const DOUBLE_CLICK = 450;
 /** A drag this near to the top or bottom scrolls. */
@@ -41,6 +42,7 @@ const EDGE = 30;
 
 export class List {
   private rows: Row[] = [];
+  private rowHeight = heightOfRow();
   private chosen: ReadonlySet<number> = new Set();
   private selected: number | null = null;
   private clicked: { index: number; time: number } | null = null;
@@ -122,7 +124,14 @@ export class List {
     this.endDrag(null);
     this.rows = rows;
     this.clicked = null;
-    this.space.style.height = `${rows.length * ROW_HEIGHT}px`;
+    this.space.style.height = `${rows.length * this.rowHeight}px`;
+    this.render();
+  }
+
+  /** Call this after the look of the page has changed. */
+  resize(): void {
+    this.rowHeight = heightOfRow();
+    this.space.style.height = `${this.rows.length * this.rowHeight}px`;
     this.render();
   }
 
@@ -132,10 +141,10 @@ export class List {
     this.selected = selected;
     const position = reveal ? this.position() : -1;
     if (position >= 0) {
-      const top = position * ROW_HEIGHT;
+      const top = position * this.rowHeight;
       const { scrollTop, clientHeight } = this.element;
       if (top < scrollTop) this.element.scrollTop = top;
-      else if (top + ROW_HEIGHT > scrollTop + clientHeight) this.element.scrollTop = top + ROW_HEIGHT - clientHeight;
+      else if (top + this.rowHeight > scrollTop + clientHeight) this.element.scrollTop = top + this.rowHeight - clientHeight;
     }
     this.render();
   }
@@ -145,7 +154,7 @@ export class List {
     const index = this.selected !== null && this.chosen.has(this.selected) ? this.selected : [...this.chosen][0];
     const row = this.space.querySelector(`#row-${index}`) ?? this.element;
     const { left, top } = row.getBoundingClientRect();
-    return { x: left + 40, y: top + ROW_HEIGHT };
+    return { x: left + 40, y: top + this.rowHeight };
   }
 
   /** Ends a drag without a change. False if there is none. */
@@ -205,8 +214,8 @@ export class List {
 
   private render(): void {
     const { scrollTop, clientHeight } = this.element;
-    const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - EXTRA_ROWS);
-    const last = Math.min(this.rows.length, Math.ceil((scrollTop + clientHeight) / ROW_HEIGHT) + EXTRA_ROWS);
+    const first = Math.max(0, Math.floor(scrollTop / this.rowHeight) - EXTRA_ROWS);
+    const last = Math.min(this.rows.length, Math.ceil((scrollTop + clientHeight) / this.rowHeight) + EXTRA_ROWS);
     this.space.replaceChildren(
       ...this.rows.slice(first, last).map((row, offset) => {
         const position = first + offset;
@@ -218,7 +227,7 @@ export class List {
         element.setAttribute("aria-selected", String(this.chosen.has(row.index)));
         element.setAttribute("aria-setsize", String(this.rows.length));
         element.setAttribute("aria-posinset", String(position + 1));
-        element.style.top = `${position * ROW_HEIGHT}px`;
+        element.style.top = `${position * this.rowHeight}px`;
         return element;
       }),
     );
@@ -244,7 +253,7 @@ export class List {
       this.actions.open(this.selected);
       return;
     }
-    const page = Math.max(1, Math.floor(this.element.clientHeight / ROW_HEIGHT) - 1);
+    const page = Math.max(1, Math.floor(this.element.clientHeight / this.rowHeight) - 1);
     const end = this.rows.length - 1;
     const next = {
       ArrowDown: at + 1,

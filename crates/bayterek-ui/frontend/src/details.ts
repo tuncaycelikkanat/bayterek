@@ -7,6 +7,7 @@ import { type Folder, type Item, keyOf } from "./folder.js";
 import { dateText, itemsText, modeText, sizeText } from "./format.js";
 import { formatSize, language, t } from "./i18n.js";
 import { KINDS, type Sign, icon, sign } from "./kinds.js";
+import { floating } from "./looks.js";
 import type { MenuItem } from "./menu.js";
 import { hasPicture, loadPicture } from "./pictures.js";
 
@@ -75,6 +76,7 @@ export class Details {
     const listing = this.options.listing();
     if (!listing) this.element.replaceChildren();
     else if (this.folder.chosen.size > 1) this.renderMany();
+    else if (floating()) this.renderShort(listing, this.folder.lead());
     else this.renderOne(listing, this.folder.lead());
   }
 
@@ -108,6 +110,29 @@ export class Details {
         ...(items.some(({ entry }) => entry.kind === "file") ? pair(t("files.filesHere.chosen"), formatSize(bytesOf(items))) : []),
       ),
       ...(items.some(({ entry }) => entry.locked) ? [note(t(items.every(({ entry }) => entry.locked) ? "files.locked.all" : "files.locked.some"))] : []),
+    );
+  }
+
+  /** For the looks from the future. Everything else is in the menu. */
+  private renderShort(listing: api.Listing, item: Item | undefined): void {
+    const names = item ? [...listing.folder, item.entry.name] : listing.folder;
+    const kind = item?.kind ?? "folder";
+    const count = item ? item.entry.size : this.folder.items.filter((other) => this.folder.isShown(other)).length;
+    const notes = [...(kind === "mount" ? [t("error.mount")] : []), ...(kind === "link" ? [t("files.linkNote")] : [])];
+    this.replace(
+      el("h2", "", visible(names.at(-1) ?? t("home.short"))),
+      el("p", "path", ["~", ...names.map(visible)].join("/")),
+      el(
+        "dl",
+        "",
+        ...pair(t("files.sort.kind"), t(`files.kind.${kind}`)),
+        ...(kind === "folder" ? this.space(listing, item, t("detail.size")) : []),
+        ...(item && item.entry.kind === "file" ? pair(t("detail.size"), sizeText(item.entry)) : []),
+        ...(kind === "folder" ? pair(t("files.within"), count === null ? t("files.unreadable") : item ? sizeText(item.entry) : itemsText(count)) : []),
+        ...(item && item.entry.target !== null ? pair(t("files.target"), visible(item.entry.target)) : []),
+      ),
+      ...notes.map((text) => el("div", "warn", text)),
+      ...(item && canOpen(item) ? [this.opener(item)] : []),
     );
   }
 
@@ -174,11 +199,7 @@ export class Details {
   private buttons(item: Item | undefined): HTMLElement {
     const buttons: HTMLButtonElement[] = [];
     if (item && canOpen(item)) {
-      // Bayterek would refuse to start it.
-      const isProgram = item.entry.kind === "file" && ((item.entry.mode ?? 0) & 0o111) !== 0;
-      const button = el("button", "primary", t(isProgram ? "files.showOutside" : "files.open"));
-      button.onclick = () => (isProgram ? this.options.showOutside() : this.options.open(item));
-      buttons.push(button);
+      buttons.push(this.opener(item));
     }
     for (const { label, key, run, disabled, picture } of this.options.changes()) {
       if (!picture) continue;
@@ -203,19 +224,28 @@ export class Details {
     return el("div", buttons.some((button) => button.querySelector(".newFolder")) ? "buttons few" : "buttons", ...buttons);
   }
 
+  private opener(item: Item): HTMLButtonElement {
+    // Bayterek would refuse to start it.
+    const isProgram = item.entry.kind === "file" && ((item.entry.mode ?? 0) & 0o111) !== 0;
+    const button = el("button", "primary", t(isProgram ? "files.showOutside" : "files.open"));
+    button.type = "button";
+    button.onclick = () => (isProgram ? this.options.showOutside() : this.options.open(item));
+    return button;
+  }
+
   /** Adding up a folder can take long, so it only happens on request. */
-  private space(listing: api.Listing, item: Item | undefined): Child[] {
+  private space(listing: api.Listing, item: Item | undefined, title = t("files.space")): Child[] {
     // No name is empty.
     const key = item?.key ?? "";
     const size = this.sizes.get(key);
-    if (size) return pair(t("files.space"), this.spaceText(size));
+    if (size) return pair(title, floating() && !size.isIncomplete ? formatSize(size.bytes) : this.spaceText(size));
     const button = el("button", "small", t(size === null ? "files.measuring" : "files.measure"));
     button.type = "button";
     // It stays while it works, so it can keep the focus.
     button.dataset.name = "measure";
     if (size === null) button.setAttribute("aria-disabled", "true");
     else button.onclick = () => this.measure(key, this.options.listing() ?? listing, item);
-    return [el("dt", "", t("files.space")), el("dd", "", button)];
+    return [el("dt", "", title), el("dd", "", button)];
   }
 
   private spaceText(size: api.Size): string {

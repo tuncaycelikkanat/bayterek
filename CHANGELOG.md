@@ -17,6 +17,8 @@
 - Opens the window maximised on small screens.
 - Has a new look: a side bar with the views and places, one tool bar, a list with columns
   to sort by, and colorful drops. The cleanup and the history have the same shape.
+- Has four more themes, each with its own water and its own places for the drops: Orbit,
+  Liquid chrome, Plasma and Inside the drop.
 - Draws the graph of the cleanup with drops, too.
 - The history can be read while something is being moved, and one unfinished action that
   cannot be settled does not stop the others.

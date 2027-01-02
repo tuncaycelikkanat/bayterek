@@ -1,6 +1,7 @@
 // Draws drops of water with WebGL2. First the background, the shadows and the
 // strands go into a picture. Then each drop bends the picture behind it.
 
+import { Fluid, type Stage } from "./fluid.js";
 import { SMALL } from "./pictures.js";
 
 export type Color = readonly [number, number, number];
@@ -25,6 +26,8 @@ export interface Drop {
   pull: readonly [number, number];
   /** Where it flies, and how much that makes it longer. */
   stretch: readonly [number, number];
+  /** How much light it gives because it is chosen, from 0 to 1. */
+  glow: number;
 }
 
 /** The strand of water between two drops. */
@@ -49,6 +52,7 @@ export const MAX_PICTURES = CELLS * CELLS - 1;
 const HEADER = `#version 300 es
 precision highp float;
 uniform vec2 u_size;
+uniform vec2 u_origin;
 uniform float u_ratio;
 uniform float u_time;
 uniform float u_dark;
@@ -56,7 +60,7 @@ uniform float u_dark;
 
 /** Turns CSS pixels into clip space. */
 const PLACE = `
-vec4 place(vec2 point) { return vec4(point.x / u_size.x * 2.0 - 1.0, 1.0 - point.y / u_size.y * 2.0, 0.0, 1.0); }
+vec4 place(vec2 point) { point += u_origin; return vec4(point.x / u_size.x * 2.0 - 1.0, 1.0 - point.y / u_size.y * 2.0, 0.0, 1.0); }
 `;
 
 const FULL_VERTEX = `${HEADER}
@@ -319,6 +323,8 @@ export class Water {
   private height = 0;
   /** The gallery has new pictures, but its smaller versions do not. */
   private isGalleryNew = false;
+  /** For the other looks. Null if the system cannot draw them. */
+  private readonly fluid: Fluid | null;
 
   /** Returns null if the system cannot do it. */
   static create(canvas: HTMLCanvasElement): Water | null {
@@ -360,6 +366,7 @@ export class Water {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.activeTexture(gl.TEXTURE0);
     this.frame = gl.createFramebuffer();
+    this.fluid = Fluid.create(gl, this.corners, CELLS);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
@@ -375,35 +382,54 @@ export class Water {
     this.isGalleryNew = true;
   }
 
+  get canvas(): HTMLCanvasElement {
+    return this.gl.canvas as HTMLCanvasElement;
+  }
+
+  /** Whether the system can draw this look. */
+  supports(look: Stage["look"]): boolean {
+    return this.fluid?.prepare(look) ?? false;
+  }
+
+  drawFluid(time: number, stage: Stage, drops: Drop[]): void {
+    this.updateGallery();
+    this.fluid?.draw(time, stage, drops);
+  }
+
+  private updateGallery(): void {
+    if (!this.isGalleryNew || this.gl.isContextLost()) return;
+    const { gl } = this;
+    // Once for all pictures that came since the last frame.
+    gl.activeTexture(gl.TEXTURE1);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.activeTexture(gl.TEXTURE0);
+    this.isGalleryNew = false;
+  }
+
   /** `drops` must be sorted, the farthest first. `time` is in seconds. */
-  draw(time: number, backdrop: Backdrop, strands: Strand[], drops: Drop[]): void {
+  draw(time: number, backdrop: Backdrop, strands: Strand[], drops: Drop[], origin: readonly [number, number] = [0, 0]): void {
     const { gl } = this;
     if (gl.isContextLost()) return;
-    const canvas = gl.canvas as HTMLCanvasElement;
+    const { canvas } = this;
     const ratio = Math.min(devicePixelRatio, 2);
     const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
     const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.frame);
-    if (width !== this.width || height !== this.height) {
+    if (width !== this.width || height !== this.height || canvas.width !== width || canvas.height !== height) {
       this.width = canvas.width = width;
       this.height = canvas.height = height;
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.picture, 0);
     }
     gl.viewport(0, 0, width, height);
-    if (this.isGalleryNew) {
-      // Once for all pictures that came since the last frame.
-      gl.activeTexture(gl.TEXTURE1);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      gl.activeTexture(gl.TEXTURE0);
-      this.isGalleryNew = false;
-    }
+    this.updateGallery();
 
     const use = (batch: Batch) => {
       gl.useProgram(batch.program);
       gl.bindVertexArray(batch.array);
       const { uniforms } = batch;
       gl.uniform2f(uniforms.get("u_size") ?? null, width / ratio, height / ratio);
+      gl.uniform2f(uniforms.get("u_origin") ?? null, ...origin);
       gl.uniform1f(uniforms.get("u_ratio") ?? null, ratio);
       gl.uniform1f(uniforms.get("u_time") ?? null, time);
       gl.uniform1f(uniforms.get("u_dark") ?? null, backdrop.dark ? 1 : 0);

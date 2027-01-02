@@ -37,6 +37,25 @@ export const OUTLINES: Record<EntryKind, string> = {
   mount: "M4 6.5h16v11H4zM4 13.5h16M16.5 15.500h.010",
 };
 
+/** The icons of the looks from the future. They also tell what a leftover contains. */
+const PLAIN = {
+  ...OUTLINES,
+  folder: "M3 6h6l2 2h10v11H3z",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15.500 9h.01",
+  document: "M6 3h8l4 4v14H6zM9 12h6M9 16h6",
+  audio: "M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0M19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0",
+  video: "M4 6h16v12H4zM10 9.500v5l4.500-2.500z",
+  code: "m8 8-4 4 4 4M16 8l4 4-4 4",
+  archive: "M4 8h16v12H4zM3 4h18v4H3zM10 12h4",
+  cache: "M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5",
+  gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+  user: "M12 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7M5 20c0-4 3-6 7-6s7 2 7 6",
+  home: "M3 11 12 4l9 7v9H3z",
+  clean: "M12 3s7 8 7 12a7 7 0 0 1-14 0c0-4 7-12 7-12",
+  up: "M15 5l-7 7 7 7",
+};
+export type PlainKind = EntryKind | "cache" | "gear" | "user";
+
 /** Icons for buttons. */
 const SIGNS = {
   back: "M15 5l-7 7 7 7",
@@ -57,28 +76,40 @@ const SIGNS = {
   copy: "M10 8.500h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM5 15.500a1.500 1.500 0 0 1-1-1.400V6a2 2 0 0 1 2-2h8.100a1.500 1.500 0 0 1 1.400 1",
   discard: "M4.500 6.500h15M9.500 6.500V4h5v2.500M6.500 6.500l.8 12a2 2 0 0 0 2 1.900h5.400a2 2 0 0 0 2-1.900l.8-12M10.500 10.500v6M13.500 10.500v6",
   more: "M5.500 12h.010M12 12h.010M18.500 12h.010",
+  settings: PLAIN.gear,
 };
 export type Sign = keyof typeof SIGNS;
 
 export function sign(name: Sign): SVGElement {
-  return outline(SIGNS[name]);
+  return outline(SIGNS[name], name in PLAIN ? PLAIN[name as keyof typeof PLAIN] : null);
 }
 
 /** The same icon for the page. */
 export function icon(kind: EntryKind): SVGElement {
-  const svg = outline(OUTLINES[kind]);
+  const svg = outline(OUTLINES[kind], PLAIN[kind]);
   svg.classList.add(kind);
   return svg;
 }
 
-function outline(way: string): SVGElement {
+/** Only for the looks from the future. */
+export function plainIcon(kind: PlainKind, size: number): SVGElement {
+  const svg = outline(PLAIN[kind]);
+  svg.style.width = svg.style.height = `${size}px`;
+  return svg;
+}
+
+/** With `plain`, the style sheet shows one of both. */
+function outline(way: string, plain: string | null = null): SVGElement {
   const space = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(space, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
   svg.classList.add("icon");
-  const path = document.createElementNS(space, "path");
-  path.setAttribute("d", way);
-  svg.append(path);
+  for (const [d, name] of plain ? [[way, "usual"], [plain, "plain"]] as const : [[way, ""]] as const) {
+    const path = document.createElementNS(space, "path");
+    path.setAttribute("d", d);
+    if (name) path.classList.add(name);
+    svg.append(path);
+  }
   return svg;
 }

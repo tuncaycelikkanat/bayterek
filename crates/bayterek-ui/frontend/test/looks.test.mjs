@@ -3,60 +3,62 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import "./setup.mjs";
 
-const { THEMES, columnSeat, freeSeats, insideSeat, isLook, isTheme, orbitSeat, orbits, shellRadius, spinTo } = await import("../../web/js/looks.js");
+const { THEMES, arrange, boxOf, isTheme, shellOf, turnTo } = await import("../../web/js/looks.js");
+const { FRAGMENT, MAX_DROPS } = await import("../../web/js/shader.js");
 
-const near = (a, b, error = 1e-6) => assert.ok(Math.abs(a - b) < error, `${a} is not ${b}`);
-const closest = (points) => {
-  let least = Infinity;
-  points.forEach((a, i) => points.slice(0, i).forEach((b) => (least = Math.min(least, Math.hypot(a[0] - b[0], a[1] - b[1])))));
-  return least;
-};
-const seats = (total) => Array.from({ length: total }, (_, seat) => seat);
+const seat = (r0 = 28) => ({ r0, tx: 0, ty: 0, tr: 0, z: 0, an: 0, ring: null });
+const LOOKS = ["orbit", "chrome", "plasma", "inside"];
+const WINDOWS = [[800, 600], [1280, 800], [1920, 1080], [2560, 1400]];
 
-test("every orbit seat is used once, and no two are close", () => {
-  for (const stretch of [0.8, 1, 1.3]) {
-    for (const total of [1, 2, 9, 11, 27, 60, 150]) {
-      const all = orbits(total, stretch);
-      assert.equal(all.reduce((sum, { count }) => sum + count, 0), total);
-      if (total > 1) assert.ok(closest(seats(total).map((seat) => orbitSeat(seat, all, 0.7))) > 75, `${total} drops`);
-    }
-  }
-  assert.deepEqual(orbits(0, 1), []);
-});
+function arranged(look, count, size, spin = 0) {
+  const box = boxOf(...size);
+  const core = seat(62);
+  const seats = Array.from({ length: count }, (_, i) => seat(20 + (i % 5) * 4));
+  arrange(look, core, seats, box, spin);
+  return { box, core, seats };
+}
 
-test("a chosen drop comes to the front by the shorter way", () => {
-  const all = orbits(40, 1.2);
-  for (const spin of [0, 2, -9]) {
-    for (const seat of seats(40)) {
-      const goal = spinTo(seat, all, spin);
-      assert.ok(Math.abs(goal - spin) <= Math.PI + 1e-9);
-      const [x, y] = orbitSeat(seat, all, goal);
-      near(x, 0);
-      assert.ok(y < 0);
+test("every drop gets a place in the window", () => {
+  for (const look of LOOKS) {
+    for (const size of WINDOWS) {
+      for (const count of [0, 1, 7, 8, 15, 30]) {
+        const { core, seats } = arranged(look, count, size);
+        for (const { tx, ty, tr } of [core, ...seats]) {
+          assert.ok([tx, ty, tr].every(Number.isFinite), `${look} ${size} ${count}`);
+          assert.ok(tx > 0 && tx < size[0] && ty > 0 && ty < size[1], `${look} ${size} ${count}: ${tx} ${ty}`);
+        }
+      }
     }
   }
 });
 
-test("columns keep the drops apart and away from the folder", () => {
-  for (const aspect of [0.6, 1, 2]) {
-    for (const total of [1, 2, 7, 22, 150]) {
-      const all = seats(total).map((seat) => columnSeat(seat, total, aspect));
-      assert.ok(all.every((point) => point.every(Number.isFinite) && point[0] > 150));
-      if (total > 1) assert.ok(closest(all) > 100);
+test("in a usual window, no drop covers another one", () => {
+  for (const look of LOOKS) {
+    for (const count of [5, 11, 19]) {
+      const { seats } = arranged(look, count, [1920, 1080]);
+      seats.forEach((a, i) => {
+        for (const b of seats.slice(0, i)) assert.ok(Math.hypot(a.tx - b.tx, a.ty - b.ty) > a.tr + b.tr, `${look} ${count}`);
+      });
     }
   }
 });
 
 test("the large drop has all others inside", () => {
-  const drops = seats(40).map((seat) => ({ goal: insideSeat(seat, `n${seat}`, 1.2), radius: 40 }));
-  const size = shellRadius(drops, 1.2);
-  for (const { goal, radius } of drops) assert.ok(Math.hypot(goal[0] / 1.2, goal[1] * 1.2) + radius < size);
-  assert.ok(shellRadius([], 1) > 100);
+  for (const size of WINDOWS) {
+    const { box, seats } = arranged("inside", 19, size);
+    for (const { tx, ty } of seats) assert.ok(Math.hypot((tx - box.x) / 1.16, ty - box.y) < shellOf(box));
+  }
 });
 
-test("new drops take the lowest free seats", () => {
-  assert.deepEqual(freeSeats(new Set([0, 2, 3]), 3), [1, 4, 5]);
-  assert.deepEqual(freeSeats(new Set(), 0), []);
+test("a chosen drop comes to the front by the shorter way", () => {
+  const { seats } = arranged("orbit", 19, [1280, 800]);
+  for (const spin of [0, 2, -9]) {
+    for (const one of seats) {
+      const goal = turnTo(one, spin);
+      assert.ok(Math.abs(goal - spin) <= Math.PI + 0.001);
+      assert.ok(Math.sin(one.an + goal) > 0.999);
+    }
+  }
 });
 
 test("the settings offer every theme", () => {
@@ -64,7 +66,11 @@ test("the settings offer every theme", () => {
   const options = page.match(/<select id="theme">[^]*?<\/select>/)[0].matchAll(/value="(\w+)"/g);
   assert.deepEqual([...options].map(([, value]) => value), Object.keys(THEMES));
   const style = readFileSync(new URL("../../web/style.css", import.meta.url), "utf8");
-  for (const { look } of Object.values(THEMES)) assert.ok(look === "flow" || style.includes(`:root[data-look="${look}"]`));
+  for (const look of LOOKS) assert.ok(style.includes(`:root[data-look="${look}"]`));
   assert.ok(isTheme("orbit") && !isTheme("toString") && !isTheme(null));
-  assert.ok(isLook("inside") && !isLook(undefined));
+});
+
+test("the shader has space for two full folders", () => {
+  assert.ok(FRAGMENT.includes(`const int M=${MAX_DROPS};`));
+  assert.ok(MAX_DROPS >= 2 * 31);
 });

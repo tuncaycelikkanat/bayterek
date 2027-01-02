@@ -11,7 +11,9 @@ use bayterek_core::{Entry, EntryKind, names_below};
 
 use serde::Deserialize;
 
-use crate::view::{ChangedView, ChangesView, ErrorView, FailedView, ListingView, SizeView, text};
+use crate::view::{
+    ChangedView, ChangesView, ErrorView, FailedView, ListingView, PlaceView, SizeView, text,
+};
 
 const MAX_VISITS: usize = 200;
 const MAX_PICTURE: u64 = 24 * 1024 * 1024;
@@ -156,14 +158,17 @@ impl Browser {
 
     /// The folders for downloads, pictures and so on, as names below the home
     /// directory.
-    pub fn places(&self) -> Result<Vec<Vec<String>>, ErrorView> {
+    pub fn places(&self) -> Result<Vec<PlaceView>, ErrorView> {
         let places = App::from_env()?.places();
-        let names = places
+        let views = places
             .iter()
-            .map(|place| place.iter().map(|name| text(name)).collect());
-        let names = names.collect();
-        self.lock().places = places;
-        Ok(names)
+            .map(|place| PlaceView {
+                kind: place.kind.clone(),
+                folder: place.folder.iter().map(|name| text(name)).collect(),
+            })
+            .collect();
+        self.lock().places = places.into_iter().map(|place| place.folder).collect();
+        Ok(views)
     }
 
     /// Opens the folder with this position in [`Self::places`].

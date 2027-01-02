@@ -82,6 +82,15 @@ pub struct ProblemView {
     detail: String,
 }
 
+/// A shortcut of the file browser.
+#[derive(Debug, Serialize)]
+pub struct PlaceView {
+    /// What it is for, like `DOWNLOAD`.
+    pub kind: String,
+    /// The names that lead to it from the home directory.
+    pub folder: Vec<String>,
+}
+
 /// One folder of the file browser.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

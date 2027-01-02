@@ -23,11 +23,23 @@ const VERY_SLOW = 8000;
 
 export interface FilesOptions {
   failureText(error: unknown): string;
+  /** Shows the file browser instead of another view. */
+  show(): void;
   /** Tells where a folder comes from, for the names that lead to it. */
   explain(folder: string[]): Child[];
   /** Files changed, so other views are out of date. */
   changed(): void;
 }
+
+/** The icons of the places that have their own. */
+const PLACES: Partial<Record<string, () => SVGElement>> = {
+  DESKTOP: () => sign("desktop"),
+  DOWNLOAD: () => sign("downloads"),
+  DOCUMENTS: () => icon("document"),
+  PICTURES: () => icon("image"),
+  MUSIC: () => icon("audio"),
+  VIDEOS: () => icon("video"),
+};
 
 /** Entries that wait to be moved or copied. */
 interface Taken {
@@ -86,7 +98,7 @@ export class Files {
   private waiting: "slow" | "very-slow" | null = null;
   private request = 0;
   /** Names of the folders for downloads, pictures and so on. */
-  private places: string[][] = [];
+  private places: readonly api.Place[] = [];
   /** The newest request goes to another folder. */
   private traveling = false;
   private started = false;
@@ -113,8 +125,9 @@ export class Files {
     search: byId<HTMLInputElement>("files-search"),
     hidden: byId<HTMLButtonElement>("files-hidden"),
     places: byId("files-places"),
-    sort: byId<HTMLSelectElement>("files-sort"),
-    direction: byId<HTMLButtonElement>("files-direction"),
+    create: byId<HTMLButtonElement>("files-new"),
+    info: byId<HTMLButtonElement>("files-info"),
+    order: byId("files-order"),
     list: byId("files-list"),
     empty: byId("files-empty"),
     canvas: byId<HTMLCanvasElement>("files-canvas"),
@@ -196,7 +209,7 @@ export class Files {
     folder.hiddenShown = localStorage.getItem("files.hidden") === "true";
 
     // Only names that are cut need a tooltip.
-    byId("files-side").onpointerover = (event) => {
+    byId("files-side").onpointerover = ui.places.onpointerover = (event) => {
       const text = event.target instanceof Element ? event.target.closest(".row, button")?.querySelector<HTMLElement>("span") : null;
       if (text && !this.ghost) text.title = text.scrollWidth > text.clientWidth ? (text.textContent ?? "") : "";
     };
@@ -224,13 +237,30 @@ export class Files {
       this.drawDrops("refresh");
       this.render();
     };
-    ui.sort.onchange = () => {
-      folder.sort = SORTS.find((name) => name === ui.sort.value) ?? "name";
-      // The largest and the newest are what people look for.
-      this.setDirection(folder.sort === "size" || folder.sort === "modified");
-    };
+    ui.create.append(sign("newFolder"));
+    ui.create.onclick = () => void this.askForFolder();
+    ui.info.append(sign("info"));
+    ui.info.onclick = () => this.showDetails(ui.info.getAttribute("aria-pressed") !== "true");
+    this.showDetails(localStorage.getItem("files.info") !== "false");
+    for (const name of ["kind", "name", "size", "modified"] as const) {
+      const button = el("button", "", el("span"));
+      button.type = "button";
+      button.dataset.sort = name;
+      button.onclick = () => {
+        // The largest and the newest are what people look for.
+        const down = folder.sort === name ? !folder.down : name === "size" || name === "modified";
+        folder.sort = name;
+        this.setDirection(down);
+      };
+      ui.order.append(button);
+    }
     ui.stop.onclick = () => void api.stopCopy();
-    ui.direction.onclick = () => this.setDirection(!folder.down);
+  }
+
+  private showDetails(shown: boolean): void {
+    localStorage.setItem("files.info", String(shown));
+    this.ui.info.setAttribute("aria-pressed", String(shown));
+    byId("files-detail").hidden = !shown;
   }
 
   /** Opens the home directory the first time, and looks for changes later. */
@@ -238,21 +268,19 @@ export class Files {
     if (!this.started) {
       this.started = true;
       this.load(() => api.openParent(0), "refresh");
-      this.loadPlaces();
     } else this.refresh();
   }
 
   /** Opens a folder of the last scan. */
   openScanned(scan: number, folder: number): void {
-    if (!this.started) this.loadPlaces();
     this.started = true;
     this.load(() => api.openScanned(scan, folder), "travel");
   }
 
-  private loadPlaces(): void {
+  loadPlaces(): void {
     api.places().then(
-      (names) => {
-        this.places = names;
+      (places) => {
+        this.places = places;
         this.renderPlaces();
       },
       // The list of places is only a shortcut.
@@ -266,18 +294,24 @@ export class Files {
       item.type = "button";
       item.dataset.place = keyOf(folder);
       if (position !== null) item.dataset.position = String(position);
-      item.onclick = () => this.load(open, "travel");
+      item.onclick = () => {
+        this.started = true;
+        this.options.show();
+        this.load(open, "travel");
+      };
       return item;
     };
     const { places } = this.ui;
     // New buttons would lose the focus.
-    const state = [language(), ...this.places.map(keyOf)].join("\n");
+    const state = [language(), ...this.places.map(({ kind, folder }) => kind + keyOf(folder))].join("\n");
     if (places.dataset.state === state) return this.markPlace();
     places.dataset.state = state;
     places.setAttribute("aria-label", t("files.places"));
     places.replaceChildren(
       button(null, [], t("files.home"), sign("home"), () => api.openParent(0)),
-      ...this.places.map((names, place) => button(place, names, visible(names.at(-1) ?? ""), icon("folder"), () => api.openPlace(place))),
+      ...this.places.map(({ kind, folder }, place) =>
+        button(place, folder, visible(folder.at(-1) ?? ""), PLACES[kind]?.() ?? icon("folder"), () => api.openPlace(place)),
+      ),
     );
     this.markPlace();
   }
@@ -524,7 +558,7 @@ export class Files {
   private clearAim(): void {
     this.ghost?.remove();
     this.ghost = null;
-    for (const element of document.querySelectorAll("#files .aim")) element.classList.remove("aim");
+    for (const element of document.querySelectorAll(".aim")) element.classList.remove("aim");
   }
 
   /** The dragged entry and the other chosen ones go where the pointer is. */
@@ -1230,18 +1264,22 @@ export class Files {
     ui.hidden.setAttribute("aria-label", t("files.hidden"));
     ui.hidden.setAttribute("aria-pressed", String(this.folder.hiddenShown));
     this.renderPlaces();
-    byId("files-sort-label").textContent = t("files.sort");
-    ui.sort.replaceChildren(
-      ...SORTS.map((name) => {
-        const option = el("option", "", t(`files.sort.${name}`));
-        option.value = name;
-        return option;
-      }),
-    );
-    ui.sort.value = this.folder.sort;
-    ui.direction.textContent = this.folder.down ? "↓" : "↑";
-    ui.direction.title = t(this.folder.down ? "files.down" : "files.ascending");
-    ui.direction.setAttribute("aria-label", ui.direction.title);
+    byId("files-side").dataset.sort = this.folder.sort;
+    ui.order.setAttribute("aria-label", t("files.sort"));
+    for (const button of ui.order.querySelectorAll("button")) {
+      const name = SORTS.find((sort) => sort === button.dataset.sort)!;
+      const current = name === this.folder.sort;
+      const text = t(`files.sort.${name}`);
+      button.querySelector("span")!.textContent = name === "kind" ? "" : text;
+      button.title = t("files.sortBy", { name: text });
+      button.setAttribute("aria-label", current ? `${button.title}, ${t(this.folder.down ? "files.down" : "files.ascending")}` : button.title);
+      button.setAttribute("aria-pressed", String(current));
+      button.classList.toggle("down", current && this.folder.down);
+    }
+    for (const [button, key] of [[ui.create, "files.newFolder"], [ui.info, "files.info"]] as const) {
+      button.title = t(key);
+      button.setAttribute("aria-label", t(key));
+    }
     ui.stop.textContent = t("files.copy.stop");
     ui.list.setAttribute("aria-label", t("files.list"));
     ui.canvas.setAttribute("aria-label", t("files.label"));
@@ -1279,7 +1317,8 @@ export class Files {
           icon(item.kind),
           el("span", "name", visible(item.entry.name)),
           el("span", "spoken", t(`files.kind.${item.kind}`)),
-          this.folder.sort === "modified" ? el("span", "size", shortDate(item.entry)) : el("span", "size", sizeText(item.entry)),
+          el("span", "size", sizeText(item.entry)),
+          el("span", "date", shortDate(item.entry)),
         ],
       })),
     );

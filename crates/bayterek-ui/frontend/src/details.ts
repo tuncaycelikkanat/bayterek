@@ -98,7 +98,9 @@ export class Details {
     const items = this.folder.chosenItems();
     const counts = KINDS.map((kind) => [kind, items.filter((item) => item.kind === kind).length] as const);
     this.replace(
-      el("h2", "", t("files.chosen", { what: itemsText(items.length) })),
+      el("div", "tile many", ...[...new Set(items.map((item) => item.kind))].slice(0, 3).map((kind) => icon(kind))),
+      el("div", "head", el("h2", "", t("files.chosen", { what: itemsText(items.length) }))),
+      this.buttons(undefined),
       el(
         "dl",
         "",
@@ -106,7 +108,6 @@ export class Details {
         ...(items.some(({ entry }) => entry.kind === "file") ? pair(t("files.filesHere.chosen"), formatSize(bytesOf(items))) : []),
       ),
       ...(items.some(({ entry }) => entry.locked) ? [note(t(items.every(({ entry }) => entry.locked) ? "files.locked.all" : "files.locked.some"))] : []),
-      this.buttons(undefined),
     );
   }
 
@@ -120,17 +121,17 @@ export class Details {
     if (item?.entry.locked && kind !== "mount") notes.push(note(t("files.locked")));
     this.replace(
       this.picture(listing, item),
-      el("div", "head", icon(kind), el("h2", "", visible(names.at(-1) ?? t("files.home")))),
-      el("p", "path", ["~", ...names.map(visible)].join("/")),
+      el("div", `tile ${kind}`, icon(kind)),
+      el("div", "head", el("h2", "", visible(names.at(-1) ?? t("files.home"))), el("p", "", t(`files.kind.${kind}`))),
+      this.buttons(item),
       el(
         "dl",
         "",
-        ...pair(t("files.type"), t(`files.kind.${kind}`)),
         ...(item ? this.rowsFor(item.entry) : this.rowsForFolder()),
         ...(kind === "folder" ? this.space(listing, item) : []),
+        ...pair(t("files.path"), ["~", ...names.map(visible)].join("/")),
       ),
       ...notes,
-      this.buttons(item),
       ...(kind === "folder" && names.length > 0 ? this.options.explain(names) : []),
     );
   }
@@ -182,6 +183,7 @@ export class Details {
     for (const { label, key, run, disabled, picture } of this.options.changes()) {
       if (!picture) continue;
       const button = el("button", "tool", sign(picture), el("span", "", label));
+      button.firstElementChild!.classList.add(picture);
       button.title = key ? `${label} (${key})` : label;
       button.setAttribute("aria-label", label);
       button.disabled = disabled ?? false;
@@ -198,7 +200,7 @@ export class Details {
     };
     buttons.push(more);
     for (const button of buttons) button.type = "button";
-    return el("div", "buttons", ...buttons);
+    return el("div", buttons.some((button) => button.querySelector(".newFolder")) ? "buttons few" : "buttons", ...buttons);
   }
 
   /** Adding up a folder can take long, so it only happens on request. */

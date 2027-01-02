@@ -36,6 +36,15 @@ impl From<Failure> for AppError {
     }
 }
 
+/// A folder of the user that `user-dirs.dirs` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// What it is for, like `DOWNLOAD`.
+    pub kind: String,
+    /// The names that lead to it from the home directory.
+    pub folder: Vec<OsString>,
+}
+
 pub struct App {
     /// Canonical path.
     home: PathBuf,
@@ -82,16 +91,17 @@ impl App {
 
     /// The folders of the user that exist, like the one for downloads. Links
     /// are left out, because they cannot be opened.
-    pub fn places(&self) -> Vec<Vec<OsString>> {
-        let mut places = Vec::new();
-        for path in bayterek_safety::user_folders(&self.home).unwrap_or_default() {
+    pub fn places(&self) -> Vec<Place> {
+        let mut places: Vec<Place> = Vec::new();
+        for named in bayterek_safety::user_folders(&self.home).unwrap_or_default() {
             // This opens the folder like the browser does. It asks no other
             // disk, because one that does not answer must not stop everything.
-            if let Some(place) = names_below(&self.home, &self.home.join(path))
-                && self.folder_time(&place).is_ok()
-                && !places.contains(&place)
+            if let Some(folder) = names_below(&self.home, &self.home.join(named.path))
+                && self.folder_time(&folder).is_ok()
+                && !places.iter().any(|place| place.folder == folder)
             {
-                places.push(place);
+                let kind = named.kind;
+                places.push(Place { kind, folder });
             }
         }
         places

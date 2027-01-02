@@ -1018,10 +1018,7 @@ fn a_dead_link_instead_of_the_list_of_folders_is_no_list() {
     let home = Home::new("user-dirs-link");
     fs::create_dir_all(home.at(".config")).unwrap();
     symlink("nowhere/x", home.at(".config/user-dirs.dirs")).unwrap();
-    assert_eq!(
-        bayterek_safety::user_folders(&home.0).unwrap(),
-        [""; 0].map(PathBuf::from)
-    );
+    assert_eq!(bayterek_safety::user_folders(&home.0).unwrap(), []);
     home.rename("note", "x").unwrap();
 }
 

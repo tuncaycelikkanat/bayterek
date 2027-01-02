@@ -37,8 +37,8 @@ export interface Strand {
 }
 
 export interface Backdrop {
+  /** Around the names. */
   center: Color;
-  edge: Color;
   dark: boolean;
 }
 
@@ -64,15 +64,27 @@ in vec2 a_corner;
 void main() { gl_Position = vec4(a_corner, 0.0, 1.0); }
 `;
 
+/** Four soft clouds of color, one in each corner. They move very slowly. */
 const BACKDROP_FRAGMENT = `${HEADER}
-uniform vec3 u_center;
-uniform vec3 u_edge;
 out vec4 color;
+float cloud(vec2 p, vec2 center, float size) {
+  vec2 d = p - center;
+  return exp(-dot(d, d) / (size * size));
+}
 void main() {
-  vec2 p = gl_FragCoord.xy / (u_size * u_ratio) - 0.5;
+  vec2 p = gl_FragCoord.xy / (u_size * u_ratio);
   // A little noise hides the steps between similar colors.
   float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.99, 78.23))) * 43758.5) - 0.5;
-  color = vec4(mix(u_center, u_edge, smoothstep(0.1, 0.7, length(p))) + noise / 255.0, 1.0);
+  vec3 base = mix(vec3(0.975, 0.97, 1.0), vec3(0.055, 0.045, 0.115), u_dark);
+  vec3 a = mix(vec3(1.0, 0.80, 0.88), vec3(0.50, 0.10, 0.42), u_dark);
+  vec3 b = mix(vec3(0.74, 0.90, 1.0), vec3(0.04, 0.30, 0.55), u_dark);
+  vec3 c = mix(vec3(0.84, 0.79, 1.0), vec3(0.30, 0.14, 0.66), u_dark);
+  vec3 d = mix(vec3(0.78, 0.97, 0.89), vec3(0.02, 0.36, 0.36), u_dark);
+  vec3 tone = mix(base, a, 0.85 * cloud(p, vec2(0.12 + 0.05 * sin(u_time * 0.2), 0.88), 0.42));
+  tone = mix(tone, b, 0.9 * cloud(p, vec2(0.92, 0.80 + 0.06 * cos(u_time * 0.1)), 0.45));
+  tone = mix(tone, c, 0.9 * cloud(p, vec2(0.10, 0.10 + 0.05 * sin(u_time * 0.1)), 0.45));
+  tone = mix(tone, d, 0.9 * cloud(p, vec2(0.90 + 0.05 * cos(u_time * 0.2), 0.10), 0.42));
+  color = vec4(tone + noise / 255.0, 1.0);
 }
 `;
 
@@ -183,8 +195,9 @@ void main() {
   float shade = exp(-r * r * 2.6) * mix(0.42, 0.55, u_dark) * (1.0 - smoothstep(0.9, 1.3, r));
   // The drop works like a lens: below its middle it is light, not dark.
   float light = exp(-dot(v_point, v_point) * 3.6) * mix(0.9, 0.4, u_dark);
-  vec3 tone = v_color.rgb * mix(0.45, 0.1, u_dark);
-  float alpha = shade * v_color.a;
+  vec3 tone = v_color.rgb * mix(0.62, 0.35, u_dark);
+  light *= 0.35;
+  float alpha = shade * 1.15 * v_color.a;
   vec3 bright = mix(v_color.rgb, vec3(1.0), 0.6);
   color = vec4(mix(tone, bright, light) * alpha, alpha);
 }
@@ -242,8 +255,11 @@ void main() {
 
   float steep = 1.0 - z;
   vec3 tone = v_color.rgb;
-  vec3 body = back * mix(vec3(1.0), tone, 0.6 + 0.35 * steep);
-  body += tone * u_dark * (0.36 + 0.4 * steep);
+  // Thick and full of color, lighter where the light comes in.
+  float down = clamp(0.5 - p.y * 0.62, 0.0, 1.0);
+  vec3 top = mix(tone, vec3(1.0, 0.93, 0.98), 0.42);
+  vec3 deep = pow(tone, vec3(1.35)) * 0.92;
+  vec3 body = mix(back, mix(top, deep, smoothstep(0.05, 1.0, down)), 0.86);
   if (v_picture > 0.5) {
     // The picture lies in the drop, which makes its middle larger.
     vec2 spot = 0.5 + vec2(p.x, -p.y) * (0.36 + 0.12 * r * r) + vec2(n.x, -n.y) * ring * 0.05;
@@ -257,7 +273,7 @@ void main() {
   float side = dot(n.xy, -LIGHT);
   body *= mix(vec3(1.0), mix(tone, vec3(1.0), 0.35), 0.55 * smoothstep(0.0, 1.0, -side) * (1.0 - 0.5 * u_dark));
   float gather = smoothstep(-0.25, 0.8, side) * (1.0 - smoothstep(0.84, 1.0, r));
-  body = mix(body, mix(tone, vec3(1.0), 0.66), gather * mix(0.85, 0.5, u_dark) * (v_picture > 0.5 ? 0.45 : 1.0));
+  body = mix(body, mix(tone, vec3(1.0), 0.66), gather * mix(0.38, 0.22, u_dark) * (v_picture > 0.5 ? 0.45 : 1.0));
   body = mix(body, tone * mix(0.5, 1.1, u_dark), pow(steep, 2.4) * 0.8);
 
   float reach = length(ball);
@@ -269,6 +285,8 @@ void main() {
   float rim = smoothstep(0.9, 0.965, r) * (1.0 - smoothstep(0.975, 1.0, r)) * (0.25 + 0.75 * smoothstep(-0.2, 0.9, side));
   float spot = 0.85 * smoothstep(0.978, 0.996, shine) + 0.22 * pow(max(shine, 0.0), 14.0) + sky + rim * 0.5;
   float second = smoothstep(0.992, 0.998, dot(m, normalize(vec3(-LIGHT * 1.15, 1.0)))) * 0.55;
+  // A soft shine on the upper side.
+  spot += smoothstep(0.30, 0.95, n.y) * (1.0 - smoothstep(0.80, 0.93, r)) * 0.38;
   body = mix(body, vec3(1.0), clamp(spot + second, 0.0, 1.0) * mix(0.95, 0.8, u_dark));
 
   // At the tip, the water goes over into the strand without an edge.
@@ -399,9 +417,7 @@ export class Water {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, numbers.length / (4 * batch.attributes));
     };
 
-    const colors = use(this.backdrop);
-    gl.uniform3f(colors.get("u_center") ?? null, ...backdrop.center);
-    gl.uniform3f(colors.get("u_edge") ?? null, ...backdrop.edge);
+    use(this.backdrop);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     const shapes = drops.flatMap((drop) => [

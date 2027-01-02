@@ -18,6 +18,6 @@ pub use copy::Progress;
 pub use failure::Failure;
 pub use files::{Seen, locked};
 pub use journal::{Action, ActionKind, ActionState};
-pub use place::user_folders;
+pub use place::{UserFolder, user_folders};
 pub use protected::{PathError, Target, check_path};
 pub use store::{Store, changes, history};

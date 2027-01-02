@@ -128,8 +128,12 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 
 ## Dosya gezgini (0.2.0)
 
-Aşama 7-10'da eklenir. Temizlik ekranı olduğu gibi kalır, gezgin ayrı bir sekmedir.
+Aşama 7-10'da eklenir. Temizlik ve gezgin ayrı görünümlerdir; ikisi de aynı düzeni kullanır.
 
+- Düzen: solda tam boy kenar çubuğu (görünümler ve kısa yollar), üstte araç çubuğu, sütun başlıklı liste, ortada damlalar, sağda özellikler. Bölümler ince çizgiyle ayrılır, kart görünümü kullanılmaz. Dar pencerede kenar çubuğu yalnızca simge gösterir.
+- Görünüm "Canlı renk"tir: dolgun damlalar, köşelerden yayılan dört renkli arka plan.
+- Liste, sütun başlığına tıklanarak sıralanır. Sağ bölüm araç çubuğundan kapatılabilir.
+- Kısa yolun simgesi klasörün adına değil, `user-dirs.dirs` içindeki türüne bakar.
 - Yalnızca ev dizini gezilir. Diskler, USB ve ev dizini dışı sonraya kalır.
 - Sayfa yol gönderemez; yalnızca son listedeki bir öğenin numarasını, bir kısa yolun numarasını, üst klasörün derinliğini, taranan bir klasörün veya günlükteki bir işlemin numarasını ya da kullanıcının yazdığı tek bir yeni adı söyler.
 - Sembolik bağlar gösterilir ama içine girilmez. Klasörler adım adım, bağ takip etmeden açılır.
@@ -245,7 +249,7 @@ Aşama 1'de yanlış tahminler çoksa Aşama 2'ye geçilmez, önce kurallar düz
 - [x] Klasör içeriğini salt okunur veren komut
 - [x] WebGL2 ile su damlası çizimi ve klasör geçişi
 - [x] Gerçek pencerede akıcılık ölçümü
-- [ ] Proje sahibi görünümü onaylar
+- [x] Proje sahibi görünümü onaylar
 
 **Aşama 8**
 

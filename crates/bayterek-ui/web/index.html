@@ -7,39 +7,43 @@
     <script type="module" src="js/main.js"></script>
   </head>
   <body>
-    <header>
-      <h1>Bayterek</h1>
-      <nav>
-        <button id="tab-folders" type="button"></button>
+    <aside id="rail">
+      <h1><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.500c3.800 4.600 6.500 8 6.500 11.700a6.500 6.500 0 0 1-13 0C5.500 10.500 8.200 7.100 12 2.500z" /></svg><span>Bayterek</span></h1>
+      <nav id="tabs">
         <button id="tab-files" type="button"></button>
+        <button id="tab-folders" type="button"></button>
         <button id="tab-history" type="button"></button>
       </nav>
-      <button id="scan" type="button"></button>
-      <label><span id="theme-label"></span>
-        <select id="theme">
-          <option value="light"></option>
-          <option value="dark"></option>
-        </select>
-      </label>
-      <label><span id="language-label"></span>
-        <select id="language">
-          <option value="tr">Türkçe</option>
-          <option value="en">English</option>
-        </select>
-      </label>
-    </header>
+      <h2 id="places-title"></h2>
+      <nav id="files-places"></nav>
+      <div id="settings">
+        <label><span id="theme-label" class="spoken"></span>
+          <select id="theme">
+            <option value="light"></option>
+            <option value="dark"></option>
+          </select>
+        </label>
+        <label><span id="language-label" class="spoken"></span>
+          <select id="language">
+            <option value="tr">Türkçe</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+      </div>
+    </aside>
     <p id="message" role="status" tabindex="-1"></p>
     <main id="folders">
-      <div id="side" class="card">
-        <form id="filters" role="search">
-          <label class="wide"><span id="search-label"></span> <input id="search" type="search" autocomplete="off" spellcheck="false" /></label>
-          <label><span id="status-label"></span> <select id="status"></select></label>
-          <label><span id="place-label"></span> <select id="place"></select></label>
-        </form>
+      <form id="filters" class="bar" role="search">
+        <label class="find"><span id="search-label" class="spoken"></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.500 10.500a6 6 0 1 1-12 0 6 6 0 1 1 12 0M15 15l5 5" /></svg><input id="search" type="search" autocomplete="off" spellcheck="false" /></label>
+        <label><span id="status-label"></span> <select id="status"></select></label>
+        <label><span id="place-label"></span> <select id="place"></select></label>
+        <button id="scan" type="button"></button>
+      </form>
+      <div id="side">
         <p id="found" class="spoken" role="status"></p>
         <section id="list"></section>
       </div>
-      <div id="graph" class="card">
+      <div id="graph">
         <canvas id="graph-canvas" role="application" tabindex="0"></canvas>
         <button id="graph-all" type="button" hidden></button>
         <div id="graph-notes">
@@ -47,32 +51,34 @@
           <p id="graph-hint"></p>
         </div>
       </div>
-      <section id="detail" class="card" aria-live="polite"></section>
+      <section id="detail" aria-live="polite"></section>
     </main>
     <main id="files" hidden>
-      <div id="files-bar">
-        <button id="files-back" type="button"></button>
-        <button id="files-forward" type="button"></button>
-        <button id="files-up" type="button"></button>
-        <nav id="files-path" class="card"></nav>
-        <input id="files-search" type="search" autocomplete="off" spellcheck="false" />
-        <button id="files-hidden" type="button" aria-pressed="false"></button>
-      </div>
-      <div id="files-side" class="card">
-        <nav id="files-places"></nav>
-        <div id="files-order">
-          <label><span id="files-sort-label"></span> <select id="files-sort"></select></label>
-          <button id="files-direction" type="button"></button>
+      <div id="files-bar" class="bar">
+        <div class="group">
+          <button id="files-back" type="button"></button>
+          <button id="files-forward" type="button"></button>
+          <button id="files-up" type="button"></button>
         </div>
+        <nav id="files-path"></nav>
+        <div class="find"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.500 10.500a6 6 0 1 1-12 0 6 6 0 1 1 12 0M15 15l5 5" /></svg><input id="files-search" type="search" autocomplete="off" spellcheck="false" /></div>
+        <div class="group">
+          <button id="files-new" type="button"></button>
+          <button id="files-hidden" type="button" aria-pressed="false"></button>
+          <button id="files-info" type="button" aria-pressed="true"></button>
+        </div>
+      </div>
+      <div id="files-side">
+        <div id="files-order" role="group"></div>
         <div id="files-list" role="listbox" tabindex="0"></div>
         <p id="files-empty" class="muted"></p>
       </div>
-      <div id="files-drops" class="card">
+      <div id="files-drops">
         <canvas id="files-water"></canvas>
         <canvas id="files-canvas" role="application" tabindex="0"></canvas>
         <div id="files-preview" hidden></div>
       </div>
-      <section id="files-detail" class="card"></section>
+      <section id="files-detail"></section>
       <div id="files-notes">
         <p id="files-note" role="status"></p>
         <p id="files-progress" hidden><span id="files-copied"></span> <button id="files-stop" type="button"></button></p>
@@ -80,7 +86,7 @@
         <ul id="files-legend"></ul>
       </div>
     </main>
-    <main id="history" class="card" tabindex="0" aria-labelledby="tab-history" hidden></main>
+    <main id="history" tabindex="0" aria-labelledby="tab-history" hidden></main>
     <dialog id="ask" aria-labelledby="ask-title"></dialog>
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>

@@ -19,7 +19,8 @@ use bayterek_app::App;
 use browser::{Browser, Purpose, Step, Target};
 use session::Session;
 use view::{
-    ActionView, ChangeView, ChangedView, ChangesView, ErrorView, ListingView, ScanView, SizeView,
+    ActionView, ChangeView, ChangedView, ChangesView, ErrorView, ListingView, PlaceView, ScanView,
+    SizeView,
 };
 
 const WIDTH: f64 = 1280.0;
@@ -72,7 +73,7 @@ async fn open_folder(
 }
 
 #[tauri::command]
-async fn places(browser: State<'_, Arc<Browser>>) -> Result<Vec<Vec<String>>, ErrorView> {
+async fn places(browser: State<'_, Arc<Browser>>) -> Result<Vec<PlaceView>, ErrorView> {
     browse(&browser, |browser| browser.places()).await
 }
 

@@ -3,6 +3,7 @@ import { diagram } from "./diagram.js";
 import { type Child, announce, byId, el, visible } from "./dom.js";
 import { Files } from "./files.js";
 import { Graph, type Kind } from "./graph.js";
+import { sign } from "./kinds.js";
 import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
 
 const ui = {
@@ -533,6 +534,12 @@ function lookInside(scan: api.Scan, index: number): HTMLElement {
 const files = new Files({
   failureText,
   explain,
+  show: () => {
+    if (state.tab === "files") return;
+    state.tab = "files";
+    state.message = null;
+    render();
+  },
   changed: () => {
     state.history = null;
     if (state.tab === "history") showHistory();
@@ -591,15 +598,15 @@ function applyTheme(theme: Theme): void {
 function render(): void {
   document.documentElement.lang = language();
   for (const tab of ["folders", "files", "history"] as const) {
-    ui.tabs[tab].textContent = t(`tab.${tab}`);
+    ui.tabs[tab].querySelector("span")!.textContent = ui.tabs[tab].title = t(`tab.${tab}`);
     ui.tabs[tab].setAttribute("aria-current", String(state.tab === tab));
     ui.views[tab].hidden = state.tab !== tab;
   }
   ui.scan.textContent = t("scan");
   ui.scan.disabled = state.busy !== null;
-  ui.scan.hidden = state.tab !== "folders";
   ui.language.value = language();
   byId("language-label").textContent = `${t("language")} `;
+  byId("places-title").textContent = t("files.places");
   byId("theme-label").textContent = `${t("theme")} `;
   for (const option of ui.theme.options) option.textContent = t(`theme.${option.value as Theme}`);
   byId("confirm-title").textContent = t("confirm.title");
@@ -726,5 +733,9 @@ ui.status.onchange = render;
 ui.place.onchange = render;
 ui.confirmNo.onclick = () => ui.confirm.close();
 
+for (const [tab, name] of [["files", "files"], ["folders", "clean"], ["history", "history"]] as const) {
+  ui.tabs[tab].append(sign(name), el("span"));
+}
+files.loadPlaces();
 applyTheme(localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light");
 void scan();

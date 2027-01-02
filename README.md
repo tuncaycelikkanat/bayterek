@@ -3,13 +3,13 @@
 Bayterek (also spelled Baiterek) is a trustworthy leftover file cleaner for Linux.
 It answers one question, with evidence: *where did this folder come from, and can I delete it?*
 
-![The desktop interface: search on the left, a 3D graph of the folders in the middle, details on the right](docs/screenshot.png)
+![The cleanup: a side bar and the list of folders on the left, a 3D graph of them in the middle, details on the right](docs/screenshot.png)
 
 - **Finds leftovers** of removed pacman packages and Flatpak apps in your home directory.
   Each one comes with the reason, the size, the kind of content and how sure Bayterek is.
 - **Explains the other folders.** For information only, it shows which program each
   application folder may belong to.
-- **Browses your files.** A second tab shows any folder of your home directory as drops of
+- **Browses your files.** The *Files* view shows any folder of your home directory as drops of
   water, and works like a file manager.
 - **Moves to the trash, never deletes.** Nothing is selected for you, and you can restore
   what you moved until you empty the trash.
@@ -46,10 +46,11 @@ list. In the graph, the arrow keys turn it, `+` and `-` zoom, and `Esc` shows al
 
 ### The file browser
 
-![The file browser: places and a list on the left, a folder as drops of water in the middle, details on the right](docs/files.png)
+![The file browser: a side bar with places and a list on the left, a folder as drops of water in the middle, details on the right](docs/files.png)
 
-The *Files* tab shows a folder as a drop of water, with its contents as smaller drops around
-it. The same entries are in a list on the left. It works like other file managers:
+The *Files* view shows a folder as a drop of water, with its contents as smaller drops around
+it. The same entries are in a list on the left; click a column to sort by it. It works like
+other file managers:
 
 | Keys and mouse | What they do |
 | --- | --- |

@@ -161,7 +161,6 @@ function readColors(): Colors {
     drops: drops as Record<EntryKind, Color>,
     backdrop: {
       center: color("bg-center"),
-      edge: color("bg"),
       dark: document.documentElement.dataset.theme === "dark",
     },
     text: read("graph-text"),

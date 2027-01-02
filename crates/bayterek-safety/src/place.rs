@@ -152,7 +152,10 @@ pub(crate) struct Rules {
 impl Rules {
     pub(crate) fn load(home: &Path) -> Result<Self, Failure> {
         let mounts = bayterek_core::read_mount_points()?;
-        let user_dirs = user_folders(home)?;
+        let user_dirs: Vec<_> = user_folders(home)?
+            .into_iter()
+            .map(|folder| folder.path)
+            .collect();
         let mut rules = Self::new(home, &mounts, &user_dirs);
         // Any of them can be a link, for example into a folder for dotfiles.
         let real = |path: &PathBuf| {
@@ -315,9 +318,18 @@ fn follow_links(home: &Path, path: &Path, mounts: &BTreeSet<PathBuf>) -> io::Res
     Ok(current)
 }
 
-/// The folders of the user, like the one for downloads, relative to the home
-/// directory. They are in the order of `user-dirs.dirs`, and may not exist.
-pub fn user_folders(home: &Path) -> io::Result<Vec<PathBuf>> {
+/// A folder that `user-dirs.dirs` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserFolder {
+    /// What it is for, like `DOWNLOAD` of `XDG_DOWNLOAD_DIR`.
+    pub kind: String,
+    /// Relative to the home directory.
+    pub path: PathBuf,
+}
+
+/// The folders of the user, like the one for downloads. They are in the order
+/// of `user-dirs.dirs`, and may not exist.
+pub fn user_folders(home: &Path) -> io::Result<Vec<UserFolder>> {
     let mounts = bayterek_core::read_mount_points()?;
     let file: PathBuf = USER_DIRS.iter().collect();
     let path = match follow_links(home, &file, &mounts) {
@@ -350,14 +362,13 @@ fn lowercase(path: &Path) -> PathBuf {
 
 /// Reads lines like `XDG_MUSIC_DIR="$HOME/Music"`, or with the full path. The home directory itself
 /// means that there is no such folder.
-fn user_dirs(home: &Path, text: &[u8], real: impl Fn(&Path) -> Option<PathBuf>) -> Vec<PathBuf> {
+fn user_dirs(home: &Path, text: &[u8], real: impl Fn(&Path) -> Option<PathBuf>) -> Vec<UserFolder> {
     text.split(|&byte| byte == b'\n')
         .filter_map(|line| {
             let line = line.trim_ascii();
             let (name, value) = line.split_at(line.iter().position(|&byte| byte == b'=')?);
-            if !name.starts_with(b"XDG_") {
-                return None;
-            }
+            let kind = name.strip_prefix(b"XDG_")?;
+            let kind = kind.strip_suffix(b"_DIR").unwrap_or(kind);
             let value = value.strip_prefix(b"=\"")?.strip_suffix(b"\"")?;
             let mut path = Vec::new();
             let mut bytes = value.iter();
@@ -371,13 +382,15 @@ fn user_dirs(home: &Path, text: &[u8], real: impl Fn(&Path) -> Option<PathBuf>) 
                     .or_else(|_| path.strip_prefix(home));
                 Some(below.ok()?.components().collect::<PathBuf>())
             };
-            below(&path).or_else(|| {
+            let path = below(&path).or_else(|| {
                 // The folder itself may be missing or a link.
                 let folder = path.parent().filter(|_| path.is_absolute())?;
                 below(&real(folder)?.join(path.file_name()?))
-            })
+            })?;
+            let kind = String::from_utf8_lossy(kind).into_owned();
+            Some(UserFolder { kind, path })
         })
-        .filter(|path| !path.as_os_str().is_empty())
+        .filter(|folder| !folder.path.as_os_str().is_empty())
         .collect()
 }
 
@@ -408,6 +421,9 @@ mod tests {
                 )
             },
         );
+        let kinds: Vec<_> = dirs.iter().map(|folder| folder.kind.as_str()).collect();
+        assert_eq!(kinds, ["MUSIC", "PICTURES", "Y", "Z"]);
+        let dirs: Vec<_> = dirs.into_iter().map(|folder| folder.path).collect();
         assert_eq!(
             dirs,
             ["Müzik", "Media/a \"b\"", "Docs", "Work"].map(PathBuf::from)

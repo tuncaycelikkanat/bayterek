@@ -119,8 +119,13 @@ export interface Listing {
 
 export const openFolder = (listing: number, item: number) => invoke<Listing>("open_folder", { listing, item });
 export const openParent = (depth: number) => invoke<Listing>("open_parent", { depth });
-/** The names of the folders for downloads, pictures and so on. */
-export const places = () => invoke<string[][]>("places");
+/** A folder of the user, like the one for downloads. */
+export interface Place {
+  /** As in the name of the setting, for example `DOWNLOAD`. */
+  kind: string;
+  folder: string[];
+}
+export const places = () => invoke<Place[]>("places");
 export const openPlace = (place: number) => invoke<Listing>("open_place", { place });
 export const goBack = () => invoke<Listing>("go_back");
 export const goForward = () => invoke<Listing>("go_forward");

@@ -38,6 +38,7 @@
   --drop-other: #8c9bb3;
   --drop-link: #7fb9bd;
   --drop-mount: #6d7f8c;
+  --drop-center: #2f9bff;
   /* Whole pixels. Between them, hinted letters become narrow and look like another font. */
   --normal: calc(14rem / 15);
   --small: calc(13rem / 15);
@@ -75,6 +76,34 @@
   --graph-leftover: #ff8350;
   --graph-text: #f3efff;
   --graph-halo: rgb(14 11 29 / 0.85);
+}
+/* Looks from the future. The water fills the whole window, and the panels float on it. */
+:root[data-look="orbit"] {
+  --bg: #060a1a; --bg-center: #0c1638; --panel: #0d1530; --chrome: #0a1128; --field: #16224a; --hover: rgb(120 200 255 / 0.09);
+  --text: #e8f0ff; --muted: #9fb0d4; --line: #24345f; --accent: #6fe3ff; --accent-text: #04141c; --selected: #1c3a63;
+  --glass: rgb(9 15 36 / 0.8); --edge: rgb(143 180 255 / 0.2); --round: 16px;
+  --drop-center: #8cd9ff; --drop-folder: #66d1ff; --drop-document: #5c7aff; --drop-image: #1aff9e; --drop-video: #ff4d7a; --drop-audio: #c740ff; --drop-code: #ffd24d; --drop-archive: #ff9a38; --drop-other: #a9b8d9; --drop-link: #8fe0e0; --drop-mount: #8fa3c4;
+  --graph-text: #eef4ff; --graph-halo: rgb(6 10 26 / 0.85);
+}
+:root[data-look="chrome"] {
+  --bg: #cfd6e4; --bg-center: #f2f3f9; --panel: #fbfbfe; --chrome: #eef0f7; --field: #e3e6f1; --hover: rgb(90 53 255 / 0.07);
+  --text: #15171d; --muted: #545a69; --line: #d3d8e5; --accent: #5a35ff; --selected: #dfd9ff;
+  --glass: rgb(255 255 255 / 0.74); --edge: #ffffff; --round: 20px;
+  --drop-center: #f2f7ff; --drop-folder: #66d1ff; --drop-document: #5c7aff; --drop-image: #1fe08f; --drop-video: #ff4d7a; --drop-audio: #d65cff; --drop-code: #ffc83d; --drop-archive: #ff9a38; --drop-other: #b3bfd6; --drop-link: #7fd6d6; --drop-mount: #93a3bd;
+}
+:root[data-look="plasma"] {
+  --bg: #020808; --bg-center: #041512; --panel: #071714; --chrome: #05110f; --field: #0c2621; --hover: rgb(53 255 200 / 0.08);
+  --text: #e9fff8; --muted: #8fb5ac; --line: #16423a; --accent: #35ffc8; --accent-text: #02150f; --selected: #0d4236;
+  --glass: rgb(4 15 13 / 0.84); --edge: rgb(53 255 200 / 0.24); --round: 4px;
+  --drop-center: #8cd9ff; --drop-folder: #66d1ff; --drop-document: #5c7aff; --drop-image: #1aff9e; --drop-video: #ff4d7a; --drop-audio: #c740ff; --drop-code: #ffd24d; --drop-archive: #ffad38; --drop-other: #a9c9c2; --drop-link: #8fe0e0; --drop-mount: #8fb0b0;
+  --graph-text: #effffa; --graph-halo: rgb(2 8 8 / 0.85);
+}
+:root[data-look="inside"] {
+  --bg: #0d0829; --bg-center: #1b1a55; --panel: #191345; --chrome: #130d38; --field: #272058; --hover: rgb(255 155 232 / 0.09);
+  --text: #f2efff; --muted: #b4afd8; --line: #362c6b; --accent: #ff9be8; --accent-text: #2a0822; --selected: #4a2c66;
+  --glass: rgb(20 14 56 / 0.78); --edge: rgb(197 182 255 / 0.26); --round: 20px;
+  --drop-center: #8cd9ff; --drop-folder: #66d1ff; --drop-document: #6a78ff; --drop-image: #1aff9e; --drop-video: #ff4d7a; --drop-audio: #d65cff; --drop-code: #ffd24d; --drop-archive: #ff9a38; --drop-other: #b9b8e0; --drop-link: #8fe0e0; --drop-mount: #9aa0cc;
+  --graph-text: #f5f2ff; --graph-halo: rgb(13 8 41 / 0.85);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -134,7 +163,7 @@ p.note { margin-top: 1rem; font-size: var(--small); }
 #rail #files-places button:hover:not([aria-current]), #rail:has(#tab-files[aria-current="false"]) #files-places button:hover { background: var(--hover); }
 #rail #files-places { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
 #files-places .icon { --dot: var(--drop-folder); }
-#settings { display: grid; grid-template-columns: 1fr 1fr; gap: 0.25rem; margin-top: auto; padding-top: 0.6rem; }
+#settings { display: grid; grid-template-columns: 1fr; gap: 0.25rem; margin-top: auto; padding-top: 0.6rem; }
 #settings select { width: 100%; height: calc(28rem / 15); padding: 0 1.3rem 0 0.5rem; border-color: transparent; background-color: transparent; color: var(--muted); font-size: var(--small); background-position: right 0.75rem center, right 0.45rem center; }
 #settings select:hover { background-color: var(--hover); color: var(--text); border-color: transparent; }
 
@@ -254,12 +283,12 @@ h2:focus { outline: none; }
 #files-list .cut .icon { opacity: 0.35; }
 #files-empty { padding: 0 1rem; }
 #files-empty:not(:empty) { padding-block: 1rem; flex: 10; }
-/* A narrow list shows the size or the date, whichever it is sorted by. */
+/* A narrow list shows the size or the date, whichever it is sorted by. Both heads stay, to sort by either. */
 @container (max-width: 24rem) {
   #files-order, #files-list .row { grid-template-columns: 1.4rem minmax(0, 1fr) 4.9rem; }
-  #files-side:not([data-sort="modified"]) :is(.date, [data-sort="modified"]) { display: none; }
-  #files-side[data-sort="modified"] :is(.size, [data-sort="size"]) { display: none; }
-  #files-side[data-sort="modified"] :is(#files-order, .row) { grid-template-columns: 1.4rem minmax(0, 1fr) 6.3rem; }
+  #files-side #files-order { grid-template-columns: 1.4rem minmax(0, 1fr) auto auto; }
+  #files-side:not([data-sort="modified"]) .date, #files-side[data-sort="modified"] .size { display: none; }
+  #files-side[data-sort="modified"] .row { grid-template-columns: 1.4rem minmax(0, 1fr) 6.3rem; }
 }
 /* Filled icons are easier to tell apart than outlines. */
 #files :is(.row, .tile) .icon:is(.document, .image, .video, .archive, .other, .mount) { fill: color-mix(in srgb, var(--dot) 20%, transparent); }
@@ -337,6 +366,25 @@ h2:focus { outline: none; }
 .look { margin: 0.7rem 0; }
 .look button, #detail > button { height: var(--control); padding-block: 0; font-size: var(--normal); }
 
+/* Panels of glass. They float, so the water shows between them. */
+:root:not([data-look="flow"]) {
+  background: radial-gradient(circle at 60% 50%, var(--bg-center), var(--bg) 75%) fixed;
+  & body { background: none; }
+  & :is(#rail, #side, #files-side, #detail, #files-detail) { border: 1px solid var(--edge); border-radius: var(--round); background: var(--glass); }
+  & #rail { margin: 0.6rem 0 0.6rem 0.6rem; }
+  & :is(#side, #files-side) { margin: 0 0 0.6rem 0.6rem; }
+  & :is(#detail, #files-detail) { margin: 0 0.6rem 0.6rem 0; }
+  & .bar { background: none; border: 0; }
+  & .bar .find input, & #files-path, & #filters select { background-color: var(--glass); border-color: var(--edge); }
+  & .bar .group { border: 1px solid var(--edge); border-radius: 9px; background: var(--glass); }
+  & #graph { background: none; }
+  & #files-notes { background: none; border: 0; }
+  & #history { margin: 0.6rem; border: 1px solid var(--edge); border-radius: var(--round); background: var(--glass); }
+  & #files-drops { overflow: visible; }
+  /* Behind everything, in the whole window. */
+  & #files-water { position: fixed; z-index: -1; }
+}
+
 /* The history. */
 #history { padding: 0 1.2rem 1.2rem; }
 #history > p { padding-top: 1rem; }
@@ -368,7 +416,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
   #rail :is(h1, nav button) span, #filters label:not(.find) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #rail h2 { height: 1px; margin: 0.6rem 0.4rem; padding: 0; overflow: hidden; background: var(--line); color: transparent; }
   #rail nav button { justify-content: center; padding: 0; }
-  #settings { grid-template-columns: 1fr; }
   #settings select { padding: 0; background-image: none; text-align: center; text-align-last: center; font-size: calc(10.5rem / 15); text-overflow: clip; }
   .bar .find { width: 11rem; }
   #filters select { max-width: 8rem; }

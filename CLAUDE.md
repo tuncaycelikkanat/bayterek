@@ -130,8 +130,10 @@ Güven düzeyi dosyanın değersiz olduğunu değil, kaldırılmış bir program
 
 Aşama 7-10'da eklenir. Temizlik ve gezgin ayrı görünümlerdir; ikisi de aynı düzeni kullanır.
 
-- Düzen: solda tam boy kenar çubuğu (görünümler ve kısa yollar), üstte araç çubuğu, sütun başlıklı liste, ortada damlalar, sağda özellikler. Bölümler ince çizgiyle ayrılır, kart görünümü kullanılmaz. Dar pencerede kenar çubuğu yalnızca simge gösterir.
-- Görünüm "Canlı renk"tir: dolgun damlalar, köşelerden yayılan dört renkli arka plan.
+- Düzen: solda tam boy kenar çubuğu (görünümler ve kısa yollar), üstte araç çubuğu, sütun başlıklı liste, ortada damlalar, sağda özellikler. Açık ve Koyu temada bölümler ince çizgiyle ayrılır, kart görünümü kullanılmaz; diğer temalarda bölümler cam gibi suyun üzerinde durur. Dar pencerede kenar çubuğu yalnızca simge gösterir.
+- Açık ve Koyu temanın görünümü "Canlı renk"tir: dolgun damlalar, köşelerden yayılan dört renkli arka plan.
+- Dört tema daha vardır: Yörünge (halkalar; seçilen damla öne gelir), Sıvı krom (açık renkli), Plazma (klasör solda, içindekiler sütunlarda) ve Damlanın içi (açık klasör, içindekileri saran büyük damladır; dışına çift tıklamak üst klasöre çıkar). Proje sahibi bunları sonra düzeltecek, birleştirecek veya eleyecek.
+- Yerleşimler `looks.ts`, bu dört temanın suyu `fluid.ts`, Canlı renk'in suyu `water.ts` içindedir. Sistem birini çizemezse Canlı renk'in çizimine dönülür. Bütün temalarda davranış aynıdır.
 - Liste, sütun başlığına tıklanarak sıralanır. Sağ bölüm araç çubuğundan kapatılabilir.
 - Kısa yolun simgesi klasörün adına değil, `user-dirs.dirs` içindeki türüne bakar.
 - Yalnızca ev dizini gezilir. Diskler, USB ve ev dizini dışı sonraya kalır.

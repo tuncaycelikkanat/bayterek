@@ -4,6 +4,7 @@ import { type Child, announce, byId, el, visible } from "./dom.js";
 import { Files } from "./files.js";
 import { Graph, type Kind } from "./graph.js";
 import { sign } from "./kinds.js";
+import { THEMES, type Theme, isTheme } from "./looks.js";
 import { type Key, fold, formatSize, language, setLanguage, t, tCode } from "./i18n.js";
 
 const ui = {
@@ -584,12 +585,13 @@ function renderGraph(scan: api.Scan | null): void {
   ui.graphAll.hidden = state.selected === null;
 }
 
-type Theme = "light" | "dark";
 const THEME_KEY = "theme";
 
-/** The page is light unless the user chose the dark theme. */
+/** The page is light unless the user chose another theme. */
 function applyTheme(theme: Theme): void {
-  document.documentElement.dataset.theme = theme;
+  const { dark, look } = THEMES[theme];
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.look = look;
   ui.theme.value = theme;
   graph.updateColors();
   files.updateColors();
@@ -676,7 +678,7 @@ ui.language.onchange = () => {
   render();
 };
 ui.theme.onchange = () => {
-  const theme: Theme = ui.theme.value === "dark" ? "dark" : "light";
+  const theme: Theme = isTheme(ui.theme.value) ? ui.theme.value : "light";
   localStorage.setItem(THEME_KEY, theme);
   applyTheme(theme);
 };
@@ -737,5 +739,6 @@ for (const [tab, name] of [["files", "files"], ["folders", "clean"], ["history",
   ui.tabs[tab].append(sign(name), el("span"));
 }
 files.loadPlaces();
-applyTheme(localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light");
+const storedTheme = localStorage.getItem(THEME_KEY);
+applyTheme(isTheme(storedTheme) ? storedTheme : "light");
 void scan();
